@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Clock } from 'lucide-react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { z } from 'zod';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import DynamicTicketField, { type MergedTemplateField } from './DynamicTicketField';
-import { FIELD_GROUP_LABELS, groupFieldRuns } from './ticketHelpers';
 import { useDateFormat } from '@/lib/dateFormat';
 
 interface TemplateSummary {
@@ -261,9 +261,16 @@ export default function CreateTicketPage() {
   const showIssueType = !!issueTypeField && issueTypeOptions.length > 0;
   const issueTypeRequired = issueTypeField?.requirement === 'MANDATORY';
 
-  // Sections follow the order the admin arranged in the Template Designer, not a fixed
-  // Info -> Detail -> Root Cause sequence.
-  const fieldRuns = useMemo(() => groupFieldRuns(visibleFields), [visibleFields]);
+  // Priority, when the template carries it, sits in the product row (right of
+  // Module / Issue type) rather than among the template's fields; everything
+  // else is one flat grid in the designer's order, with no section headings.
+  const priorityField = visibleFields.find((f) => f.fieldKey === 'priority');
+  const formFields = useMemo(() => visibleFields.filter((f) => f.fieldKey !== 'priority'), [visibleFields]);
+
+  // The support-hours chip is portalled into the app header, left of the bell.
+  // Looked up after mount: the Layout's slot is committed in the same pass.
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { setHeaderSlot(document.getElementById('header-slot')); }, []);
 
   const picklistKeys = useMemo(
     () => Array.from(new Set(visibleFields.map((f) => f.picklistKey).filter((k): k is string => !!k))),
@@ -414,9 +421,26 @@ export default function CreateTicketPage() {
     }
   };
 
+  const renderField = (f: MergedTemplateField) => (
+    <DynamicTicketField
+      field={f.fieldKey === 'sla' ? { ...f, label: 'Expected Resolution Time' } : f}
+      value={values[f.fieldKey]}
+      onChange={(v) => setValues((prev) => ({ ...prev, [f.fieldKey]: v }))}
+      error={errors[f.fieldKey]}
+      options={f.picklistKey === 'subCategory'
+        ? (picklistData.subCategory ?? []).filter((o) => o.parentValue === values.ticketCategory)
+        : (f.picklistKey ? picklistData[f.picklistKey] : undefined)}
+      users={f.dataType === 'MULTI_SELECT_USER' ? users : undefined}
+      systemDisplayValue={f.dataType === 'SYSTEM' ? systemDisplayValue(f) : undefined}
+      files={f.fieldKey === 'attachments' ? attachmentFiles : undefined}
+      onFilesChange={f.fieldKey === 'attachments' ? setAttachmentFiles : undefined}
+      hideHelperText
+    />
+  );
+
   return (
-    <div>
-      <div className="mb-6 flex items-center justify-between gap-4">
+    <div className="-mt-4">{/* tighter than the app's p-8: the form starts close under the header */}
+      <div className="mb-3 flex items-center justify-between gap-4">
         <h1 className="text-2xl font-bold text-foreground">New Ticket</h1>
         <div className="flex flex-wrap items-center gap-2">
           {!isCustomerSide && companies.length > 0 && (
@@ -455,11 +479,11 @@ export default function CreateTicketPage() {
         <p className="text-muted-foreground">Loading template...</p>
       ) : (
         <>
-          <section className="mb-8">
+          <section className="mb-5">
             <h2 className="text-base font-semibold text-foreground">Which product is this about?</h2>
             {/* One row, or stacked — never a 2-up wrap, which would drop Support hours
                 under Product instead of leaving it right of Module. */}
-            <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-4">
+            <div className="mt-2 grid grid-cols-1 gap-4 md:grid-cols-4">
               <div>
                 <div className="mb-1 text-sm text-muted-foreground">Product <span className="text-destructive">*</span></div>
                 {onlyProduct ? (
@@ -516,20 +540,25 @@ export default function CreateTicketPage() {
                   {issueTypeError && <p className="mt-1 text-xs text-destructive">{issueTypeError}</p>}
                 </div>
               )}
-              {/* Support hours: appears with the product, but always LAST in the row.
-                  Module and Issue type are each conditional (a product without modules
-                  has no Module, a single-track module hides Issue type), so anchoring
-                  it to the end is the only spot that never splits the routing selects. */}
-              {/* An internal ticket draws on no customer contract, so there is no
-                  pool to show. */}
-              {routing.productId && !isInternalTicket && (
-                <div>
-                  <div className="mb-1 text-sm text-muted-foreground">Support hours</div>
-                  <Input readOnly tabIndex={-1} value={hoursLabel} className="cursor-default" />
-                  <p className="mt-1 text-xs text-muted-foreground">{spentHint}</p>
-                </div>
-              )}
+              {/* Priority (when the template has it) is always LAST in the row, right
+                  of Module / Issue type — both conditional, so the end is the one
+                  spot that never splits the routing selects. */}
+              {priorityField && renderField(priorityField)}
             </div>
+            {/* Support hours ride in the app header, left of the bell, once a
+                product is picked. An internal ticket draws on no customer
+                contract, so there is no pool to show. */}
+            {headerSlot && routing.productId && !isInternalTicket && createPortal(
+              <span
+                title={spentHint}
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border bg-muted/40 px-2 py-1 text-xs text-foreground"
+              >
+                <Clock className="size-3.5 text-muted-foreground" />
+                <span className="hidden text-muted-foreground sm:inline">Support hours:</span>
+                <span className="font-medium">{hoursLabel}</span>
+              </span>,
+              headerSlot,
+            )}
             {hasClient && !productsFetching && sapProducts.length === 0 && (
               <p className="mt-2 text-xs text-muted-foreground">
                 {isCustomerSide
@@ -540,33 +569,20 @@ export default function CreateTicketPage() {
               </p>
             )}
           </section>
-          {fieldRuns.map((run, runIndex) => (
-              <section key={`${run.group}-${runIndex}`} className="mb-8">
-                <h2 className="text-base font-semibold text-foreground">{FIELD_GROUP_LABELS[run.group]}</h2>
-                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {run.fields.map((f) => (
-                    <div key={f.fieldKey} className={f.dataType === 'TEXTAREA' ? 'sm:col-span-2' : undefined}>
-                      <DynamicTicketField
-                        field={f.fieldKey === 'sla' ? { ...f, label: 'Expected Resolution Time' } : f}
-                        value={values[f.fieldKey]}
-                        onChange={(v) => setValues((prev) => ({ ...prev, [f.fieldKey]: v }))}
-                        error={errors[f.fieldKey]}
-                        options={f.picklistKey === 'subCategory'
-                          ? (picklistData.subCategory ?? []).filter((o) => o.parentValue === values.ticketCategory)
-                          : (f.picklistKey ? picklistData[f.picklistKey] : undefined)}
-                        users={f.dataType === 'MULTI_SELECT_USER' ? users : undefined}
-                        systemDisplayValue={f.dataType === 'SYSTEM' ? systemDisplayValue(f) : undefined}
-                        files={f.fieldKey === 'attachments' ? attachmentFiles : undefined}
-                        onFilesChange={f.fieldKey === 'attachments' ? setAttachmentFiles : undefined}
-                        hideHelperText
-                      />
-                    </div>
-                  ))}
-                </div>
-              </section>
-          ))}
+          {/* The template's fields: one flat grid, no section headings (client request). */}
+          {formFields.length > 0 && (
+            <section className="mb-3">
+              <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+                {formFields.map((f) => (
+                  <div key={f.fieldKey} className={f.dataType === 'TEXTAREA' ? 'sm:col-span-2' : undefined}>
+                    {renderField(f)}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
-          <div className="flex justify-end gap-2 border-t pt-5">
+          <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => navigate('/tickets')}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={createMutation.isPending}>
               {createMutation.isPending ? 'Saving...' : 'Save'}

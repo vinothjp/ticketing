@@ -472,6 +472,10 @@ export default function Layout({ children }: { children: ReactNode }) {
           <div className="flex-1" />
 
           <LiveClock />
+          {/* A page may portal a chip in here, just left of the bell (the New
+              Ticket form's support-hours balance). `contents` keeps it out of the
+              row's spacing while empty. */}
+          <div id="header-slot" className="contents" />
           <NotificationBell />
 
           <DropdownMenu modal={false}>

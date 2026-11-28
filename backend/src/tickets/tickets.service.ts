@@ -81,12 +81,27 @@ export type TicketViewer = { id: string; roles: string[]; customerCompanyId?: st
 /** The coordinates a worklog's hours are charged against: the ticket's customer + product. */
 type WorklogTicket = { id: string; customerCompanyId: string | null; productId: string | null };
 /** An agent on either side of a reassignment. */
-type Agent = { id: string; username: string; name?: string | null; email: string | null };
+/** `phone` feeds the contact lines of the reassignment email's agent rows (`agentContact`). */
+type Agent = { id: string; username: string; name?: string | null; email: string | null; phone?: string | null };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** A person as other people read them: their full name, else their login. */
 const displayName = (u: { name?: string | null; username?: string | null }) =>
   u.name?.trim() || u.username || '';
+/**
+ * An agent as a ticket email's table names them: full name, then mobile and
+ * email on lines of their own (client request) — a line with nothing on record
+ * is left out rather than shown blank. Several agents are a blank line apart.
+ */
+const agentContact = (users: { name?: string | null; username?: string | null; email?: string | null; phone?: string | null }[]) =>
+  users
+    .map((u) => [
+      displayName(u),
+      u.phone?.trim() ? `Mobile: ${u.phone.trim()}` : null,
+      u.email?.trim() ? `Email: ${u.email.trim()}` : null,
+    ].filter(Boolean).join('\n'))
+    .filter(Boolean)
+    .join('\n\n');
 
 /** What every ticket email needs to load its facts (`ticketEmailFacts`). */
 type EmailTicket = { id: string; ticketNumber: string; subject: string };
@@ -551,7 +566,7 @@ export class TicketsService {
     await this.prisma.ticketTechnician.create({ data: { ticketId: ticket.id, userId: assignedConsultantId } });
     const c = await this.prisma.user.findUnique({
       where: { id: assignedConsultantId },
-      select: { id: true, username: true, name: true, email: true },
+      select: { id: true, username: true, name: true, email: true, phone: true },
     });
     await this.activity.log({
       ticketId: ticket.id,
@@ -682,7 +697,9 @@ export class TicketsService {
     const summary = incoming.length
       ? `${label} has moved from ${from} to ${to}.`
       : `${label} is no longer assigned to anyone.`;
-    const toNew: EventMail = { subject: `[Ticket Reassigned] – ${n} assigned to you`, content: MAIL.reassigned(from, to) };
+    // The email's Previous / New Assigned Agent rows carry each agent's mobile
+    // and email too, like every Assigned Agent row.
+    const toNew: EventMail = { subject: `[Ticket Reassigned] – ${n} assigned to you`, content: MAIL.reassigned(agentContact(previous), agentContact(incoming)) };
     await this.fireEvent(clientId, 'TICKET_REASSIGNED', {
       ticket, actorId,
       people: {
@@ -1118,7 +1135,7 @@ export class TicketsService {
             createdAt: true, productId: true, moduleId: true, consultantType: true,
             dueDate: true, resolvedAt: true, closedDate: true, resolution: true,
             customerCompany: { select: { name: true } },
-            technicians: { select: { user: { select: { username: true, name: true } } } },
+            technicians: { select: { user: { select: { username: true, name: true, email: true, phone: true } } } },
           },
         }),
         this.prisma.client.findUnique({ where: { id: clientId }, select: { name: true, dateFormat: true, timeFormat: true, timeZone: true } }),
@@ -1133,7 +1150,7 @@ export class TicketsService {
       ]);
       const label = (listKey: string, value: string | null | undefined) =>
         value ? (options.find((o) => o.listKey === listKey && o.value === value)?.label ?? value) : null;
-      const agents = row.technicians.map((x) => displayName(x.user)).filter(Boolean).join(', ');
+      const agents = agentContact(row.technicians.map((x) => x.user));
       const track = issueTypeLabel(row.consultantType);
       const priority = label('priority', row.priority);
       const date = (d: Date | null | undefined) => formatTenantStamp(d, org);
@@ -2029,7 +2046,7 @@ export class TicketsService {
     const previous = (
       await this.prisma.ticketTechnician.findMany({
         where: { ticketId: id },
-        include: { user: { select: { id: true, username: true, name: true, email: true } } },
+        include: { user: { select: { id: true, username: true, name: true, email: true, phone: true } } },
       })
     ).map((t) => t.user);
 
@@ -2047,7 +2064,7 @@ export class TicketsService {
     const incoming = userIds.length
       ? await this.prisma.user.findMany({
           where: { id: { in: userIds } },
-          select: { id: true, username: true, name: true, email: true },
+          select: { id: true, username: true, name: true, email: true, phone: true },
         })
       : [];
     const assignees = incoming.length ? incoming.map(displayName).join(', ') : 'nobody';
@@ -2686,7 +2703,7 @@ export class TicketsService {
     if (ticket.customerCompanyId) {
       throw new ForbiddenException(
         isCustomerSide(viewer)
-          ? 'Send a reopen request instead — your project manager approves it before the ticket reopens.'
+          ? 'Use Request reopen on the ticket instead.'
           : 'Only the client can ask to reopen their own ticket. Raise a new ticket if the issue needs more work.',
       );
     }
@@ -2808,16 +2825,17 @@ export class TicketsService {
       const n = ticket.ticketNumber;
       const label = `${n} — ${ticket.subject}`;
       const [actor, asker] = await Promise.all([
-        this.prisma.user.findUnique({ where: { id: actorId }, select: { username: true, name: true } }),
+        this.prisma.user.findUnique({ where: { id: actorId }, select: { username: true, name: true, customerCompanyId: true } }),
         reopenedById !== actorId
           ? this.prisma.user.findUnique({ where: { id: reopenedById }, select: { username: true, name: true, customerCompanyId: true } })
           : null,
       ]);
       const by = actor ? displayName(actor) : 'an admin';
+      // A client's reopen is their own act (no approval), so the actor *is* the client.
       const how = asker
         ? `at ${asker.customerCompanyId ? "the client's" : `${displayName(asker)}'s`} request (approved by ${by})`
-        : `by ${by}`;
-      const byClient = !!asker?.customerCompanyId;
+        : actor?.customerCompanyId ? `by the client (${by})` : `by ${by}`;
+      const byClient = !!(asker ?? actor)?.customerCompanyId;
       const toAgents: EventMail = {
         subject: `[Ticket Reopened] - ${n} reopened`,
         content: {
@@ -2945,10 +2963,11 @@ export class TicketsService {
   }
 
   /**
-   * The client asks to reopen a resolved or closed ticket. Nothing about the
-   * ticket changes — it stays closed until `approveReopenRequest`. Open to the
-   * employee who raised it and their company admin (`findOne` already limits an
-   * employee to their own tickets; `CustomerContactGuard` keeps staff out).
+   * A reopen asked for from the ticket screen's Request reopen. On a client's
+   * ticket (the employee who raised it or their company admin — `findOne`
+   * limits an employee to their own tickets) it **reopens at once**, no
+   * approval (client request). On an internal ticket a non-Admin's request is
+   * still held for an Admin (`approveReopenRequest`).
    */
   async requestReopen(id: string, clientId: string, dto: { reason?: string }, actorId: string, viewer: TicketViewer) {
     const ticket = await this.findOne(id, clientId, viewer);
@@ -2980,6 +2999,26 @@ export class TicketsService {
     const reason = dto?.reason?.trim();
     if (!reason) throw new BadRequestException('Tell us why this ticket needs to be reopened');
 
+    // The client's own ticket reopens at once — no project manager or Admin
+    // approval (client request). Same checks as before (live Resolved/Closed,
+    // window, reopen cap, reason), then the ordinary reopen: Reopened status,
+    // History, and the Reopened event, which tells the assigned agent why. Any
+    // older request left on the ticket is cleared, so a stale "declined" line
+    // never resurfaces on a later resolution.
+    if (ticket.customerCompanyId) {
+      return this.applyReopen(ticket, clientId, reason, actorId, actorId, {
+        reopenRequestStatus: 'NONE',
+        reopenRequestReason: null,
+        reopenRequestedAt: null,
+        reopenRequestedById: null,
+        reopenApproverUserId: null,
+        reopenDecidedAt: null,
+        reopenDecidedById: null,
+        reopenDecisionNote: null,
+      });
+    }
+
+    // A non-Admin's request on an internal ticket still waits for an Admin.
     const approverId = await this.reopenApproverFor(clientId, ticket);
     const updated = await this.prisma.ticket.update({
       where: { id },

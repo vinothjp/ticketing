@@ -34,6 +34,12 @@ interface MyProjectTask {
 interface ProjectSummary { active: number; onTrack: number; atRisk: number; offTrack: number }
 
 const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+/** `from=YYYY-MM-01&to=YYYY-MM-<last>` for a `YYYY-MM` key — carries the month filter to the ticket list. */
+const monthRange = (key: string) => {
+  const [y, m] = key.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  return `from=${key}-01&to=${key}-${String(last).padStart(2, '0')}`;
+};
 
 /** How many rows each dashboard list shows before "Show all". */
 const QUEUE_LIMIT = 6;
@@ -190,8 +196,10 @@ export default function DashboardPage() {
 
     // Reopened, plus reopen requests still awaiting a decision — same rule as the list's filter.
     const reopened = scoped.filter(isReopenedTicket);
+    // Open tickets nobody holds — auto-assignment off or every consultant full.
+    const unassigned = open.filter((t) => t.technicians.length === 0);
 
-    return { open, dueToday, slaAtRisk, avgResolutionHrs, reopened };
+    return { open, dueToday, slaAtRisk, avgResolutionHrs, reopened, unassigned };
   }, [scoped]);
 
   // Incoming order — newest arrivals lead, matching the ticket list default. Sorting by due
@@ -248,7 +256,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className={`mb-8 grid grid-cols-2 gap-4 ${isCustomer ? 'lg:grid-cols-5' : 'lg:grid-cols-6'}`}>
+      <div className={`mb-8 grid grid-cols-2 gap-4 ${isCustomer ? 'lg:grid-cols-5' : 'lg:grid-cols-7'}`}>
         <Link to="/tickets" className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
           <div className="text-sm text-muted-foreground">Unresolved</div>
           <div className="mt-1 text-3xl font-bold text-foreground">{isLoading ? '—' : stats.open.length}</div>
@@ -258,6 +266,14 @@ export default function DashboardPage() {
           <div className="text-sm text-muted-foreground">Reopened</div>
           <div className="mt-1 text-3xl font-bold text-foreground">{isLoading ? '—' : stats.reopened.length}</div>
         </Link>
+        {/* Open tickets with no agent (staff only — assigning is theirs). Opens the
+            list's Unassigned view narrowed to open statuses, so the count matches. */}
+        {!isCustomer && (
+          <Link to={`/tickets?view=unassigned&status=__open__&${monthRange(month)}`} className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+            <div className="text-sm text-muted-foreground">Unassigned</div>
+            <div className="mt-1 text-3xl font-bold text-foreground">{isLoading ? '—' : stats.unassigned.length}</div>
+          </Link>
+        )}
         {!isCustomer && (
           <Link to="/tickets?view=tasks" className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
             <div className="text-sm text-muted-foreground">Open tasks</div>

@@ -14,10 +14,9 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import DynamicTicketField, { type MergedTemplateField, type FieldDataType, type FieldOption } from '../tickets/DynamicTicketField';
-import { FIELD_GROUP_LABELS, groupFieldRuns } from '../tickets/ticketHelpers';
 import {
   TEMPLATE_CATEGORIES, TEMPLATE_COLORS, TEMPLATE_ICONS, CUSTOM_FIELD_TYPES,
-  OPTION_BACKED_TYPES, FIELD_GROUPS, FILE_TYPE_OPTIONS, MAX_FILE_SIZE_MB, typeLabel, iconFor,
+  OPTION_BACKED_TYPES, FILE_TYPE_OPTIONS, MAX_FILE_SIZE_MB, typeLabel, iconFor,
 } from './templateMeta';
 
 type Group = 'ticket_info' | 'ticket_detail' | 'root_cause';
@@ -470,24 +469,20 @@ export default function TemplateDesignerPage() {
           {visibleFields.length === 0 ? (
             <p className="text-sm text-muted-foreground">Add fields to see the form.</p>
           ) : (
-            groupFieldRuns(visibleFields).map((run, runIndex) => (
-                <div key={`${run.group}-${runIndex}`} className="mb-5">
-                  <div className="mb-2.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">{FIELD_GROUP_LABELS[run.group]}</div>
-                  <div className="space-y-3.5">
-                    {run.fields.map((f) => (
-                      <DynamicTicketField
-                        key={f.key}
-                        field={toMerged(f)}
-                        value={previewValues[f.key]}
-                        onChange={(v) => setPreviewValues((prev) => ({ ...prev, [f.key]: v }))}
-                        // Issue type's real choices follow the ticket's product /
-                        // module; the preview shows the full set.
-                        options={f.key === 'consultantType' ? ISSUE_TYPE_PREVIEW : f.picklistKey ? picklistData[f.picklistKey] : undefined}
-                      />
-                    ))}
-                  </div>
-                </div>
-            ))
+            // One flat list in the designer's order — no section headings (client request).
+            <div className="space-y-3.5">
+              {visibleFields.map((f) => (
+                <DynamicTicketField
+                  key={f.key}
+                  field={toMerged(f)}
+                  value={previewValues[f.key]}
+                  onChange={(v) => setPreviewValues((prev) => ({ ...prev, [f.key]: v }))}
+                  // Issue type's real choices follow the ticket's product /
+                  // module; the preview shows the full set.
+                  options={f.key === 'consultantType' ? ISSUE_TYPE_PREVIEW : f.picklistKey ? picklistData[f.picklistKey] : undefined}
+                />
+              ))}
+            </div>
           )}
         </div>
       </div>
@@ -563,20 +558,10 @@ function FieldRow({
                   </Select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium">Section</label>
-                  <Select value={field.group} onValueChange={(v) => onPatch(field.key, { group: v as Group })}>
-                    <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {FIELD_GROUPS.map((g) => <SelectItem key={g.value} value={g.value}>{g.label}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium">Placeholder</label>
-                  <Input value={field.placeholder ?? ''} onChange={(e) => onPatch(field.key, { placeholder: e.target.value })} />
-                </div>
+              {/* No Section picker: the ticket form has no section headings any more. */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium">Placeholder</label>
+                <Input value={field.placeholder ?? ''} onChange={(e) => onPatch(field.key, { placeholder: e.target.value })} />
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-medium">Help text</label>

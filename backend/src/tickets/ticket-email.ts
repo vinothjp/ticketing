@@ -69,7 +69,7 @@ export interface TicketEmailContent {
   description?: boolean;
   /** Adds the ticket's resolution notes under this title, e.g. "Resolution Details". */
   resolution?: string;
-  /** Titled blocks after those, e.g. Reason for Reopening. */
+  /** Further rows at the end of the table, e.g. Reason for Reopening. */
   sections?: { title: string; body: string | null | undefined }[];
   outro?: string;
   /** The link line's label, e.g. "View Assigned Ticket". Default "View Ticket". */
@@ -189,18 +189,21 @@ export function renderTicketEmail(
     Array.isArray(f) ? f
       : typeof f === 'string' ? [FIELD_LABEL[f], value(facts, f)]
         : [f.label, value(facts, f.key)]);
+  // The descriptive blocks — Issue Description, the resolution, Reason for
+  // Reopening, Latest Update… — are rows of the same table (client request),
+  // not titled paragraphs under it. A blank one drops its row like any other.
+  rows.push(
+    ...(content.description && facts.description?.trim()
+      ? [['Issue Description', clip(facts.description.trim())] as [string, string]]
+      : []),
+    ...(content.resolution ? [[content.resolution, facts.resolution] as [string, string | null | undefined]] : []),
+    ...(content.sections ?? []).map((s): [string, string | null | undefined] => [s.title, s.body]),
+  );
   const base = facts.portalUrl?.trim().replace(/\/$/, '');
   return renderLetter({
     greetName,
     intro: content.intro,
     table: { heading: 'Ticket Details', rows },
-    sections: [
-      ...(content.description && facts.description?.trim()
-        ? [{ title: 'Issue Description', body: clip(facts.description.trim()) }]
-        : []),
-      ...(content.resolution ? [{ title: content.resolution, body: facts.resolution }] : []),
-      ...(content.sections ?? []),
-    ],
     outro: content.outro,
     link: { label: content.linkLabel ?? 'View Ticket', url: base ? `${base}/tickets/${facts.ticketId}${content.linkQuery ?? ''}` : null },
     thanks: content.thanks,

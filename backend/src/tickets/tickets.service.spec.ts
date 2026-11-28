@@ -318,22 +318,23 @@ describe('TicketsService — a reopen request', () => {
     expect(prisma.ticket.update).not.toHaveBeenCalled();
   });
 
-  it('records the request and leaves the ticket closed', async () => {
+  it('reopens a client ticket at once, with no approval', async () => {
     const { service, prisma, activity } = build(ticketRow({ ticketStatus: 'Closed' }));
 
     await service.requestReopen('ticket-1', CLIENT_ID, { reason: `  ${REASON}  ` }, 'contact-1', contact);
 
     const data = prisma.ticket.update.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.reopenRequestStatus).toBe('PENDING');
-    expect(data.reopenRequestReason).toBe(REASON); // trimmed
-    expect(data.reopenRequestedById).toBe('contact-1');
-    // Nothing about the ticket itself moves until someone approves.
-    expect(data).not.toHaveProperty('ticketStatus');
-    expect(data).not.toHaveProperty('resolvedAt');
-    expect(activity.log).toHaveBeenCalledWith(expect.objectContaining({ type: 'REOPEN_REQUESTED' }));
+    expect(data.ticketStatus).toBeDefined();
+    expect(data.resolvedAt).toBeNull();
+    expect(data.reopenReason).toBe(REASON); // trimmed
+    expect(data.reopenedById).toBe('contact-1');
+    // No request is left waiting on anybody.
+    expect(data.reopenRequestStatus).toBe('NONE');
+    expect(activity.log).toHaveBeenCalledWith(expect.objectContaining({ type: 'REOPENED' }));
+    expect(activity.log).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'REOPEN_REQUESTED' }));
   });
 
-  it('puts it to the client product project manager, and to nobody else', async () => {
+  it('asks no project manager or Admin to approve it', async () => {
     const { service, prisma, notifications } = build(ticketRow({ productId: 'product-1' }));
     prisma.customerCompanyProduct.findFirst.mockResolvedValue({
       productManager: { id: 'pm-1', isActive: true, clientId: CLIENT_ID, customerCompanyId: null },
@@ -341,37 +342,10 @@ describe('TicketsService — a reopen request', () => {
 
     await service.requestReopen('ticket-1', CLIENT_ID, { reason: REASON }, 'contact-1', contact);
 
-    const data = prisma.ticket.update.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.reopenApproverUserId).toBe('pm-1');
-    expect(notifications.notifyMany).toHaveBeenCalledWith(
-      ['pm-1'],
-      expect.objectContaining({ type: 'TICKET_REOPEN_REQUESTED', ticketId: 'ticket-1' }),
-    );
-  });
-
-  it('falls back to the tenant Admins when no project manager is set', async () => {
-    const { service, prisma, notifications } = build(ticketRow({ productId: 'product-1' }));
-
-    await service.requestReopen('ticket-1', CLIENT_ID, { reason: REASON }, 'contact-1', contact);
-
-    const data = prisma.ticket.update.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.reopenApproverUserId).toBeNull();
-    expect(notifications.notifyMany).toHaveBeenCalledWith(
-      ['company-admin-1'],
+    expect(notifications.notifyMany).not.toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({ type: 'TICKET_REOPEN_REQUESTED' }),
     );
-  });
-
-  it('skips a project manager who has been deactivated', async () => {
-    const { service, prisma } = build(ticketRow({ productId: 'product-1' }));
-    prisma.customerCompanyProduct.findFirst.mockResolvedValue({
-      productManager: { id: 'pm-1', isActive: false, clientId: CLIENT_ID, customerCompanyId: null },
-    });
-
-    await service.requestReopen('ticket-1', CLIENT_ID, { reason: REASON }, 'contact-1', contact);
-
-    const data = prisma.ticket.update.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.reopenApproverUserId).toBeNull();
   });
 
   it('refuses a second request while one is waiting', async () => {
@@ -476,11 +450,11 @@ describe('TicketsService — only the client may ask to reopen', () => {
     expect(prisma.ticket.update).toHaveBeenCalled();
   });
 
-  it('never reopens a client ticket directly, even for the client', async () => {
+  it('never reopens a client ticket through the staff route, even for the client', async () => {
     const { service, prisma } = build(ticketRow());
 
     await expect(service.reopen('ticket-1', CLIENT_ID, { reason: REASON }, contact.id, contact)).rejects.toThrow(
-      /Send a reopen request instead/,
+      /Use Request reopen/,
     );
     expect(prisma.ticket.update).not.toHaveBeenCalled();
   });

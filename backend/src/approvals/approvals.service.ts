@@ -123,9 +123,10 @@ export class ApprovalsService {
             ['Requested By', approval.requestedByName],
             ['Asset', asset ? `${asset.assetId} — ${asset.assetName}` : null],
             ['Asset Type', approval.assetType],
+            // A row of the table, like every ticket email's descriptive blocks.
+            ['Remarks', dto.comment],
           ],
         },
-        sections: [{ title: 'Remarks', body: dto.comment }],
         outro: 'You can approve or reject the request from the Approvals tab of the ticket.',
         link: { label: 'Review Request', url: portalLink(`/tickets/${ticketId}?tab=approvals`) },
         orgName: org?.name,

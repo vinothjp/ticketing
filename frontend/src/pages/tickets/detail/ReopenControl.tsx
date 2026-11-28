@@ -78,17 +78,22 @@ export default function ReopenControl({
   const timesWord = `${max} time${max === 1 ? '' : 's'}`;
   const until = deadline ? ` (until ${fmtDate(deadline)})` : '';
   const decider = deciderLabel ?? (approverName ? `${approverName} (project manager)` : 'your provider');
+  // A client's request reopens at once (client request); only a staff request on
+  // an internal ticket (`deciderLabel` set) still waits for an Admin.
+  const awaitsApproval = requestMode && !!deciderLabel;
   const hint = !canReopen
     ? limitReached
       ? `This ticket has been reopened the maximum of ${timesWord}. Any further issue needs a new ticket.`
-      : `Only the client can ask to reopen their own ticket, for ${days} days after it is resolved${until}, up to ${timesWord}. The project manager approves the request before it reopens.`
+      : `Only the client can reopen their own ticket, for ${days} days after it is resolved${until}, up to ${timesWord}.`
     : limitReached
       ? `This ticket has already been reopened the maximum of ${timesWord}. Raise a new ticket for this issue instead.`
     : !windowOpen
       ? `The ${days}-day reopening window closed${deadline ? ` on ${fmtDate(deadline)}` : ''}. Raise a new ticket for this issue instead.`
-      : requestMode
+      : awaitsApproval
         ? `You can ask to reopen this ticket for ${days} days after it was resolved${until}. It reopens once ${decider} approves.`
-        : `You can reopen this ticket for ${days} days after it was resolved${until}. After that, please raise a new ticket.`;
+        : requestMode
+          ? `You can reopen this ticket for ${days} days after it was resolved${until}.`
+          : `You can reopen this ticket for ${days} days after it was resolved${until}. After that, please raise a new ticket.`;
 
   const submit = () => {
     const trimmed = reason.trim();
@@ -129,9 +134,11 @@ export default function ReopenControl({
         <DialogContent>
           <DialogHeader><DialogTitle>{requestMode ? 'Request to reopen this ticket' : 'Reopen ticket'}</DialogTitle></DialogHeader>
           <p className="text-sm text-muted-foreground">
-            {requestMode
+            {awaitsApproval
               ? `The ticket stays closed until ${decider} approves your request. You'll get an email and a notification with the decision.`
-              : 'Tell us what the resolution missed. The assigned agents and the support admins are notified with this note.'}
+              : requestMode
+                ? 'The ticket reopens as soon as you send this, and the assigned agent is notified with your reason.'
+                : 'Tell us what the resolution missed. The assigned agents and the support admins are notified with this note.'}
           </p>
           <Textarea
             rows={4}

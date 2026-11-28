@@ -76,7 +76,7 @@ export function renderLetter(l: LetterEmail): { html: string; text: string } {
   const table = l.table && rows.length
     ? `<table cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;border:1px solid #000;margin:0 0 12px;">
         <tr><td colspan="2" style="${CELL}font-weight:bold;">${escapeHtml(l.table.heading)}</td></tr>
-        ${rows.map(([k, v]) => `<tr><td style="${CELL}width:26%;">${escapeHtml(k)}</td><td style="${CELL}">${escapeHtml(v)}</td></tr>`).join('')}
+        ${rows.map(([k, v]) => `<tr><td style="${CELL}width:26%;">${escapeHtml(k)}</td><td style="${CELL}white-space:pre-wrap;">${escapeHtml(v)}</td></tr>`).join('')}
       </table>`
     : '';
 
@@ -102,7 +102,7 @@ export function renderLetter(l: LetterEmail): { html: string; text: string } {
     greeting,
     '',
     l.intro.trim(),
-    ...(l.table && rows.length ? ['', l.table.heading, ...rows.map(([k, v]) => `- ${k}: ${v}`)] : []),
+    ...(l.table && rows.length ? ['', l.table.heading, ...rows.map(([k, v]) => `- ${k}: ${v.trim().replace(/\n/g, '\n  ')}`)] : []),
     ...sections.flatMap((s) => ['', `${s.title}:`, ...(Array.isArray(s.body) ? s.body.filter((x) => x?.trim()).map((x) => `- ${x}`) : [String(s.body).trim()])]),
     ...(l.outro?.trim() ? ['', l.outro.trim()] : []),
     ...(url ? ['', `${l.link!.label}: ${url}`] : []),

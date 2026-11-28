@@ -444,7 +444,12 @@ export default function TicketDetailPage() {
   // product's project manager (or an Admin) decides.
   const requestReopenMutation = useMutation({
     mutationFn: (reason: string) => api.post(`/api/tickets/${id}/reopen-request`, { reason }),
-    onSuccess: () => { invalidateTicket(); toast.success('Reopen request sent for approval'); },
+    // A client's request reopens the ticket at once; only a staff request on an
+    // internal ticket still waits (PENDING) for an Admin.
+    onSuccess: (res) => {
+      invalidateTicket();
+      toast.success(res.data?.reopenRequestStatus === 'PENDING' ? 'Reopen request sent for approval' : 'Ticket reopened — the assigned agent has been notified');
+    },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error sending the reopen request'),
   });
   const withdrawReopenMutation = useMutation({

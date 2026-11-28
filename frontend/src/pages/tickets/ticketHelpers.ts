@@ -85,14 +85,25 @@ export function isReopenedTicket(t: Pick<TicketSummary, 'ticketStatus' | 'reopen
   return t.ticketStatus === REOPENED_STATUS || t.reopenRequestStatus === 'PENDING';
 }
 
+/** The work got done: Resolved or Closed. What the ITSM "resolved" figures count. */
 export function isTerminalStatus(statusLabel?: string | null) {
   const s = (statusLabel ?? '').toLowerCase();
   return s === 'resolved' || s === 'closed';
 }
 
-/** Overdue = past its due date and not yet resolved/closed (a condition, not a status). */
+/**
+ * Nobody will work it any more: Resolved, Closed — or Rejected, which
+ * `reject()` writes literally and which is finished without being resolved.
+ * Every "is this still open work?" question asks this, never `isTerminalStatus`
+ * (Rejected used to count as open on the dashboard and the list).
+ */
+export function isSettledStatus(statusLabel?: string | null) {
+  return isTerminalStatus(statusLabel) || (statusLabel ?? '').toLowerCase() === 'rejected';
+}
+
+/** Overdue = past its due date and not yet settled (a condition, not a status). */
 export function isOverdueTicket(t: Pick<TicketSummary, 'ticketStatus' | 'dueDate'>) {
-  return !isTerminalStatus(t.ticketStatus) && !!t.dueDate && new Date(t.dueDate) < new Date();
+  return !isSettledStatus(t.ticketStatus) && !!t.dueDate && new Date(t.dueDate) < new Date();
 }
 
 /** Raised today (local day, same convention as the dashboard's "Due today") and not yet overdue. */
@@ -131,7 +142,7 @@ export function monthLabel(key: string) {
 }
 
 export function formatDueStatus(dueDate?: string | null, statusLabel?: string | null): { label: string; tone: 'overdue' | 'today' | 'soon' | 'ok' | 'none' } {
-  if (isTerminalStatus(statusLabel)) return { label: statusLabel ?? '', tone: 'ok' };
+  if (isSettledStatus(statusLabel)) return { label: statusLabel ?? '', tone: 'ok' };
   if (!dueDate) return { label: 'No due date', tone: 'none' };
 
   const due = new Date(dueDate);
@@ -237,9 +248,9 @@ export function formatCountdown(
  * their life (falls back to 48h for a ticket with no policy behind it).
  */
 export function getSlaMeta(t: Pick<TicketSummary, 'dueDate' | 'slaHours' | 'ticketStatus'> & { slaPausedAt?: string | null }): { label: string; className: string; title: string } {
-  // The clock stops on resolve/close. Read that off the live status, not
-  // `closedDate` — a ticket moved back out of Closed needs its countdown back.
-  if (isTerminalStatus(t.ticketStatus)) return { label: '—', className: SLA_BADGE_CLASS.none, title: 'SLA clock stopped' };
+  // The clock stops on resolve/close (and on a rejection). Read that off the live
+  // status, not `closedDate` — a ticket moved back out of Closed needs its countdown back.
+  if (isSettledStatus(t.ticketStatus)) return { label: '—', className: SLA_BADGE_CLASS.none, title: 'SLA clock stopped' };
   if (!t.dueDate) return { label: '—', className: SLA_BADGE_CLASS.none, title: 'No due date set' };
   if (t.slaPausedAt) return { label: 'Paused', className: SLA_BADGE_CLASS.none, title: 'SLA paused — waiting on the client' };
 

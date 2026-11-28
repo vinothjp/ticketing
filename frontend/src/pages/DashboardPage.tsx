@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Combobox } from '@/components/ui/combobox';
-import { getPriorityMeta, formatDueStatus, isTerminalStatus, isOverdueTicket, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, type TicketSummary } from './tickets/ticketHelpers';
+import { getPriorityMeta, formatDueStatus, isSettledStatus, isOverdueTicket, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, type TicketSummary } from './tickets/ticketHelpers';
 import { staffLabel } from '@/lib/staffLabel';
 import { ticketSourceLabel, useProviderName } from '@/lib/ticketSource';
 
@@ -176,7 +176,7 @@ export default function DashboardPage() {
 
 
   const stats = useMemo(() => {
-    const open = scoped.filter((t) => !isTerminalStatus(t.ticketStatus));
+    const open = scoped.filter((t) => !isSettledStatus(t.ticketStatus));
     const now = new Date();
     const dueToday = open.filter((t) => {
       if (!t.dueDate) return false;

@@ -16,7 +16,7 @@ import {
   DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuLabel, DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
-import { getPriorityMeta, getSlaMeta, isOverdueTicket, isTerminalStatus, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, getApprovalMeta, getReopenMeta, monthKey, monthLabel, dayKey, monthRange, agentName, type TicketSummary } from './ticketHelpers';
+import { getPriorityMeta, getSlaMeta, isOverdueTicket, isSettledStatus, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, getApprovalMeta, getReopenMeta, monthKey, monthLabel, dayKey, monthRange, agentName, type TicketSummary } from './ticketHelpers';
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 
@@ -214,8 +214,8 @@ export default function TicketListPage() {
     if (view === 'pending') list = list.filter(awaitsMe);
     if (priorityFilter !== 'all') list = list.filter((t) => (t.priority ?? '').toLowerCase() === priorityFilter);
     if (categoryFilter !== 'all') list = list.filter((t) => t.ticketCategory === categoryFilter);
-    if (statusFilter === OPEN_STATUSES) list = list.filter((t) => !isTerminalStatus(t.ticketStatus));
-    else if (statusFilter === SETTLED_STATUSES) list = list.filter((t) => isTerminalStatus(t.ticketStatus));
+    if (statusFilter === OPEN_STATUSES) list = list.filter((t) => !isSettledStatus(t.ticketStatus));
+    else if (statusFilter === SETTLED_STATUSES) list = list.filter((t) => isSettledStatus(t.ticketStatus));
     else if (statusFilter === REOPENED_STATUS) list = list.filter(isReopenedTicket); // + pending reopen requests
     else if (statusFilter !== 'all') list = list.filter((t) => t.ticketStatus === statusFilter);
     if (companyFilter !== 'all') list = list.filter((t) => t.customerCompany?.id === companyFilter);

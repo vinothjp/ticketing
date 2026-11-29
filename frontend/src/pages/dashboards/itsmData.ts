@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../lib/api';
-import { isTerminalStatus, type TicketSummary } from '../tickets/ticketHelpers';
+import { isTerminalStatus, isSettledStatus, type TicketSummary } from '../tickets/ticketHelpers';
 import type { ChangeRequestSummary } from '../change-requests/changeRequestMeta';
 
 /**
@@ -91,11 +91,12 @@ function ticketStats(list: TicketSummary[]) {
   return {
     total: list.length,
     resolved: resolved.length,
-    open: list.length - resolved.length,
+    // Counted directly, not total − resolved: a Rejected ticket is neither.
+    open: list.filter((t) => !isSettledStatus(t.ticketStatus)).length,
     avgHours: hours.length ? hours.reduce((s, h) => s + h, 0) / hours.length : null,
     sla: pct(met, timed.length),
     // Exceptions: still open and already past the SLA due date.
-    exceptions: list.filter((t) => !isTerminalStatus(t.ticketStatus) && t.dueDate && new Date(t.dueDate).getTime() < now).length,
+    exceptions: list.filter((t) => !isSettledStatus(t.ticketStatus) && t.dueDate && new Date(t.dueDate).getTime() < now).length,
   };
 }
 
@@ -185,7 +186,7 @@ export function useItsmData(filters: Filters, trendMonths = 6) {
       };
     });
 
-    const openNow = all.filter((t) => !isTerminalStatus(t.ticketStatus));
+    const openNow = all.filter((t) => !isSettledStatus(t.ticketStatus));
     const queue = PRIORITIES.map((pr) => ({ priority: pr, count: openNow.filter((t) => (t.priority ?? '').toLowerCase() === pr).length }));
 
     const issueCounts = new Map<string, number>();

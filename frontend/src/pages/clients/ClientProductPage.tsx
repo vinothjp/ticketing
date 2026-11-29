@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ProductIcon from '@/components/ProductIcon';
 import ConsultantGrid from '@/components/ConsultantGrid';
+import ConsultantSaveBar from '@/components/ConsultantSaveBar';
+import { useConsultantDraft } from '@/components/useConsultantDraft';
 import ManagerSelect from '@/components/ManagerSelect';
 import DeploymentModelChoice, { hasDeploymentModel } from '@/components/DeploymentModelChoice';
 import SupportHoursChoice from '@/components/SupportHoursChoice';
@@ -93,6 +95,8 @@ export default function ClientProductPage() {
     for (const a of cat?.consultants ?? []) byId.set(a.user.id, a.user);
     return [...byId.values()];
   })();
+  // This product's consultants are a draft until their own Save (client request — no auto-save).
+  const team = useConsultantDraft({ companyId: companyId!, saved: productConsultants, staff: productAgents, addBody: { productId: cp?.productId } });
 
   // Warranty is free support, so a new/unsaved coverage starts Unlimited.
   const [terms, setTerms] = useState({ coverageType: 'WARRANTY' as 'WARRANTY' | 'AMC', startDate: '', endDate: '', supportHoursUnlimited: true, supportHours: 0, visits: 0, contractAmount: 0,
@@ -184,14 +188,6 @@ export default function ClientProductPage() {
   });
   const doRemove = () => run(api.delete(`/api/customer-companies/purchased-products/${cpId}`), 'Product removed').then(() => navigate(`/admin/clients/${companyId}`));
 
-  // consultants for this product — grid of Module × Technical / Functional / Others
-  const removeConsultant = (id: string) => run(api.delete(`/api/customer-companies/consultants/${id}`));
-  const setPrimaryConsultant = (id: string) => run(api.put(`/api/customer-companies/consultants/${id}/primary`, {}));
-  const addConsultant = (moduleId: string | null, col: string, userId: string) =>
-    run(api.post(`/api/customer-companies/${companyId}/consultants`, {
-      userId, productId: cp!.productId, moduleId: moduleId || undefined,
-      track: col === 'OTHERS' ? undefined : col,
-    }), 'Consultant assigned');
 
   const setProductManager = (userId: string | null) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/manager`, { userId }),
@@ -366,11 +362,14 @@ export default function ClientProductPage() {
 
       {/* Consultants — full-width grid of Module × Technical / Functional / Others */}
       <section className={customerScoped ? 'space-y-3' : 'mt-8 space-y-3'}>
-        <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground"><Users className="size-4" /> Consultants for this product</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground"><Users className="size-4" /> Consultants for this product</h2>
+          {isAdmin && <ConsultantSaveBar draft={team} />}
+        </div>
         <p className="text-sm text-muted-foreground">Route this client's tickets per module and track. Type a name to assign. Empty cells fall back to the module's default routing. The switch beside a module makes it active or inactive for this client — an inactive module can't be picked on their new tickets.</p>
         {/* Rows follow the product's "Assign consultants" mode: one per module, or a
             single whole-product row (client request — never both). */}
-        <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={productConsultants} staff={productAgents} onAdd={addConsultant} onRemove={removeConsultant} onPrimary={setPrimaryConsultant} readOnly={!isAdmin}
+        <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={team.consultants} staff={productAgents} onAdd={team.onAdd} onRemove={team.onRemove} onPrimary={team.onPrimary} readOnly={!isAdmin}
           inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive} />
       </section>
 

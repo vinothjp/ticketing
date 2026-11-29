@@ -13,6 +13,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import ProductIcon from '@/components/ProductIcon';
 import ManagerSelect from '@/components/ManagerSelect';
 import ConsultantGrid from '@/components/ConsultantGrid';
+import ConsultantSaveBar from '@/components/ConsultantSaveBar';
+import { useConsultantDraft } from '@/components/useConsultantDraft';
 import SupportHoursChoice from '@/components/SupportHoursChoice';
 import AutoAssignChoice from '@/components/AutoAssignChoice';
 import SupportHoursConfig from '@/components/SupportHoursConfig';
@@ -233,10 +235,6 @@ export default function ClientDetailPage() {
 
   // ---- contract consultants (common team for the whole customer contract) ----
   const contractConsultants = consultants.filter((c) => !c.productId && !c.moduleId);
-  const addContractConsultant = (_moduleId: string | null, col: string, userId: string) =>
-    run(api.post(`/api/customer-companies/${companyId}/consultants`, { userId, track: col === 'OTHERS' ? undefined : col }), 'Consultant assigned');
-  const removeConsultant = (id: string) => run(api.delete(`/api/customer-companies/consultants/${id}`));
-  const setPrimaryConsultant = (id: string) => run(api.put(`/api/customer-companies/consultants/${id}/primary`, {}));
 
   const logoOf = (pid: string) => catalog.find((c) => c.id === pid)?.imageUrl;
   // Default-consultant dropdown offers only agents assigned (in the Products screen)
@@ -250,6 +248,8 @@ export default function ClientDetailPage() {
     }
     return [...byId.values()];
   })();
+  // Default consultants are a draft until their own Save (client request — no auto-save).
+  const defaultTeam = useConsultantDraft({ companyId: companyId!, saved: contractConsultants, staff: clientProductAgents });
 
   return (
     <div>
@@ -505,9 +505,12 @@ export default function ClientDetailPage() {
       {/* The client's common team. One shared set whatever the contract scope —
           per-product overrides live on the product page. */}
       <section className="space-y-3">
-        <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground"><Users className="size-4" /> Default consultants</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground"><Users className="size-4" /> Default consultants</h2>
+          {isAdmin && <ConsultantSaveBar draft={defaultTeam} />}
+        </div>
         <p className="text-sm text-muted-foreground">Route this client’s tickets to these agents for every product, unless that product has its own consultant assigned.</p>
-        <ConsultantGrid modules={[]} consultants={contractConsultants} staff={clientProductAgents} onAdd={addContractConsultant} onRemove={removeConsultant} onPrimary={setPrimaryConsultant} emptyRowLabel="All products" readOnly={!isAdmin} />
+        <ConsultantGrid modules={[]} consultants={defaultTeam.consultants} staff={clientProductAgents} onAdd={defaultTeam.onAdd} onRemove={defaultTeam.onRemove} onPrimary={defaultTeam.onPrimary} emptyRowLabel="All products" readOnly={!isAdmin} />
       </section>
 
 

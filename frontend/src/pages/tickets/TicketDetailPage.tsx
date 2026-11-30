@@ -997,6 +997,17 @@ export default function TicketDetailPage() {
                           if (pending) {
                             return <p className="text-sm text-muted-foreground">Assignable once the ticket is approved.</p>;
                           }
+                          // A Closed ticket keeps its agent until it is reopened
+                          // (client request; the server refuses it too).
+                          if (statusMeaning === 'closed') {
+                            const holder = ticket.technicians[0]?.user;
+                            return (
+                              <div>
+                                <div className="text-sm text-foreground">{holder ? staffLabel(holder) : 'Unassigned'}</div>
+                                <p className="text-xs text-muted-foreground">Can be changed once the ticket is reopened.</p>
+                              </div>
+                            );
+                          }
                           return (
                             // Typeable, 5 rows then scroll (client request). Still a
                             // draft like every field here — Save writes it.

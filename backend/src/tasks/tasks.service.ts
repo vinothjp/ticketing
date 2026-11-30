@@ -15,6 +15,10 @@ import {
   SETTLED_TASK_STATUSES,
   TASK_STATUS_LABELS,
 } from './task-status';
+import { technicalLeadFor } from '../tickets/technical-lead';
+
+/** A task's grid id, `T-001` — as `taskCode()` renders it on the frontend. */
+const taskCode = (n: number | null | undefined) => `T-${String(n ?? 0).padStart(3, '0')}`;
 
 /**
  * Hours between two stamps, to four decimals. Fine enough that a short stretch —
@@ -247,45 +251,6 @@ export class TasksService {
     });
   }
 
-  /**
-   * Tell an agent a task is now theirs. Until this existed the only way to learn
-   * of one was to open the ticket and look — the assignment fired no email and no
-   * bell, so a task could sit untouched simply because nobody knew about it.
-   *
-   * The `link` opens the ticket's Tasks tab rather than its default one: that is
-   * the tab the agent has to be in, and with the grid scoped to the viewer it now
-   * shows exactly the task this notification is about.
-   *
-   * Never fired at the actor — assigning a task to yourself is not news — and
-   * best-effort, so a notification that fails to write cannot lose the task it
-   * was announcing.
-   */
-  private async notifyAssignee(p: {
-    clientId: string;
-    assigneeUserId: string;
-    actorId: string;
-    ticketId: string;
-    ticketNumber: string;
-    subject: string;
-    title: string;
-    reassigned: boolean;
-  }) {
-    if (p.assigneeUserId === p.actorId) return;
-    try {
-      await this.notifications.notify({
-        clientId: p.clientId,
-        userId: p.assigneeUserId,
-        type: 'TASK_ASSIGNED',
-        ticketId: p.ticketId,
-        title: p.reassigned ? 'Task reassigned to you' : 'Task assigned to you',
-        body: `"${p.title}" on ${p.ticketNumber} — ${p.subject}`,
-        link: `/tickets/${p.ticketId}?tab=tasks`,
-      });
-    } catch {
-      /* best-effort, like every other notification in this codebase */
-    }
-  }
-
   async create(ticketId: string, clientId: string, dto: CreateTaskDto, actorId: string, viewer: TicketViewer) {
     const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
     this.tickets.assertNotHeld(ticket);
@@ -293,6 +258,17 @@ export class TasksService {
     // Both counters are max+1 rather than a count, so deleting a task never hands
     // its number to the next one — the grid's Task ID has to keep meaning the same
     // task in a comment or a conversation about it.
+    // Technical assistance (client request): refused when no technical lead
+    // applies to this ticket's product line — the Add task tick is blocked for
+    // the same reason. The task goes to the lead unless the agent picked
+    // someone else.
+    const technical = !!dto.technicalAssistance;
+    let assigneeUserId = dto.assigneeUserId || undefined;
+    if (technical) {
+      const { lead, reason } = await technicalLeadFor(this.prisma, clientId, ticket);
+      if (!lead) throw new BadRequestException(reason ?? 'Assign a technical lead first');
+      assigneeUserId ??= lead.id;
+    }
     const last = await this.prisma.ticketTask.aggregate({
       where: { ticketId },
       _max: { sortOrder: true, taskNumber: true },
@@ -303,22 +279,26 @@ export class TasksService {
         taskNumber: (last._max.taskNumber ?? 0) + 1,
         title: dto.title,
         description: dto.description,
-        assigneeUserId: dto.assigneeUserId,
-        assigneeName: await this.assigneeName(dto.assigneeUserId),
+        technicalAssistance: technical,
+        assigneeUserId,
+        assigneeName: await this.assigneeName(assigneeUserId),
         dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
         estimatedHours: dto.estimatedHours ?? null,
         sortOrder: (last._max.sortOrder ?? -1) + 1,
         createdBy: actorId,
       },
     });
-    await this.activity.log({ ticketId, actorUserId: actorId, type: 'TASK_ADDED', summary: `Task added: ${dto.title}` });
+    await this.activity.log({
+      ticketId, actorUserId: actorId, type: 'TASK_ADDED',
+      summary: `${technical ? 'Technical assistance task' : 'Task'} added: ${dto.title}`,
+    });
     // A task is often raised unassigned and picked up later; only an assignment
-    // made here is news to anyone.
-    if (dto.assigneeUserId) {
-      await this.notifyAssignee({
-        clientId, assigneeUserId: dto.assigneeUserId, actorId, ticketId,
-        ticketNumber: ticket.ticketNumber, subject: ticket.subject,
-        title: task.title, reassigned: false,
+    // made here — or a call for technical assistance — is news to anyone. Who
+    // hears of it is the Email Configuration's task events.
+    if (assigneeUserId || technical) {
+      await this.tickets.announceTask(clientId, ticketId, {
+        taskTitle: task.title, taskCode: taskCode(task.taskNumber), description: task.description,
+        assigneeUserId: assigneeUserId ?? null, actorId, reassigned: false, technicalAssistance: technical,
       });
     }
     return task;
@@ -427,10 +407,11 @@ export class TasksService {
       ? dto.assigneeUserId
       : null;
     if (handedTo) {
-      await this.notifyAssignee({
-        clientId, assigneeUserId: handedTo, actorId, ticketId,
-        ticketNumber: ticket.ticketNumber, subject: ticket.subject,
-        title: task.title, reassigned: !!existing.assigneeUserId,
+      // A handover — e.g. the technical lead passing the task to a consultant —
+      // is the Email Configuration's TASK_ASSIGNED event.
+      await this.tickets.announceTask(clientId, ticketId, {
+        taskTitle: task.title, taskCode: taskCode(task.taskNumber), description: task.description,
+        assigneeUserId: handedTo, actorId, reassigned: !!existing.assigneeUserId, technicalAssistance: false,
       });
     }
 

@@ -77,6 +77,11 @@ export async function assertUserDeletable(prisma: PrismaService, userId: string,
     [['module consultant list', 'module consultant lists'], count(prisma.moduleConsultant.count({ where: { userId } }))],
     [['client as account manager', 'clients as account manager'], count(prisma.customerCompany.count({ where: { accountManagerId: userId } }))],
     [['client product as project manager', 'client products as project manager'], count(prisma.customerCompanyProduct.count({ where: { productManagerId: userId } }))],
+    // The Organization screen's technical leads (one per product line).
+    [['technical lead post', 'technical lead posts'], count(prisma.client.count({ where: { OR: [
+      { technicalLeadB1Id: userId }, { technicalLeadS4PrivateId: userId },
+      { technicalLeadS4PublicId: userId }, { technicalLeadS4OnPremId: userId },
+    ] } }))],
   ];
   const results = await Promise.all(checks.map(([, c]) => c));
   const links = checks

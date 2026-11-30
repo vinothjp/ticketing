@@ -24,6 +24,7 @@ import {
   FREE_STATUS_LABELS, issueTypeLabel, offeredIssueTypes, pickLeastLoaded, routingIssueType, type AgentPicker,
 } from './auto-assign';
 import { formatTenantStamp, renderTicketEmail, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
+import { technicalLeadFor } from './technical-lead';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
 import {
@@ -1103,6 +1104,140 @@ export class TicketsService {
       }
       case 'TENANT_ADMINS':
         return this.tenantAdmins(clientId);
+      case 'TASK_ASSIGNEE':
+        return []; // only a task event knows, and it passes them in
+      case 'TECHNICAL_LEAD': {
+        // The Organization screen's lead for this ticket's product line.
+        const { lead } = await technicalLeadFor(this.prisma, clientId, t);
+        return lead ? [lead] : [];
+      }
+    }
+  }
+
+  /**
+   * The technical lead a "Technical assistance" task on this ticket goes to by
+   * default (`technical-lead.ts`), or why there is none. Staff only — it feeds
+   * the Add task tick.
+   */
+  async technicalLead(id: string, clientId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    const r = await technicalLeadFor(this.prisma, clientId, ticket);
+    return {
+      line: r.line,
+      reason: r.reason,
+      lead: r.lead ? { id: r.lead.id, username: r.lead.username, name: r.lead.name } : null,
+    };
+  }
+
+  /**
+   * A ticket task given to someone — the Email Configuration's task events, so
+   * nothing here names a recipient (client request). A task raised for
+   * technical assistance fires TECHNICAL_ASSISTANCE_REQUESTED first (the
+   * product's technical lead, by default); then TASK_ASSIGNED tells the
+   * assignee, unless the first event already reached them. A handover fires
+   * TASK_ASSIGNED alone. The actor is never told of their own action. Never throws.
+   */
+  async announceTask(clientId: string, ticketId: string, p: {
+    taskTitle: string;
+    taskCode: string;
+    description?: string | null;
+    assigneeUserId: string | null;
+    actorId: string;
+    reassigned: boolean;
+    technicalAssistance: boolean;
+  }) {
+    try {
+      const ticket = await this.prisma.ticket.findUnique({
+        where: { id: ticketId },
+        select: {
+          id: true, ticketNumber: true, subject: true, customerCompanyId: true, productId: true,
+          requestorUserId: true, requestorEmail: true, requestorName: true, resolvedById: true,
+        },
+      });
+      if (!ticket) return;
+      const [assignee, actor] = await Promise.all([
+        p.assigneeUserId
+          ? this.prisma.user.findFirst({ where: { id: p.assigneeUserId, isActive: true }, select: { id: true, username: true, name: true, email: true } })
+          : null,
+        this.prisma.user.findUnique({ where: { id: p.actorId }, select: { username: true, name: true } }),
+      ]);
+      const n = ticket.ticketNumber;
+      const label = `${n} — ${ticket.subject}`;
+      const link = `/tickets/${ticketId}?tab=tasks`;
+      const by = actor ? displayName(actor) : 'A colleague';
+      const to = assignee ? displayName(assignee) : 'nobody yet';
+      const taskRows: [string, string | null | undefined][] = [
+        ['Task', `${p.taskCode} — ${p.taskTitle}`],
+        ['Task Assignee', assignee ? agentContact([assignee]) : 'Not assigned yet'],
+        ['Task Details', p.description?.trim() || null],
+      ];
+      const ticketRows = ['number', 'subject', 'requestedBy', 'client', 'product', 'priority', 'status', 'assignedAgent'] as const;
+      const taskAssigneePeople = assignee ? [assignee] : [];
+
+      let reached = new Set<string>();
+      if (p.technicalAssistance) {
+        reached = await this.fireEvent(clientId, 'TECHNICAL_ASSISTANCE_REQUESTED', {
+          ticket, actorId: p.actorId,
+          people: { TASK_ASSIGNEE: taskAssigneePeople },
+          mail: {
+            agent: {
+              subject: `[Technical Assistance] - ${n} · ${p.taskCode}`,
+              content: {
+                intro: `${by} has requested technical assistance on the following ticket, and the task below has been assigned to ${to}.\n` +
+                  'Please review it, and either work on it yourself or assign it to a technical consultant.',
+                fields: [...ticketRows, ...taskRows],
+                outro: 'Open the task from the ticket\'s Tasks tab to change its assignee or log the work.',
+                linkLabel: 'View Task',
+                linkQuery: '?tab=tasks',
+              },
+            },
+          },
+          bell: {
+            agent: {
+              type: 'TECHNICAL_ASSISTANCE_REQUESTED', title: 'Technical assistance requested',
+              body: `"${p.taskTitle}" on ${label} · from ${by}`, link,
+            },
+          },
+          detail: `technical assistance: ${p.taskTitle}`,
+        });
+      }
+      if (!assignee || reached.has(assignee.id)) return;
+      await this.fireEvent(clientId, 'TASK_ASSIGNED', {
+        ticket, actorId: p.actorId,
+        people: { TASK_ASSIGNEE: taskAssigneePeople },
+        skipUserIds: [...reached],
+        mail: {
+          TASK_ASSIGNEE: {
+            subject: `[Task ${p.reassigned ? 'Reassigned' : 'Assigned'}] - ${n} · ${p.taskCode}`,
+            content: {
+              intro: `A task on the following ticket has been ${p.reassigned ? 'reassigned' : 'assigned'} to you by ${by}.\n` +
+                'Please review it and take the necessary action.',
+              fields: [...ticketRows, ...taskRows],
+              linkLabel: 'View Task',
+              linkQuery: '?tab=tasks',
+            },
+          },
+          agent: {
+            subject: `[Task Assigned] - ${n} · ${p.taskCode}`,
+            content: {
+              intro: `A task on the following ticket has been assigned to ${to} by ${by}.`,
+              fields: [...ticketRows, ...taskRows],
+              linkLabel: 'View Task',
+              linkQuery: '?tab=tasks',
+            },
+          },
+        },
+        bell: {
+          TASK_ASSIGNEE: {
+            type: 'TASK_ASSIGNED', title: p.reassigned ? 'Task reassigned to you' : 'Task assigned to you',
+            body: `"${p.taskTitle}" on ${label}`, link,
+          },
+          agent: { type: 'TASK_ASSIGNED', title: 'Task assigned', body: `"${p.taskTitle}" on ${label} · to ${to}`, link },
+        },
+        detail: `task: ${p.taskTitle}`,
+      });
+    } catch (err) {
+      this.logger.error(`Failed to announce a task on ticket ${ticketId}`, err instanceof Error ? err.stack : String(err));
     }
   }
 
@@ -2014,6 +2149,12 @@ export class TicketsService {
     // Can't assign an agent to a ticket that hasn't cleared approval yet.
     if (ticket.approvalStatus !== 'NONE' && ticket.approvalStatus !== 'APPROVED') {
       throw new BadRequestException('This ticket is awaiting approval and cannot be assigned yet');
+    }
+    // A Closed ticket keeps the agent who worked it (client request): the agent
+    // changes again only once it is reopened. Read off the live status label,
+    // like the status freeze, so it holds again after every reopen → close round.
+    if ((await this.statusLabel(clientId, ticket.ticketStatus)) === 'closed') {
+      throw new BadRequestException('This ticket is closed — its assigned agent can only change once the ticket is reopened');
     }
 
     const ownedUsers = await this.prisma.user.count({

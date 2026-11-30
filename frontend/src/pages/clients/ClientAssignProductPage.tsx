@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import ConsultantGrid from '@/components/ConsultantGrid';
+import DeploymentModelChoice, { hasDeploymentModel } from '@/components/DeploymentModelChoice';
 import SupportHoursChoice from '@/components/SupportHoursChoice';
 import SupportHoursConfig from '@/components/SupportHoursConfig';
 import AutoAssignChoice from '@/components/AutoAssignChoice';
@@ -76,6 +77,10 @@ export default function ClientAssignProductPage() {
   // Consultant draft, pre-filled from the selected product's own module/product
   // consultants (a one-time snapshot the admin can edit before assigning).
   const assignProduct = catalog.find((c) => c.id === assign.productId);
+  // S/4HANA's deployment model is chosen here, at assignment, and is required
+  // (client request) — it is what picks the product's technical lead.
+  const [deploymentModel, setDeploymentModel] = useState<string | null>(null);
+  const needsDeployment = hasDeploymentModel(assignProduct?.name);
   // The agent dropdown only offers agents assigned to this product in the Products screen.
   const productAgents = (() => {
     const byId = new Map<string, StaffUser>();
@@ -116,6 +121,7 @@ export default function ClientAssignProductPage() {
   const [saving, setSaving] = useState(false);
   const doAssign = async () => {
     if (!assign.productId) return;
+    if (needsDeployment && !deploymentModel) { toast.error(`Pick the deployment model for ${assignProduct?.name}`); return; }
     if (!customerScoped) {
       if (assign.startDate && assign.endDate && assign.endDate <= assign.startDate) { toast.error('End date must be after the start date'); return; }
       if (!assign.supportHoursUnlimited && Number(assign.supportHours) <= 0) { toast.error('Enter support hours greater than 0, or choose Unlimited'); return; }
@@ -124,6 +130,7 @@ export default function ClientAssignProductPage() {
     try {
       const { data: created } = await api.post(`/api/customer-companies/${companyId}/purchased-products`, {
         productId: assign.productId,
+        ...(needsDeployment && deploymentModel ? { deploymentModel } : {}),
         // Under a shared contract only the product itself is recorded — sending
         // terms here would write a per-product pool nothing reads.
         ...(customerScoped ? {} : {
@@ -190,11 +197,15 @@ export default function ClientAssignProductPage() {
       <div className="space-y-6">
         <div className="space-y-1.5">
           <label className="text-sm font-medium">Product</label>
-          <Select value={assign.productId} onValueChange={(v) => setAssign({ ...assign, productId: v })}>
+          <Select value={assign.productId} onValueChange={(v) => { if (!v || v === assign.productId) return; setAssign({ ...assign, productId: v }); setDeploymentModel(null); }}>
             <SelectTrigger className="max-w-sm"><SelectValue placeholder="Choose a product" /></SelectTrigger>
             <SelectContent>{assignable.length === 0 ? <SelectItem value="__none" disabled>All products assigned</SelectItem> : assignable.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
           </Select>
         </div>
+
+        {needsDeployment && (
+          <DeploymentModelChoice required value={deploymentModel} onChange={setDeploymentModel} />
+        )}
 
         {impl ? (
           <p className="max-w-2xl rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">

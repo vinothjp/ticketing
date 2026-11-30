@@ -8,6 +8,10 @@ import { CreateClientUserDto } from './dto/create-client-user.dto';
 import * as bcrypt from 'bcryptjs';
 import { join } from 'path';
 import { unlink } from 'fs/promises';
+import { assertAssignableManager } from '../customer-companies/client-managers';
+
+/** The Organization screen's technical leads, one per product line (`tickets/technical-lead.ts`). */
+const TECHNICAL_LEAD_KEYS = ['technicalLeadB1Id', 'technicalLeadS4PrivateId', 'technicalLeadS4PublicId', 'technicalLeadS4OnPremId'] as const;
 
 @Injectable()
 export class ClientsService {
@@ -165,10 +169,22 @@ export class ClientsService {
       helpdeskEmail?: string | null;
       ticketMaxOpenPerAgent?: number | null;
       defaultIssueType?: string;
+      technicalLeadB1Id?: string | null;
+      technicalLeadS4PrivateId?: string | null;
+      technicalLeadS4PublicId?: string | null;
+      technicalLeadS4OnPremId?: string | null;
     },
     actorId: string,
   ) {
     const current = await this.findOne(id);
+    // Technical leads: an empty pick clears; anyone set must be an active
+    // internal staff user of this tenant.
+    for (const key of TECHNICAL_LEAD_KEYS) {
+      const v = dto[key];
+      if (v === undefined) continue;
+      if (!v) { dto = { ...dto, [key]: null }; continue; }
+      await assertAssignableManager(this.prisma, v, id, 'technical lead');
+    }
     // Critical ticket admin: a blank address is stored as none, and the alerts
     // cannot be on without one — they would silently go nowhere.
     if (dto.criticalTicketEmail !== undefined) {

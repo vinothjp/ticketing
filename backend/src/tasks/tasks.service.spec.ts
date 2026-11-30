@@ -72,6 +72,8 @@ function build(task: TaskRow, events: EventRow[] = [], worklogHours: number | nu
     assertNotHeld: jest.fn(),
     // Resolves for an open ticket; a test overrides it to model a settled one.
     assertTicketOpen: jest.fn().mockResolvedValue(undefined),
+    // Task assignments are announced through the Email Configuration's task events.
+    announceTask: jest.fn().mockResolvedValue(undefined),
   };
   const activity = { log: jest.fn().mockResolvedValue(undefined) };
   const notifications = { notify: jest.fn().mockResolvedValue(undefined) };

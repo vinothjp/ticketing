@@ -647,8 +647,9 @@ function AssignedTo({
   const q = query.trim().toLowerCase();
   const shown = q ? agents.filter((u) => staffLabel(u).toLowerCase().includes(q)) : agents;
 
-  // Agents just see the assignee text.
-  if (!isAdmin) {
+  // Agents just see the assignee text — and so does everyone on a Closed
+  // ticket, whose agent changes again only once it is reopened (client request).
+  if (!isAdmin || (ticket.ticketStatus ?? '').toLowerCase() === 'closed') {
     return <span>Assigned To : <span className="text-foreground">{label}</span></span>;
   }
 

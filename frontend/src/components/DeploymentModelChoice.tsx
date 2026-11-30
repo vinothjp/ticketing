@@ -21,14 +21,16 @@ export const hasDeploymentModel = (productName?: string | null) =>
  * hand-rolled one and fires on every click, so a re-pick is ignored here.
  */
 export default function DeploymentModelChoice({
-  value, onChange, disabled, className,
-}: { value: string | null; onChange: (v: string) => void; disabled?: boolean; className?: string }) {
+  value, onChange, disabled, className, required,
+}: { value: string | null; onChange: (v: string) => void; disabled?: boolean; className?: string; required?: boolean }) {
   return (
     // The label stays on the options' line, like Support hours; the three
     // options sit beside it on one row, wrapping only when narrow (ECC was
     // dropped by client request, which left a 2×2 grid with a stranded cell).
     <div className={cn('flex items-start gap-x-5', className)}>
-      <span className="shrink-0 whitespace-nowrap text-sm font-medium text-foreground">Deployment model</span>
+      <span className="shrink-0 whitespace-nowrap text-sm font-medium text-foreground">
+        Deployment model{required && <span className="text-destructive"> *</span>}
+      </span>
       <RadioGroup value={value ?? ''} disabled={disabled}
         onValueChange={(v) => { if (v && v !== value) onChange(v); }}
         className="flex min-w-0 flex-wrap gap-x-8 gap-y-1.5">

@@ -96,6 +96,20 @@ model Client {
   // no Issue type field, or the field was left blank. TECHNICAL | FUNCTIONAL |
   // OTHERS. Routing only: it is never written onto the ticket.
   defaultIssueType String @default("TECHNICAL")
+  // Technical leads (Organization screen, client request): the agent a ticket
+  // task marked "Technical assistance" is assigned to by default, picked by the
+  // ticket's product line — SAP Business One, or S/4HANA by the client
+  // product's deployment model. Any active internal staff user; null = none set
+  // (the tick is then refused). In `assertUserDeletable`.
+  technicalLeadB1Id          String?
+  technicalLeadS4PrivateId   String?
+  technicalLeadS4PublicId    String?
+  technicalLeadS4OnPremId    String?
+  // Which Email Configuration events this tenant's rules have been seeded for.
+  // Rules are seeded whole on first use; an event added later is seeded once
+  // when this is below its version, so an admin who then deletes its rows is
+  // not overridden. See NotificationRulesService.list.
+  notificationRulesVersion   Int      @default(1)
   // Helpdesk email (Organization screen): CC'd on every ticket email — one copy
   // per email event, never once per recipient. Null = no CC.
   helpdeskEmail        String?
@@ -1063,6 +1077,11 @@ model TicketTask {
   // default the "log time" prompt on a status change is prefilled with — an
   // estimate, never itself charged to the support-hours pool.
   estimatedHours Decimal?
+  // Raised for technical assistance (the Add task tick): routed to the
+  // product's technical lead by default, fires the Email Configuration's
+  // TECHNICAL_ASSISTANCE_REQUESTED event, shows a small "Tech" badge. Kept
+  // when the lead hands the task to a consultant.
+  technicalAssistance Boolean @default(false)
   sortOrder      Int       @default(0)
   completedAt    DateTime?
   // Time the task stood in IN_PROGRESS, summed from its status trail. Audit only

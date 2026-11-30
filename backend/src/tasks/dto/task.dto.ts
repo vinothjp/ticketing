@@ -1,5 +1,5 @@
 import {
-  IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, IsNotEmpty, Min,
+  IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, IsNotEmpty, Min,
 } from 'class-validator';
 import { TASK_STATUSES } from '../task-status';
 
@@ -12,6 +12,10 @@ export class CreateTaskDto {
   // it is the figure the "log time" prompt is prefilled with on the first status
   // change — an estimate, never itself charged to the support-hours pool.
   @IsOptional() @IsNumber() @Min(0) estimatedHours?: number;
+  // The "Technical assistance" tick (client request): the task goes to the
+  // product line's technical lead unless an assignee is given, and is refused
+  // when no lead applies. Create-only — it stays with the task.
+  @IsOptional() @IsBoolean() technicalAssistance?: boolean;
 }
 
 export class UpdateTaskDto {

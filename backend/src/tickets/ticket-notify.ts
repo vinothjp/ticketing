@@ -20,6 +20,9 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
   PREVIOUS_AGENT: 'agent',
   PROJECT_MANAGER: 'staff',
   TENANT_ADMINS: 'staff',
+  // Both work the task, so they read the agent's wording.
+  TASK_ASSIGNEE: 'agent',
+  TECHNICAL_LEAD: 'agent',
 };
 
 /**
@@ -27,6 +30,7 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
  * in the wording of the most specific role.
  */
 const ROLE_PRIORITY: PersonRole[] = [
+  'TASK_ASSIGNEE', 'TECHNICAL_LEAD',
   'NEW_ASSIGNED_AGENT', 'PREVIOUS_AGENT', 'ASSIGNED_AGENT', 'REQUESTOR', 'CLIENT_ADMIN',
   'PROJECT_MANAGER', 'TENANT_ADMINS',
 ];
@@ -134,6 +138,8 @@ const EVENT_TITLE: Record<NotificationEvent, string> = {
   TICKET_CLOSED: 'Ticket Closed',
   SLA_BREACHED: 'SLA Breached',
   TICKET_ESCALATED: 'Ticket Escalated',
+  TASK_ASSIGNED: 'Task Assigned',
+  TECHNICAL_ASSISTANCE_REQUESTED: 'Technical Assistance Requested',
 };
 const EVENT_PHRASE: Record<NotificationEvent, string> = {
   TICKET_CREATED: 'has been created',
@@ -148,6 +154,8 @@ const EVENT_PHRASE: Record<NotificationEvent, string> = {
   TICKET_CLOSED: 'has been closed',
   SLA_BREACHED: 'has breached its SLA',
   TICKET_ESCALATED: 'has been escalated',
+  TASK_ASSIGNED: 'has a task assigned',
+  TECHNICAL_ASSISTANCE_REQUESTED: 'needs technical assistance',
 };
 
 /** The fallback letter for an (event, audience) pair the call site wrote no wording for. */

@@ -107,6 +107,10 @@ class ProductTermsFields {
 // Provider assigns a product to a customer.
 export class AssignProductDto extends ProductTermsFields {
   @IsString() @IsNotEmpty() productId!: string;
+  // How the client runs it — required when the product is S/4HANA (checked in
+  // assignProduct), so it is chosen at assignment rather than only afterwards
+  // on the client product screen. Ignored for any other product.
+  @IsOptional() @IsIn(DEPLOYMENT_MODELS) deploymentModel?: DeploymentModel;
 }
 
 // Provider switches one of a purchased product's modules on/off for that client.

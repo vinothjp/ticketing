@@ -82,6 +82,14 @@ export class TicketsController {
     return this.ticketsService.assignableAgents(id, req.user.clientId, req.user);
   }
 
+  // The Add task form's "Technical assistance" tick: who the task goes to by
+  // default (the product line's technical lead), or why there is nobody.
+  @Get(':id/technical-lead')
+  @UseGuards(StaffGuard)
+  getTechnicalLead(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.ticketsService.technicalLead(id, req.user.clientId, req.user);
+  }
+
   @Get(':id/activity')
   getActivity(@Param('id') id: string, @Request() req: AuthedRequest) {
     return this.ticketsService.getActivity(id, req.user.clientId, req.user);

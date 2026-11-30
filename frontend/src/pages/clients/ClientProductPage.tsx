@@ -240,7 +240,7 @@ export default function ClientProductPage() {
           {/* Without a Terms card (shared contract / services-only client) the
               deployment model sits up here instead. */}
           {showDeployment && customerScoped && (
-            <DeploymentModelChoice className="mt-2" value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
+            <DeploymentModelChoice className="mt-2" required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
           )}
         </div>
         <div className="flex gap-2">
@@ -293,7 +293,7 @@ export default function ClientProductPage() {
             {/* Not a term: saves on pick, like Ticket auto assignment below.
                 Sits above Support hours (client request). */}
             {showDeployment && (
-              <DeploymentModelChoice value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
+              <DeploymentModelChoice required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
             )}
             <SupportHoursChoice unlimited={terms.supportHoursUnlimited} disabled={!isAdmin} onChange={(u) => setTerms({ ...terms, supportHoursUnlimited: u })} />
             <div className="grid grid-cols-2 gap-2">

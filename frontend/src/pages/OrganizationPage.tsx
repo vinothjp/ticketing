@@ -20,6 +20,15 @@ import { Combobox } from '@/components/ui/combobox';
 import type { ComboboxOption } from '@/components/ui/combobox';
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, formatWithPattern, useDateFormat } from '@/lib/dateFormat';
 
+/** The four technical-lead pickers, one per product line (backend `tickets/technical-lead.ts`). */
+const TECHNICAL_LEAD_FIELDS = [
+  { name: 'technicalLeadB1Id', label: 'Technical lead – SAP Business One' },
+  { name: 'technicalLeadS4PrivateId', label: 'Technical lead – S/4HANA Private Cloud' },
+  { name: 'technicalLeadS4PublicId', label: 'Technical lead – S/4HANA Public Cloud' },
+  { name: 'technicalLeadS4OnPremId', label: 'Technical lead – S/4HANA On-Premises' },
+] as const;
+const NO_LEAD = '__none__';
+
 /** The tenant's default zone, as the server's `Client.timeZone` default. */
 const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
 
@@ -65,6 +74,10 @@ interface MyClientDetail {
   helpdeskEmail?: string | null;
   ticketMaxOpenPerAgent?: number | null;
   defaultIssueType?: string | null;
+  technicalLeadB1Id?: string | null;
+  technicalLeadS4PrivateId?: string | null;
+  technicalLeadS4PublicId?: string | null;
+  technicalLeadS4OnPremId?: string | null;
   license: License | null; _count: { users: number };
 }
 
@@ -111,6 +124,11 @@ const orgSchema = z.object({
     .refine((v) => v.trim() === '' || (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 1000), 'Enter 1 to 1000, or leave blank for no limit'),
   // The issue type a ticket with none is routed on.
   defaultIssueType: z.enum(['TECHNICAL', 'FUNCTIONAL', 'OTHERS']),
+  // Technical leads per product line ('' = none).
+  technicalLeadB1Id: z.string(),
+  technicalLeadS4PrivateId: z.string(),
+  technicalLeadS4PublicId: z.string(),
+  technicalLeadS4OnPremId: z.string(),
 }).refine((v) => !v.criticalTicketAlerts || !!v.criticalTicketEmail?.trim(), {
   message: 'Enter the email that critical tickets go to',
   path: ['criticalTicketEmail'],
@@ -135,6 +153,25 @@ export default function OrganizationPage() {
     queryFn: async () => (await api.get('/api/my-client')).data,
   });
 
+  // Technical leads: any active internal staff (`GET /api/users` is staff only),
+  // full name first with the username as a hint, so typing either finds them.
+  const { data: staff = [] } = useQuery<{ id: string; username: string; name?: string | null; isActive?: boolean }[]>({
+    queryKey: ['users'],
+    queryFn: async () => (await api.get('/api/users')).data,
+  });
+  const leadOptions = (current: string): ComboboxOption[] => {
+    const active = staff
+      .filter((u) => u.isActive !== false)
+      .map((u) => ({ value: u.id, label: u.name?.trim() || u.username, hint: u.name?.trim() ? u.username : null }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }));
+    return [
+      { value: NO_LEAD, label: 'Not assigned' },
+      // A saved lead since deactivated is still shown, not silently dropped.
+      ...(current && !active.some((o) => o.value === current) ? [{ value: current, label: 'Inactive user', hint: 'inactive' }] : []),
+      ...active,
+    ];
+  };
+
   const form = useForm<OrgValues>({
     resolver: zodResolver(orgSchema),
     defaultValues: {
@@ -143,6 +180,7 @@ export default function OrganizationPage() {
       dateFormat: DEFAULT_DATE_FORMAT, timeFormat: DEFAULT_TIME_FORMAT, timeZone: DEFAULT_TIME_ZONE, currency: 'USD',
       criticalTicketEmail: '', criticalTicketAlerts: false, helpdeskEmail: '',
       ticketMaxOpenPerAgent: '10', defaultIssueType: 'TECHNICAL',
+      technicalLeadB1Id: '', technicalLeadS4PrivateId: '', technicalLeadS4PublicId: '', technicalLeadS4OnPremId: '',
     },
   });
 
@@ -164,6 +202,10 @@ export default function OrganizationPage() {
       helpdeskEmail: client.helpdeskEmail ?? '',
       ticketMaxOpenPerAgent: client.ticketMaxOpenPerAgent == null ? '' : String(client.ticketMaxOpenPerAgent),
       defaultIssueType: (['TECHNICAL', 'FUNCTIONAL', 'OTHERS'] as const).find((t) => t === client.defaultIssueType) ?? 'TECHNICAL',
+      technicalLeadB1Id: client.technicalLeadB1Id ?? '',
+      technicalLeadS4PrivateId: client.technicalLeadS4PrivateId ?? '',
+      technicalLeadS4PublicId: client.technicalLeadS4PublicId ?? '',
+      technicalLeadS4OnPremId: client.technicalLeadS4OnPremId ?? '',
     });
   }, [client, form]);
 
@@ -192,6 +234,11 @@ export default function OrganizationPage() {
         helpdeskEmail: values.helpdeskEmail?.trim() ?? '',
         // Blank = no limit.
         ticketMaxOpenPerAgent: values.ticketMaxOpenPerAgent.trim() === '' ? null : Number(values.ticketMaxOpenPerAgent),
+        // Empty = no technical lead for that line.
+        technicalLeadB1Id: values.technicalLeadB1Id || null,
+        technicalLeadS4PrivateId: values.technicalLeadS4PrivateId || null,
+        technicalLeadS4PublicId: values.technicalLeadS4PublicId || null,
+        technicalLeadS4OnPremId: values.technicalLeadS4OnPremId || null,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['my-client-detail'] });
@@ -245,7 +292,9 @@ export default function OrganizationPage() {
               either sits beside the panel or clears it, on its own. Full width
               and unfloated below `sm`, where there is no room to sit beside. */}
           <aside className="mb-6 rounded-lg border bg-muted/20 p-4 sm:float-right sm:ml-6 sm:w-72">
-            <h2 className="mb-3 text-sm font-semibold text-foreground">License</h2>
+            <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              License <InfoTip hint="Managed by your platform administrator." />
+            </h2>
             {client.license ? (
               <dl className="space-y-3 text-sm">
                 <div className="flex justify-between gap-3">
@@ -274,9 +323,6 @@ export default function OrganizationPage() {
                 No license on file. Contact your platform administrator.
               </p>
             )}
-            <p className="mt-3 text-xs text-muted-foreground">
-              Managed by your platform administrator.
-            </p>
           </aside>
 
           <div className="mb-6 flex items-center gap-4">
@@ -299,7 +345,7 @@ export default function OrganizationPage() {
                   e.target.value = '';
                 }}
               />
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant="outline"
@@ -320,8 +366,9 @@ export default function OrganizationPage() {
                     <X className="size-4" /> Remove
                   </Button>
                 )}
+                <InfoTip hint="PNG or JPG, up to 2MB." />
               </div>
-              <p className="text-xs text-muted-foreground">PNG or JPG, up to 2MB.</p>
+
             </div>
           </div>
 
@@ -455,7 +502,7 @@ export default function OrganizationPage() {
                   name="timeZone"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Time zone</FormLabel>
+                      <LabelWithHint hint="Times in ticket emails are shown in this zone.">Time zone</LabelWithHint>
                       <Combobox
                         value={field.value}
                         options={timeZoneOptions(field.value)}
@@ -464,7 +511,6 @@ export default function OrganizationPage() {
                         emptyText="No matching time zone"
                         maxRows={8}
                       />
-                      <p className="text-xs text-muted-foreground">Times in ticket emails are shown in this zone.</p>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -480,7 +526,7 @@ export default function OrganizationPage() {
                   render={({ field }) => (
                     <FormItem>
                       <div className="flex items-center gap-3">
-                        <FormLabel>Critical ticket admin</FormLabel>
+                        <LabelWithHint hint="This address is CC'd on every email about a Critical ticket — a copy of the ticket email itself, not a separate alert.">Critical ticket admin</LabelWithHint>
                         <FormField
                           control={form.control}
                           name="criticalTicketAlerts"
@@ -495,10 +541,6 @@ export default function OrganizationPage() {
                       <FormControl>
                         <Input type="email" placeholder="e.g. support-lead@yourcompany.com" {...field} />
                       </FormControl>
-                      <p className="text-xs text-muted-foreground">
-                        This address is CC'd on every email about a Critical ticket — a copy of the
-                        ticket email itself, not a separate alert.
-                      </p>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -508,14 +550,10 @@ export default function OrganizationPage() {
                   name="helpdeskEmail"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Helpdesk email</FormLabel>
+                      <LabelWithHint hint="CC'd on every ticket email — creation, assignment, approvals, resolution, closing and reopening. Leave blank for none.">Helpdesk email</LabelWithHint>
                       <FormControl>
                         <Input type="email" placeholder="e.g. helpdesk@yourcompany.com" {...field} />
                       </FormControl>
-                      <p className="text-xs text-muted-foreground">
-                        CC'd on every ticket email — creation, assignment, approvals, resolution, closing and
-                        reopening. Leave blank for none.
-                      </p>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -529,15 +567,10 @@ export default function OrganizationPage() {
                   name="ticketMaxOpenPerAgent"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Max open tickets per agent</FormLabel>
+                      <LabelWithHint hint="Auto-assignment skips an agent holding this many open tickets (On Hold, Awaiting and Approval Pending don't count) and gives the ticket to the agent with the fewest. Leave blank for no limit. Manual assignment is never limited.">Max open tickets per agent</LabelWithHint>
                       <FormControl>
                         <Input type="number" min={1} max={1000} step={1} placeholder="No limit" {...field} />
                       </FormControl>
-                      <p className="text-xs text-muted-foreground">
-                        Auto-assignment skips an agent holding this many open tickets (On Hold, Awaiting and
-                        Approval Pending don't count) and gives the ticket to the agent with the fewest.
-                        Leave blank for no limit. Manual assignment is never limited.
-                      </p>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -547,7 +580,7 @@ export default function OrganizationPage() {
                   name="defaultIssueType"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Default issue type</FormLabel>
+                      <LabelWithHint hint="A ticket is auto-assigned on this issue type when its template has no Issue type field, or the field was left blank.">Default issue type</LabelWithHint>
                       <Select value={field.value} onValueChange={(v) => { if (v) field.onChange(v); }}>
                         <FormControl>
                           <SelectTrigger className="w-full"><SelectValue placeholder="Pick an issue type" /></SelectTrigger>
@@ -558,14 +591,42 @@ export default function OrganizationPage() {
                           <SelectItem value="OTHERS">Other</SelectItem>
                         </SelectContent>
                       </Select>
-                      <p className="text-xs text-muted-foreground">
-                        A ticket is auto-assigned on this issue type when its template has no Issue type field,
-                        or the field was left blank.
-                      </p>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
+              </div>
+
+              {/* Technical leads (client request): a ticket task ticked "Technical
+                  assistance" goes to the lead for the ticket's product line. */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 pt-1 text-base font-semibold text-foreground">
+                  Technical leads
+                  <InfoTip hint="A task raised for technical assistance on a ticket is assigned to the lead for that ticket's product — SAP Business One, or S/4HANA by the client's deployment model. Leave blank for none." />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {TECHNICAL_LEAD_FIELDS.map((f) => (
+                    <FormField
+                      key={f.name}
+                      control={form.control}
+                      name={f.name}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{f.label}</FormLabel>
+                          <Combobox
+                            value={field.value || NO_LEAD}
+                            options={leadOptions(field.value)}
+                            placeholder="Type a name…"
+                            emptyText="No staff member matches that"
+                            maxRows={5}
+                            onChange={(v) => field.onChange(v === NO_LEAD ? '' : v)}
+                          />
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  ))}
+                </div>
               </div>
 
               {/* Right-aligned, so the eye lands on it after reading down the
@@ -627,7 +688,7 @@ function OptionListField({
         ];
         return (
           <FormItem>
-            <FormLabel>{label}</FormLabel>
+            {hint ? <LabelWithHint hint={hint}>{label}</LabelWithHint> : <FormLabel>{label}</FormLabel>}
             {/* A real pick is never empty — ignore the empty change Radix fires
                 when it resets a value it cannot yet match. */}
             <Select
@@ -648,7 +709,6 @@ function OptionListField({
                 ))}
               </SelectContent>
             </Select>
-            {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
             <FormMessage />
           </FormItem>
         );
@@ -662,6 +722,15 @@ function LabelWithHint({ children, hint }: { children: React.ReactNode; hint: st
   return (
     <div className="flex items-center gap-1.5">
       <FormLabel>{children}</FormLabel>
+      <InfoTip hint={hint} />
+    </div>
+  );
+}
+
+/** The screen's one way of explaining something: an info icon, the text on hover (client request — no hint lines). */
+function InfoTip({ hint }: { hint: string }) {
+  return (
+    <span className="inline-flex">
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -672,6 +741,6 @@ function LabelWithHint({ children, hint }: { children: React.ReactNode; hint: st
           <TooltipContent>{hint}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-    </div>
+    </span>
   );
 }

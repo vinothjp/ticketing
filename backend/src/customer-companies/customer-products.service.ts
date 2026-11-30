@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { isS4Hana } from './deployment-model';
 import { CustomerCompanyProduct, CustomerCompany, Prisma } from '@prisma/client';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
@@ -638,6 +639,14 @@ export class CustomerProductsService {
     const company = await this.ownedCompany(companyId, clientId);
     const product = await this.prisma.product.findFirst({ where: { id: dto.productId, clientId } });
     if (!product) throw new NotFoundException('Product not found');
+    // S/4HANA needs its deployment model at assignment (client request) — it
+    // picks the product line's technical lead. Only new assignments are held to
+    // this; client products saved before keep whatever they have.
+    const deploymentModel = isS4Hana(product.name) ? dto.deploymentModel ?? null : null;
+    if (isS4Hana(product.name) && !deploymentModel) {
+      throw new BadRequestException(`Pick the deployment model for ${product.name}`);
+    }
+    const deployment = deploymentModel ? { deploymentModel } : {};
 
     // Under a shared contract the contract owns the one timeline, so assigning
     // only records that it covers the product — the same row `setContract`'s
@@ -646,8 +655,8 @@ export class CustomerProductsService {
     if (company.contractScope === 'CUSTOMER' || isServicesOnly(company)) {
       return this.prisma.customerCompanyProduct.upsert({
         where: { customerCompanyId_productId: { customerCompanyId: companyId, productId: dto.productId } },
-        update: { status: 'ACTIVE' },
-        create: { customerCompanyId: companyId, productId: dto.productId, status: 'ACTIVE' },
+        update: { status: 'ACTIVE', ...deployment },
+        create: { customerCompanyId: companyId, productId: dto.productId, status: 'ACTIVE', ...deployment },
       });
     }
 
@@ -699,6 +708,7 @@ export class CustomerProductsService {
       amcCrApplicable: dto.crApplicable ?? false,
       amcCrMaxPerMonth: dto.crApplicable ? dto.crMaxPerMonth ?? null : null,
       amcCrMaxHours: dto.crApplicable ? dto.crMaxHours ?? null : null,
+      ...deployment,
     };
     const cp = await this.prisma.customerCompanyProduct.upsert({
       where: { customerCompanyId_productId: { customerCompanyId: companyId, productId: dto.productId } },

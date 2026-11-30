@@ -317,6 +317,7 @@ export default function TicketTaskDialog({
                   options={assigneeOptions}
                   placeholder="Unassigned"
                   emptyText="No agent matches that"
+                  maxRows={5}
                   className={asksForAssignee ? 'rounded-md ring-2 ring-amber-400 ring-offset-1' : ''}
                   onChange={(v) => {
                     if (!v) return;

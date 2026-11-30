@@ -15,6 +15,8 @@ export const NOTIFICATION_EVENTS: { value: string; label: string }[] = [
   { value: 'TICKET_CLOSED', label: 'Ticket closed' },
   { value: 'SLA_BREACHED', label: 'SLA breached' },
   { value: 'TICKET_ESCALATED', label: 'Ticket escalated' },
+  { value: 'TASK_ASSIGNED', label: 'Task assigned' },
+  { value: 'TECHNICAL_ASSISTANCE_REQUESTED', label: 'Technical assistance requested' },
 ];
 
 export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
@@ -26,6 +28,8 @@ export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
   { value: 'PROJECT_MANAGER', label: 'Project Manager' },
   { value: 'CLIENT_ADMIN', label: 'Client admin' },
   { value: 'TENANT_ADMINS', label: 'Admin' },
+  { value: 'TASK_ASSIGNEE', label: 'Task assignee' },
+  { value: 'TECHNICAL_LEAD', label: 'Technical lead' },
 ];
 
 /** An address, not a user: it can be emailed but never belled. */
@@ -61,6 +65,8 @@ export const DEFAULT_RULES: NotificationRule[] = [
   row('TICKET_CLOSED', ['CLIENT_ADMIN', 'PROJECT_MANAGER'], false, true),
   row('SLA_BREACHED', ['ASSIGNED_AGENT', 'HELPDESK_EMAIL'], true, true),
   row('TICKET_ESCALATED', ['PROJECT_MANAGER', 'HELPDESK_EMAIL'], true, true),
+  row('TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
+  row('TECHNICAL_ASSISTANCE_REQUESTED', ['TECHNICAL_LEAD'], true, true),
 ];
 
 export const recipientLabel = (v: string) => NOTIFICATION_RECIPIENTS.find((r) => r.value === v)?.label ?? v;

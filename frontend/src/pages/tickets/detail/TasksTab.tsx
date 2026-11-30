@@ -40,6 +40,8 @@ export interface Task {
   estimatedHours?: number | string | null;
   hoursSpent?: number | string | null;
   commentCount?: number;
+  /** Raised for technical assistance (the Add task tick) — shown as a small "Tech" badge. */
+  technicalAssistance?: boolean;
 }
 export interface UserOption { id: string; username: string; name?: string | null; }
 
@@ -80,6 +82,16 @@ export default function TasksTab({
   const [estimate, setEstimate] = useState('');
   const [assignee, setAssignee] = useState('');
   const [dueDate, setDueDate] = useState('');
+  // "Technical assistance" (client request): optional; ticking it picks the
+  // ticket's product-line technical lead as the assignee (still changeable).
+  const [technical, setTechnical] = useState(false);
+  // Who that is for this ticket, or why nobody — read when the form opens.
+  const techLead = useQuery<{ lead: UserOption | null; reason: string | null }>({
+    queryKey: ['ticket-technical-lead', ticketId],
+    queryFn: async () => (await api.get(`/api/tickets/${ticketId}/technical-lead`)).data,
+    enabled: addOpen,
+  });
+  const techBlocked = !techLead.data?.lead;
 
   // Only the consultant a task belongs to moves its status; a tenant admin may
   // correct one. Same rule the backend enforces, mirrored here so the control is
@@ -146,7 +158,7 @@ export default function TasksTab({
   };
   const closeAdd = () => {
     setAddOpen(false);
-    setTitle(''); setDescription(''); setEstimate(''); setAssignee(''); setDueDate('');
+    setTitle(''); setDescription(''); setEstimate(''); setAssignee(''); setDueDate(''); setTechnical(false);
   };
   const create = useMutation({
     mutationFn: () => api.post(`/api/tickets/${ticketId}/tasks`, {
@@ -156,6 +168,7 @@ export default function TasksTab({
       estimatedHours: estimate.trim() ? Number(estimate) : undefined,
       assigneeUserId: assignee || undefined,
       dueDate: dueDate || undefined,
+      technicalAssistance: technical || undefined,
     }),
     onSuccess: () => { invalidate(); closeAdd(); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error adding task'),
@@ -317,8 +330,33 @@ export default function TasksTab({
                   onChange={setAssignee}
                   placeholder="Unassigned"
                   emptyText="No agent matches that"
+                  maxRows={5}
                 />
               </div>
+              {/* Optional. Blocked (with the reason on hover) when no technical
+                  lead applies to this ticket's product line. */}
+              <label
+                title={techLead.data && !techLead.data.lead ? techLead.data.reason ?? 'Assign a technical lead first' : undefined}
+                className={`flex w-fit items-center gap-2 text-sm font-medium ${techBlocked ? 'cursor-not-allowed text-muted-foreground' : 'cursor-pointer'}`}
+              >
+                {/* A darker outline than the default, which vanishes on the white dialog. */}
+                <Checkbox
+                  className="border-muted-foreground"
+                  checked={technical}
+                  disabled={techBlocked}
+                  onCheckedChange={(v) => {
+                    const on = v === true;
+                    setTechnical(on);
+                    const lead = techLead.data?.lead;
+                    if (on && lead) setAssignee(lead.id);
+                    else if (!on && lead && assignee === lead.id) setAssignee('');
+                  }}
+                />
+                Technical assistance
+                {technical && techLead.data?.lead && (
+                  <span className="text-xs font-normal text-muted-foreground">· goes to the technical lead, {staffLabel(techLead.data.lead)}</span>
+                )}
+              </label>
             </div>
             <DialogFooter>
               <Button onClick={() => create.mutate()} disabled={!title.trim() || create.isPending}>Add</Button>
@@ -454,6 +492,11 @@ export default function TasksTab({
 
                   <TableCell className={`w-full border-r whitespace-normal ${isSettledTask(t.status) ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
                     {t.title}
+                    {t.technicalAssistance && (
+                      <span title="Raised for technical assistance" className="ml-1.5 inline-block rounded bg-sky-100 px-1 align-middle text-[9px] leading-[14px] font-semibold tracking-wide text-sky-700 uppercase no-underline dark:bg-sky-500/15 dark:text-sky-300">
+                        Tech
+                      </span>
+                    )}
                     {t.status === 'CANCELLED' && <span className="ml-2 text-xs no-underline">(cancelled)</span>}
                   </TableCell>
 

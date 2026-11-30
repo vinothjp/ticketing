@@ -88,6 +88,13 @@ export class UpdateMyClientDto {
   @IsIn([...ISSUE_TYPES], { message: 'Default issue type must be Technical, Functional or Other' })
   defaultIssueType?: string;
 
+  // Technical leads per product line (client request): any active internal
+  // staff user, checked in ClientsService.update. null clears one.
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadB1Id?: string | null;
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadS4PrivateId?: string | null;
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadS4PublicId?: string | null;
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadS4OnPremId?: string | null;
+
   // Helpdesk email: CC'd on every ticket email. An empty string clears it.
   @IsOptional()
   @ValidateIf((_o, v) => v !== '' && v !== null)

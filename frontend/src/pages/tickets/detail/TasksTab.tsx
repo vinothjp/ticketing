@@ -129,6 +129,13 @@ export default function TasksTab({
   // A technical task also answers to its category's technical consultant.
   const entryOf = (t: Task) => tech?.entries.find((e) => e.id === t.techAssistanceId);
   const ownsCategory = (t: Task) => !!entryOf(t) && entryOf(t)!.consultantUserId === user?.id;
+  // Deleting wipes the task's hours and credits them back to the customer, so it
+  // is not the assignee's call (client request; mirrors `TasksService.remove`):
+  // an Admin always, a Not completed task only an Admin, and the person a task
+  // was handed to only if they also own the ticket or the task's category.
+  const mayDelete = (t: Task) =>
+    isAdmin || (t.status !== NOT_COMPLETED_TASK_STATUS
+      && !(!!t.assigneeUserId && t.assigneeUserId === user?.id && !mayReopen && !ownsCategory(t)));
   const rightsFor = (t: Task) => ({
     track: mayTrack(t), head: mayReopen || ownsCategory(t), reopen: mayReopen || ownsCategory(t),
   });
@@ -491,10 +498,12 @@ export default function TasksTab({
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              <Button size="sm" variant="outline" disabled={bulkBusy}
-                className="text-destructive hover:text-destructive" onClick={bulkDelete}>
-                <Trash2 className="size-4" /> Delete
-              </Button>
+              {chosen.every(mayDelete) && (
+                <Button size="sm" variant="outline" disabled={bulkBusy}
+                  className="text-destructive hover:text-destructive" onClick={bulkDelete}>
+                  <Trash2 className="size-4" /> Delete
+                </Button>
+              )}
               <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={clearSelection}>Clear</Button>
             </div>
           </div>
@@ -671,13 +680,15 @@ export default function TasksTab({
                       >
                         <Pencil className="size-4" />
                       </Button>
-                      <Button
-                        size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive"
-                        title="Delete task"
-                        onClick={() => confirmRemove(t)}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
+                      {mayDelete(t) && (
+                        <Button
+                          size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive"
+                          title="Delete task"
+                          onClick={() => confirmRemove(t)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -722,6 +733,7 @@ export default function TasksTab({
         usersFor={(t) => teamFor(t.techAssistanceId)}
         canTrack={(t) => mayTrack(t)}
         canEdit={(t) => mayEdit(t) || ownsCategory(t)}
+        canDelete={mayDelete}
         rightsFor={rightsFor}
         pendingStatus={pendingStatus}
         onPendingHandled={() => setPendingStatus(null)}

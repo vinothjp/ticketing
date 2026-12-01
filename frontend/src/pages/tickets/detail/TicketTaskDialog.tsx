@@ -50,6 +50,7 @@ export default function TicketTaskDialog({
   onPendingHandled,
   onClose,
   onDelete,
+  canDelete,
 }: {
   ticketId: string;
   taskId: string | null;
@@ -66,6 +67,8 @@ export default function TicketTaskDialog({
   onPendingHandled: () => void;
   onClose: () => void;
   onDelete: (taskId: string) => void;
+  /** Whether the viewer may delete this task — not the consultant it was handed to. */
+  canDelete: (task: Task) => boolean;
 }) {
   const qc = useQueryClient();
   const [title, setTitle] = useState('');
@@ -448,9 +451,12 @@ export default function TicketTaskDialog({
               </div>
             )}
             {!pending && isUnfinishedTask(task.status) && task.outcomeNote && (
-              <p className="rounded-md bg-muted/40 px-3 py-2 text-sm text-foreground">
-                Not finished: {task.outcomeNote}
-              </p>
+              // Laid out like the Description field above — a bold label over a
+              // box — so the reason it was not finished is not a stray line of text.
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Why it was not finished</label>
+                <Textarea rows={2} readOnly value={task.outcomeNote} />
+              </div>
             )}
 
             {/* The task's own thread, on the screen the task is worked from. Reads
@@ -464,7 +470,7 @@ export default function TicketTaskDialog({
         )}
 
         <DialogFooter className="items-center gap-2">
-          {task && (
+          {task && canDelete(task) && (
             <Button
               variant="ghost"
               size="sm"

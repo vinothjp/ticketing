@@ -667,6 +667,13 @@ export class TasksService {
     if (existing.status === NOT_COMPLETED_TASK_STATUS && !viewer.roles.includes('Admin')) {
       throw new ForbiddenException('Only an Admin can delete a task marked Not completed');
     }
+    // A consultant handed a task does not get to erase it — and the support
+    // hours that go with it (client request). Deleting is the ticket's owner's,
+    // the category's technical head's or an Admin's call; the assignee uses the
+    // task's status (e.g. Not resolved) instead.
+    if (existing.assigneeUserId === viewer.id && !(await this.isHead(ticketId, existing, viewer))) {
+      throw new ForbiddenException("A task assigned to you can be deleted only by the ticket's consultant, the category's technical consultant or an Admin");
+    }
     // The hours logged against the task go with it, credited back to the
     // customer's support-hours pool. Must run *before* the delete: the worklog
     // link is `SetNull`, so once the task is gone there is nothing left to find

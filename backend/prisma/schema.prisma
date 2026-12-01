@@ -105,6 +105,9 @@ model Client {
   technicalLeadS4PrivateId   String?
   technicalLeadS4PublicId    String?
   technicalLeadS4OnPremId    String?
+  // Technical Assistance Categories (client request): off = tickets, assignment
+  // and tasks behave as before.
+  techAssistanceEnabled      Boolean @default(false)
   // Which Email Configuration events this tenant's rules have been seeded for.
   // Rules are seeded whole on first use; an event added later is seeded once
   // when this is below its version, so an admin who then deletes its rows is
@@ -345,11 +348,62 @@ model CustomerCompany {
 
   @@unique([clientId, companyCode])
   @@unique([clientId, name])
+  techConsultants CustomerTechConsultant[]
 }
 
 // A consultant tied to a customer, used to auto-assign that customer's tickets.
 // Optionally scoped to a product/module/track; a row with no scope is the
 // customer's default consultant. These override the module's default routing.
+// A technical consultant for one Technical Assistance Category of a product —
+// whole-product, whatever its modules. sortOrder 0 is the head.
+model ProductTechConsultant {
+  id        String   @id @default(uuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category  String
+  userId    String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@unique([productId, category, userId])
+}
+
+// The same, for one client's product: used ahead of the product's own list.
+model CustomerTechConsultant {
+  id                String          @id @default(uuid())
+  clientId          String
+  customerCompanyId String
+  customerCompany   CustomerCompany @relation(fields: [customerCompanyId], references: [id], onDelete: Cascade)
+  productId         String
+  category          String
+  userId            String
+  sortOrder         Int             @default(0)
+  createdAt         DateTime        @default(now())
+
+  @@unique([customerCompanyId, productId, category, userId])
+}
+
+// Technical assistance asked for on a ticket, one row per category. The
+// consultant is the ticket's secondary owner for that category.
+model TicketTechAssistance {
+  id               String       @id @default(uuid())
+  ticketId         String
+  ticket           Ticket       @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  category         String
+  consultantUserId String
+  status           String       @default("OPEN") // OPEN | COMPLETED
+  requestedById    String?
+  requestedAt      DateTime     @default(now())
+  completedById    String?
+  completedAt      DateTime?
+  reopenCount      Int          @default(0)
+  reopenNote       String?
+  tasks            TicketTask[]
+
+  @@unique([ticketId, category])
+  @@index([consultantUserId])
+}
+
 model CustomerConsultant {
   id                String   @id @default(uuid())
   clientId          String
@@ -543,6 +597,8 @@ model Product {
   // ModuleConsultant). Only that mode's consultants exist — switching clears
   // the other mode's, on the client screens too (client request).
   consultantMode String @default("PRODUCT")
+  // Which technicalAssistanceCategory values apply to this product.
+  techCategories String[] @default([])
   sortOrder  Int      @default(0)
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
@@ -551,6 +607,7 @@ model Product {
   companies  CustomerCompanyProduct[]
   requests   ProductRequest[]
   consultants ProductConsultant[]
+  techConsultants ProductTechConsultant[]
 
   @@unique([clientId, name])
 }
@@ -1018,6 +1075,7 @@ model Ticket {
   @@index([clientId, customerCompanyId])
   @@index([clientId, projectId])
   @@index([customFields(ops: JsonbOps)], type: Gin)
+  techAssistance TicketTechAssistance[]
 }
 
 model TicketTechnician {
@@ -1082,6 +1140,15 @@ model TicketTask {
   // TECHNICAL_ASSISTANCE_REQUESTED event, shows a small "Tech" badge. Kept
   // when the lead hands the task to a consultant.
   technicalAssistance Boolean @default(false)
+  // The technical assistance category this task works under (null = functional).
+  techAssistanceId String?
+  techAssistance   TicketTechAssistance? @relation(fields: [techAssistanceId], references: [id], onDelete: SetNull)
+  // The unfinished task this one takes over from, and why that one was not finished.
+  followsTaskId  String?
+  outcomeNote    String?
+  // A technical task is closed by the category's owner after it is completed.
+  reviewedAt     DateTime?
+  reviewedByName String?
   sortOrder      Int       @default(0)
   completedAt    DateTime?
   // Time the task stood in IN_PROGRESS, summed from its status trail. Audit only

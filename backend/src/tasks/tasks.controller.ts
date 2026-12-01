@@ -35,6 +35,17 @@ export class TasksController {
     return this.tasksService.findOne(ticketId, taskId, req.user.clientId, req.user);
   }
 
+  /** The category's technical consultant signs off a completed technical task. */
+  @Post(':taskId/close')
+  @UseGuards(StaffGuard)
+  close(
+    @Param('ticketId') ticketId: string,
+    @Param('taskId') taskId: string,
+    @Request() req: AuthedRequest,
+  ) {
+    return this.tasksService.close(ticketId, taskId, req.user.clientId, req.user.id, req.user);
+  }
+
   @Patch(':taskId')
   @UseGuards(StaffGuard)
   update(

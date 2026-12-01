@@ -5,6 +5,7 @@ import { ProductsService } from './products.service';
 import {
   CreateProductDto, UpdateProductDto, CreateModuleDto, UpdateModuleDto, AddConsultantDto, SetConsultantModeDto,
 } from './dto/product.dto';
+import { SetProductTechDto } from './dto/tech-assistance.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -52,6 +53,12 @@ export class ProductsController {
   @Roles('Admin')
   setProductPrimary(@Param('id') id: string, @Param('consultantId') consultantId: string, @Request() req: AuthedRequest) {
     return this.service.setProductPrimary(id, consultantId, req.user.clientId);
+  }
+
+  @Put(':id/tech-assistance')
+  @Roles('Admin')
+  setTechAssistance(@Param('id') id: string, @Body() dto: SetProductTechDto, @Request() req: AuthedRequest) {
+    return this.service.setTechAssistance(id, dto.categories, req.user.clientId);
   }
 
   @Put(':id/consultant-mode')

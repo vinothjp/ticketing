@@ -139,7 +139,7 @@ export default function DashboardPage() {
   const scoped = useMemo(() => {
     let list = tickets.filter((t) => monthKey(new Date(t.createdAt)) === month);
     if (isAdmin && agentId !== 'all') {
-      list = list.filter((t) => t.technicians.some((tt) => tt.user.id === agentId));
+      list = list.filter((t) => t.technicians.some((tt) => tt.user.id === agentId) || t.secondaryConsultantIds?.includes(agentId));
     }
     return list;
   }, [tickets, month, agentId, isAdmin]);

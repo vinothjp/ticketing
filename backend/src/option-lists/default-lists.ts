@@ -105,6 +105,12 @@ export const DEFAULT_LISTS: DefaultList[] = [
   { code: 'TICKET_SUB_CATEGORY', name: 'Ticket Sub Category', source: 'PICKLIST', listKey: 'subCategory', parentListKey: 'ticketCategory' },
   { code: 'REQUEST_TYPE', name: 'Request Type', source: 'PICKLIST', listKey: 'requestType' },
 
+  {
+    code: 'TECH_ASSISTANCE_CATEGORY', name: 'Technical Assistance Category', source: 'PICKLIST', listKey: 'technicalAssistanceCategory',
+    description: 'Kinds of technical help a ticket can need; each product picks the ones that apply.',
+    defaultValues: ['API Support', 'Mobile App Support'],
+  },
+
   // ---- Knowledge Base (PicklistOption, Knowledge Base module) ----
   { code: 'KB_MODULE', name: 'KB Module', source: 'PICKLIST', module: 'KNOWLEDGE_BASE', listKey: 'kbModule' },
   { code: 'KB_CATEGORY', name: 'KB Category', source: 'PICKLIST', module: 'KNOWLEDGE_BASE', listKey: 'kbCategory' },

@@ -9,7 +9,34 @@ export const TASK_STATUSES = [
   { value: 'IN_PROGRESS', label: 'In progress' },
   { value: 'DONE', label: 'Completed' },
   { value: 'CANCELLED', label: 'Cancelled' },
+  // The assignee could not finish it; the head decides.
+  { value: 'UNRESOLVED', label: 'Not resolved' },
+  // The head's verdict — settled, and kept against the assignee.
+  { value: 'NOT_COMPLETED', label: 'Not completed' },
 ] as const;
+
+export const UNRESOLVED_TASK_STATUS = 'UNRESOLVED';
+export const NOT_COMPLETED_TASK_STATUS = 'NOT_COMPLETED';
+export const isUnfinishedTask = (status?: string | null) =>
+  status === UNRESOLVED_TASK_STATUS || status === NOT_COMPLETED_TASK_STATUS;
+
+/**
+ * The statuses a viewer may move this task to (the current one included, so the
+ * control can show it). `track` = the assignee or an Admin; `head` = the
+ * ticket's consultant, the category's technical consultant or an Admin;
+ * `reopen` = who may pull a settled task back. Mirrors `TasksService.update`.
+ */
+export const taskStatusChoices = (
+  status: string, rights: { track: boolean; head: boolean; reopen: boolean },
+) => TASK_STATUSES.filter(({ value }) => {
+  if (value === status) return true;
+  if (value === NOT_COMPLETED_TASK_STATUS) return rights.head;
+  if (status === 'DONE' || status === NOT_COMPLETED_TASK_STATUS) {
+    return rights.reopen && value !== UNRESOLVED_TASK_STATUS;
+  }
+  if (value === UNRESOLVED_TASK_STATUS) return rights.track;
+  return rights.track || (status === UNRESOLVED_TASK_STATUS && rights.head);
+});
 
 /**
  * The settled status a task is *reopened* out of. Stored as `DONE` — the value
@@ -23,7 +50,7 @@ export const taskStatusLabel = (value?: string | null) =>
 
 /** Settled: nobody is waiting on it, and it no longer blocks resolving the ticket. */
 export const isSettledTask = (status?: string | null) =>
-  status === 'DONE' || status === 'CANCELLED';
+  status === 'DONE' || status === 'CANCELLED' || status === 'NOT_COMPLETED';
 
 export const taskStatusVariant = (status?: string | null) =>
   status === 'DONE' ? 'success'
@@ -53,6 +80,8 @@ export const taskStatusPill = (status?: string | null) =>
   status === 'DONE' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
   : status === 'IN_PROGRESS' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
   : status === 'CANCELLED' ? 'bg-muted text-muted-foreground line-through'
+  : status === 'UNRESOLVED' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+  : status === 'NOT_COMPLETED' ? 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300'
   : 'bg-muted text-foreground';
 
 /**

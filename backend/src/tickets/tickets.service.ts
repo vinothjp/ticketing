@@ -25,6 +25,7 @@ import {
 } from './auto-assign';
 import { formatTenantStamp, renderTicketEmail, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
 import { technicalLeadFor } from './technical-lead';
+import { functionalTeam, techAssistanceEnabled, TECH_OPEN } from './tech-assistance';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
 import {
@@ -346,6 +347,17 @@ export class TicketsService {
     const needsApproval = needsProviderApproval || needsCustomerApproval;
     if (needsApproval) dto = { ...dto, technicianUserIds: [] };
 
+    // With technical assistance categories on, a ticket is never given to a
+    // technical consultant — a hand-picked agent must be a functional one.
+    if (dto.technicianUserIds?.length && dto.productId && (await techAssistanceEnabled(this.prisma, clientId))) {
+      const team = await functionalTeam(this.prisma, clientId, {
+        customerCompanyId: dto.customerCompanyId ?? null, productId: dto.productId, moduleId: dto.moduleId ?? null,
+      });
+      if (dto.technicianUserIds.some((uid) => !team.includes(uid))) {
+        throw new BadRequestException("A ticket can only be assigned to one of this product's functional consultants");
+      }
+    }
+
     // Server-side is the source of truth for "required" — it's tenant-configured
     // data, so the client's zod validation alone can't be trusted. We also
     // collect custom-field values into the JSONB bag here.
@@ -533,6 +545,14 @@ export class TicketsService {
       // Manual routing for this client: the project manager assigns it.
       return { agent: null, unassigned: 'auto-assignment is off for this client' };
     }
+    // Technical assistance categories on (client request): the ticket goes to
+    // the head functional consultant, whatever they already hold.
+    if (ticket.productId && (await techAssistanceEnabled(this.prisma, clientId))) {
+      const [head] = await functionalTeam(this.prisma, clientId, ticket);
+      return head
+        ? this.recordAutoAssignment(ticket.id, head, actorId)
+        : { agent: null, unassigned: 'no functional consultant is set up for it' };
+    }
     const [org, product] = await Promise.all([
       this.prisma.client.findUnique({ where: { id: clientId }, select: { defaultIssueType: true } }),
       ticket.productId
@@ -564,18 +584,22 @@ export class TicketsService {
       // Everyone at every step is full: it waits for the project manager.
       return { agent: null, unassigned: 'every consultant for it is busy' };
     }
-    await this.prisma.ticketTechnician.create({ data: { ticketId: ticket.id, userId: assignedConsultantId } });
+    return this.recordAutoAssignment(ticket.id, assignedConsultantId, actorId);
+  }
+
+  private async recordAutoAssignment(ticketId: string, userId: string, actorId: string) {
+    await this.prisma.ticketTechnician.create({ data: { ticketId, userId } });
     const c = await this.prisma.user.findUnique({
-      where: { id: assignedConsultantId },
+      where: { id: userId },
       select: { id: true, username: true, name: true, email: true, phone: true },
     });
     await this.activity.log({
-      ticketId: ticket.id,
+      ticketId,
       actorUserId: actorId,
       type: 'ASSIGNED',
       // Full name, not username — a username is often an employee id (client request).
       summary: `Auto-assigned to ${c ? displayName(c) : 'consultant'}`,
-      meta: { userId: assignedConsultantId, auto: true },
+      meta: { userId, auto: true },
     });
     return { agent: c, unassigned: null };
   }
@@ -1241,6 +1265,60 @@ export class TicketsService {
     }
   }
 
+  /**
+   * Technical assistance asked for (or reopened) on a ticket: the category's
+   * consultant hears of it through the Email Configuration's
+   * TECHNICAL_ASSISTANCE_REQUESTED event. Never throws.
+   */
+  async announceTechAssistance(clientId: string, ticketId: string, p: {
+    userId: string; category: string; actorId: string; note?: string | null;
+  }) {
+    try {
+      const ticket = await this.prisma.ticket.findUnique({
+        where: { id: ticketId },
+        select: {
+          id: true, ticketNumber: true, subject: true, customerCompanyId: true, productId: true,
+          requestorUserId: true, requestorEmail: true, requestorName: true, resolvedById: true,
+        },
+      });
+      if (!ticket) return;
+      const [consultant, actor] = await Promise.all([
+        this.prisma.user.findFirst({ where: { id: p.userId, isActive: true }, select: { id: true, username: true, name: true, email: true } }),
+        this.prisma.user.findUnique({ where: { id: p.actorId }, select: { username: true, name: true } }),
+      ]);
+      if (!consultant) return;
+      const n = ticket.ticketNumber;
+      const by = actor ? displayName(actor) : 'A colleague';
+      const what = p.note ? 'reopened' : 'requested';
+      await this.fireEvent(clientId, 'TECHNICAL_ASSISTANCE_REQUESTED', {
+        ticket, actorId: p.actorId,
+        people: { TECHNICAL_LEAD: [consultant] },
+        mail: {
+          agent: {
+            subject: `[Technical Assistance] - ${n} · ${p.category}`,
+            content: {
+              intro: `${by} has ${what} technical assistance (${p.category}) on the following ticket.\n` +
+                (p.note ? `Reason: ${p.note}\n` : '') +
+                'Please review it and raise the task for yourself or a technical team member.',
+              fields: ['number', 'subject', 'requestedBy', 'client', 'product', 'priority', 'status', 'assignedAgent'],
+              linkLabel: 'View Ticket',
+              linkQuery: '?tab=tasks',
+            },
+          },
+        },
+        bell: {
+          agent: {
+            type: 'TECHNICAL_ASSISTANCE_REQUESTED', title: `Technical assistance ${what}`,
+            body: `${p.category} on ${n} — ${ticket.subject} · from ${by}`, link: `/tickets/${ticketId}?tab=tasks`,
+          },
+        },
+        detail: `technical assistance: ${p.category}`,
+      });
+    } catch (err) {
+      this.logger.error(`Failed to announce technical assistance on ticket ${ticketId}`, err instanceof Error ? err.stack : String(err));
+    }
+  }
+
   /** The Organization screen's helpdesk address, when it is a usable one. */
   private async helpdeskAddress(clientId: string): Promise<string | null> {
     const org = await this.prisma.client.findUnique({ where: { id: clientId }, select: { helpdeskEmail: true } });
@@ -1350,6 +1428,8 @@ export class TicketsService {
                   { approvals: { some: { approverUserId: viewer.id } } },
                   // Tickets on which the viewer has an assigned task (possibly created by another agent).
                   { tasks: { some: { assigneeUserId: viewer.id } } },
+                  // …and those they are the technical (secondary) consultant of.
+                  { techAssistance: { some: { consultantUserId: viewer.id } } },
                 ],
               },
               // …but always their own request on an approval template, pending,
@@ -1383,8 +1463,16 @@ export class TicketsService {
     // product — the list then offers them its assign menu, as it does an Admin.
     const managed = !isCustomerSide(viewer) && !isAdmin(viewer) ? await this.managedProducts(clientId, viewer.id) : [];
     const keys = new Set(managed.map((m) => `${m.customerCompanyId}|${m.productId}`));
+    // The technical (secondary) consultants, so their "My tickets" includes them.
+    const assistance = await this.prisma.ticketTechAssistance.findMany({
+      where: { ticket: { clientId } },
+      select: { ticketId: true, consultantUserId: true },
+    });
+    const secondary = new Map<string, string[]>();
+    for (const a of assistance) secondary.set(a.ticketId, [...(secondary.get(a.ticketId) ?? []), a.consultantUserId]);
     return tickets.map((t) => ({
       ...t,
+      secondaryConsultantIds: isCustomerSide(viewer) ? [] : secondary.get(t.id) ?? [],
       managedByMe: !!t.customerCompanyId && !!t.productId && keys.has(`${t.customerCompanyId}|${t.productId}`),
     }));
   }
@@ -1558,7 +1646,9 @@ export class TicketsService {
       const u = uid ? reopenPeople.find((p) => p.id === uid) : null;
       return u ? displayName(u) : null;
     };
+    const openTechAssistance = await this.prisma.ticketTechAssistance.count({ where: { ticketId: id, status: TECH_OPEN } });
     Object.assign(ticket, {
+      openTechAssistanceCount: openTechAssistance,
       productName: product?.name ?? null,
       productCode: product?.code ?? null,
       moduleName: module?.name ?? null,
@@ -1613,7 +1703,7 @@ export class TicketsService {
     const ownRequest = !!viewer && ticket.createdBy === viewer.id && ticket.approvalStatus !== 'NONE';
     const reopenApprover = !!viewer && ticket.reopenApproverUserId === viewer.id;
     if (viewer && !isAdmin(viewer) && !ownRequest && !reopenApprover && !ticket.technicians.some((t) => t.user.id === viewer.id)) {
-      const [isApprover, isTaskAssignee, isProjectManager] = await Promise.all([
+      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant] = await Promise.all([
         this.prisma.ticketApproval.findFirst({
           where: { ticketId: id, approverUserId: viewer.id },
           select: { id: true },
@@ -1629,8 +1719,9 @@ export class TicketsService {
               select: { id: true },
             })
           : null,
+        this.prisma.ticketTechAssistance.findFirst({ where: { ticketId: id, consultantUserId: viewer.id }, select: { id: true } }),
       ]);
-      if (!isApprover && !isTaskAssignee && !isProjectManager) throw new NotFoundException('Ticket not found');
+      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant) throw new NotFoundException('Ticket not found');
     }
     return ticket;
   }
@@ -2165,6 +2256,15 @@ export class TicketsService {
         'One or more users do not belong to your organization',
       );
     }
+    // With technical assistance categories on, the ticket's owner hands it on
+    // only by changing its module (`changeModule`); an Admin and the client's
+    // project manager are exempt (client decision).
+    const enforced = await techAssistanceEnabled(this.prisma, clientId);
+    if (enforced && !isAdmin(viewer) && !(await this.isProjectManager(clientId, viewer.id, ticket))) {
+      throw new ForbiddenException(
+        "Change the ticket's module to hand it to that module's functional consultant — only an Admin or the project manager can reassign it directly",
+      );
+    }
     // Only someone on the Assigned agent field's list may take it (client
     // request) — for a client's ticket that is the client's consultants for the
     // product, its default consultants and the product's project manager — so
@@ -2174,6 +2274,11 @@ export class TicketsService {
       const outside = userIds.filter((uid) => !allowed.has(uid));
       if (outside.length) {
         const who = await this.prisma.user.findMany({ where: { id: { in: outside } }, select: { username: true, name: true } });
+        if (enforced) {
+          throw new BadRequestException(
+            `${who.map(displayName).join(', ') || 'That agent'} is not a functional consultant for this ticket's product and module.`,
+          );
+        }
         throw new BadRequestException(
           ticket.customerCompanyId
             ? `${who.map(displayName).join(', ') || 'That agent'} is not one of this client's consultants for the product, a default consultant or its project manager — add them on the client's screen first.`
@@ -2226,6 +2331,117 @@ export class TicketsService {
       await this.announceAssignment(clientId, ticket, actorId, previous, incoming);
     }
 
+    return this.findOne(id, clientId);
+  }
+
+  // ---- Module hand-over (technical assistance categories on) ----------------
+
+  private async isProjectManager(
+    clientId: string, userId: string, t: { customerCompanyId: string | null; productId: string | null },
+  ): Promise<boolean> {
+    if (!t.customerCompanyId || !t.productId) return false;
+    const managed = await this.managedProducts(clientId, userId);
+    return managed.some((m) => m.customerCompanyId === t.customerCompanyId && m.productId === t.productId);
+  }
+
+  /**
+   * What the Details tab needs to enforce the functional ownership rules: whether
+   * the viewer may pick the agent directly, may change the module, and which
+   * modules there are (with each one's head, who would take the ticket).
+   */
+  async ownership(id: string, clientId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    const enabled = await techAssistanceEnabled(this.prisma, clientId);
+    if (!enabled) return { enabled, canReassign: true, canChangeModule: false, modules: [] };
+    const canReassign = isAdmin(viewer) || (await this.isProjectManager(clientId, viewer.id, ticket));
+    const isOwner = ticket.technicians.some((t) => t.user.id === viewer.id);
+    const [modules, cp] = ticket.productId
+      ? await Promise.all([
+          this.prisma.productModule.findMany({
+            where: { productId: ticket.productId, product: { clientId } },
+            orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+            select: { id: true, name: true },
+          }),
+          ticket.customerCompanyId
+            ? this.prisma.customerCompanyProduct.findFirst({
+                where: { customerCompanyId: ticket.customerCompanyId, productId: ticket.productId },
+                select: { inactiveModuleIds: true },
+              })
+            : null,
+        ])
+      : [[], null];
+    const off = new Set(cp?.inactiveModuleIds ?? []);
+    const choices = modules.filter((m) => m.id !== ticket.moduleId && !off.has(m.id));
+    const canChangeModule = (canReassign || isOwner) && choices.length > 0;
+    const withHeads = [];
+    if (canChangeModule) {
+      for (const m of choices) {
+        const [headId] = await functionalTeam(this.prisma, clientId, { ...ticket, moduleId: m.id });
+        const head = headId
+          ? await this.prisma.user.findUnique({ where: { id: headId }, select: { username: true, name: true } })
+          : null;
+        withHeads.push({ id: m.id, name: m.name, headName: head ? displayName(head) : null });
+      }
+    }
+    return { enabled, canReassign, canChangeModule, modules: withHeads };
+  }
+
+  /**
+   * Move a ticket to another module of its product and hand it to that module's
+   * head functional consultant — the one way its owner can pass it on.
+   */
+  async changeModule(id: string, clientId: string, moduleId: string, actorId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    if (!(await techAssistanceEnabled(this.prisma, clientId))) {
+      throw new BadRequestException('Changing the module needs technical assistance categories switched on');
+    }
+    this.assertNotHeld(ticket);
+    await this.assertTicketOpen(ticket, clientId, 'changing its module');
+    const isOwner = ticket.technicians.some((t) => t.user.id === viewer.id);
+    if (!isOwner && !isAdmin(viewer) && !(await this.isProjectManager(clientId, viewer.id, ticket))) {
+      throw new ForbiddenException("Only the ticket's consultant, the project manager or an Admin can change its module");
+    }
+    if (moduleId === ticket.moduleId) throw new BadRequestException('The ticket is already on that module');
+    const mod = ticket.productId
+      ? await this.prisma.productModule.findFirst({
+          where: { id: moduleId, productId: ticket.productId, product: { clientId } },
+          select: { id: true, name: true },
+        })
+      : null;
+    if (!mod) throw new BadRequestException("That module does not belong to this ticket's product");
+    if (ticket.customerCompanyId && ticket.productId) {
+      const cp = await this.prisma.customerCompanyProduct.findFirst({
+        where: { customerCompanyId: ticket.customerCompanyId, productId: ticket.productId },
+        select: { inactiveModuleIds: true },
+      });
+      if (cp?.inactiveModuleIds.includes(mod.id)) throw new BadRequestException(`${mod.name} is switched off for this client`);
+    }
+    const [headId] = await functionalTeam(this.prisma, clientId, { ...ticket, moduleId: mod.id });
+    if (!headId) throw new BadRequestException(`No functional consultant is set up for ${mod.name}`);
+
+    const userSelect = { id: true, username: true, name: true, email: true, phone: true } as const;
+    const previous = (
+      await this.prisma.ticketTechnician.findMany({ where: { ticketId: id }, include: { user: { select: userSelect } } })
+    ).map((t) => t.user);
+    const from = ticket.moduleId
+      ? await this.prisma.productModule.findUnique({ where: { id: ticket.moduleId }, select: { name: true } })
+      : null;
+    await this.prisma.ticket.update({ where: { id }, data: { moduleId: mod.id, updatedBy: actorId } });
+    await this.activity.log({
+      ticketId: id, actorUserId: actorId, type: 'MODULE_CHANGED',
+      summary: `Module changed from ${from?.name ?? 'none'} to ${mod.name}`,
+    });
+    if (previous.length !== 1 || previous[0].id !== headId) {
+      await this.prisma.ticketTechnician.deleteMany({ where: { ticketId: id } });
+      await this.prisma.ticketTechnician.create({ data: { ticketId: id, userId: headId } });
+      const incoming = await this.prisma.user.findMany({ where: { id: headId }, select: userSelect });
+      await this.activity.log({
+        ticketId: id, actorUserId: actorId, type: 'ASSIGNED',
+        summary: `Assigned to ${incoming.map(displayName).join(', ')}`, meta: { userIds: [headId] },
+      });
+      await this.announceAssignment(clientId, { ...ticket, moduleId: mod.id } as NotifyTicket, actorId, previous, incoming);
+    }
+    // No viewer: handing the ticket over can end the actor's own access to it.
     return this.findOne(id, clientId);
   }
 
@@ -2301,7 +2517,16 @@ export class TicketsService {
 
     // Candidate ids in priority order; the first appearance of a person wins.
     let ordered: string[];
-    if (t.customerCompanyId) {
+    if (await techAssistanceEnabled(this.prisma, clientId)) {
+      // Functional consultants only (and the project manager) — never technical.
+      const cp = t.customerCompanyId
+        ? await this.prisma.customerCompanyProduct.findFirst({
+            where: { customerCompanyId: t.customerCompanyId, productId: t.productId },
+            select: { productManagerId: true },
+          })
+        : null;
+      ordered = [...(await functionalTeam(this.prisma, clientId, t)), ...(cp?.productManagerId ? [cp.productManagerId] : [])];
+    } else if (t.customerCompanyId) {
       const [rows, cp] = await Promise.all([
         this.prisma.customerConsultant.findMany({
           where: {
@@ -2623,6 +2848,13 @@ export class TicketsService {
    * or deleting the record. A ticket with no tasks is unaffected.
    */
   private async assertTasksComplete(ticketId: string, action: 'resolved' | 'closed') {
+    // Every technical assistance category must be marked completed first.
+    const assistance = await this.prisma.ticketTechAssistance.count({ where: { ticketId, status: TECH_OPEN } });
+    if (assistance > 0) {
+      throw new BadRequestException(
+        `${assistance} technical assistance categor${assistance === 1 ? 'y is' : 'ies are'} still open — they must be marked completed before this ticket is ${action}`,
+      );
+    }
     const open = await this.prisma.ticketTask.count({
       where: { ticketId, status: { notIn: SETTLED_TASK_STATUSES } },
     });

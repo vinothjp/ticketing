@@ -74,6 +74,7 @@ interface MyClientDetail {
   helpdeskEmail?: string | null;
   ticketMaxOpenPerAgent?: number | null;
   defaultIssueType?: string | null;
+  techAssistanceEnabled?: boolean;
   technicalLeadB1Id?: string | null;
   technicalLeadS4PrivateId?: string | null;
   technicalLeadS4PublicId?: string | null;
@@ -124,6 +125,8 @@ const orgSchema = z.object({
     .refine((v) => v.trim() === '' || (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 1000), 'Enter 1 to 1000, or leave blank for no limit'),
   // The issue type a ticket with none is routed on.
   defaultIssueType: z.enum(['TECHNICAL', 'FUNCTIONAL', 'OTHERS']),
+  // Technical Assistance Categories on or off.
+  techAssistanceEnabled: z.boolean(),
   // Technical leads per product line ('' = none).
   technicalLeadB1Id: z.string(),
   technicalLeadS4PrivateId: z.string(),
@@ -179,7 +182,7 @@ export default function OrganizationPage() {
       ticketReopenWindowDays: '30', ticketAutoCloseDays: '3', ticketMaxReopens: '3',
       dateFormat: DEFAULT_DATE_FORMAT, timeFormat: DEFAULT_TIME_FORMAT, timeZone: DEFAULT_TIME_ZONE, currency: 'USD',
       criticalTicketEmail: '', criticalTicketAlerts: false, helpdeskEmail: '',
-      ticketMaxOpenPerAgent: '10', defaultIssueType: 'TECHNICAL',
+      ticketMaxOpenPerAgent: '10', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false,
       technicalLeadB1Id: '', technicalLeadS4PrivateId: '', technicalLeadS4PublicId: '', technicalLeadS4OnPremId: '',
     },
   });
@@ -202,6 +205,7 @@ export default function OrganizationPage() {
       helpdeskEmail: client.helpdeskEmail ?? '',
       ticketMaxOpenPerAgent: client.ticketMaxOpenPerAgent == null ? '' : String(client.ticketMaxOpenPerAgent),
       defaultIssueType: (['TECHNICAL', 'FUNCTIONAL', 'OTHERS'] as const).find((t) => t === client.defaultIssueType) ?? 'TECHNICAL',
+      techAssistanceEnabled: !!client.techAssistanceEnabled,
       technicalLeadB1Id: client.technicalLeadB1Id ?? '',
       technicalLeadS4PrivateId: client.technicalLeadS4PrivateId ?? '',
       technicalLeadS4PublicId: client.technicalLeadS4PublicId ?? '',
@@ -596,6 +600,19 @@ export default function OrganizationPage() {
                   )}
                 />
               </div>
+
+              <FormField
+                control={form.control}
+                name="techAssistanceEnabled"
+                render={({ field }) => (
+                  <FormItem className="flex items-center gap-3 space-y-0">
+                    <FormControl>
+                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    </FormControl>
+                    <LabelWithHint hint="On: tickets go to the product's head functional consultant and move to another one only with a module change; technical help is requested per category on the ticket; the technical leads below are not used. Set the categories on the Option List screen and their consultants on each product.">Technical assistance categories</LabelWithHint>
+                  </FormItem>
+                )}
+              />
 
               {/* Technical leads (client request): a ticket task ticked "Technical
                   assistance" goes to the lead for the ticket's product line. */}

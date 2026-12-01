@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 import { ArrowLeft, Plus, Trash2, X, Upload, Star, Pencil } from 'lucide-react';
 import api from '../lib/api';
 import ProductIcon from '@/components/ProductIcon';
+import TechConsultantsEditor from '@/components/TechConsultantsEditor';
+import { useTechAssistanceEnabled, useTechCategories } from '@/lib/techAssistance';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -25,7 +27,7 @@ const inCol = (agents: Agent[], col: Track) =>
 interface StaffUser { id: string; username: string; name?: string | null }
 interface Agent { id: string; track: string; isPrimary: boolean; user: { id: string; username: string; name?: string | null } }
 interface Module { id: string; name: string; consultants: Agent[] }
-interface Product { id: string; name: string; code: string; description?: string | null; imageUrl?: string | null; consultantMode?: 'PRODUCT' | 'MODULES'; consultants: Agent[]; modules: Module[] }
+interface Product { techCategories?: string[]; techConsultants?: { category: string; userId: string }[]; id: string; name: string; code: string; description?: string | null; imageUrl?: string | null; consultantMode?: 'PRODUCT' | 'MODULES'; consultants: Agent[]; modules: Module[] }
 
 interface DraftLink { track: string; userId: string }
 interface DraftModule { key: string; name: string; agents: DraftLink[] }
@@ -67,6 +69,8 @@ export default function ProductEditorPage() {
 
   const { data: product } = useQuery<Product>({ queryKey: ['product', id], queryFn: async () => (await api.get(`/api/products/${id}`)).data, enabled: !isNew });
   const { data: staff = [] } = useQuery<StaffUser[]>({ queryKey: ['users'], queryFn: async () => (await api.get('/api/users')).data });
+  const techOn = useTechAssistanceEnabled();
+  const techCategories = useTechCategories(techOn);
 
   // Hydrate from the saved product. Keyed on its saved *content*, not the query
   // object: every agent add/remove refetches the product (and so does window
@@ -249,6 +253,36 @@ export default function ProductEditorPage() {
               </section>
             )}
           </>
+        )}
+
+        {techOn && (
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-foreground">Technical assistance categories</h2>
+            {product ? (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Tick the categories that apply and add their technical consultants — for the whole product, whatever its modules. The starred one is the head.
+                </p>
+                <TechConsultantsEditor
+                  selectable
+                  categories={techCategories}
+                  saved={(product.techCategories ?? []).map((category) => ({
+                    category,
+                    userIds: (product.techConsultants ?? []).filter((r) => r.category === category).map((r) => r.userId),
+                  }))}
+                  staff={staff}
+                  emptyHint="No categories yet — add them under Technical Assistance Category on the Option List screen."
+                  onSave={async (next) => {
+                    await api.put(`/api/products/${id}/tech-assistance`, { categories: next });
+                    await refetch();
+                    qc.invalidateQueries({ queryKey: ['products'] });
+                  }}
+                />
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">Create the product first, then set its categories here.</p>
+            )}
+          </section>
         )}
       </div>
 

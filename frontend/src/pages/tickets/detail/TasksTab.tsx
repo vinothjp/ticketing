@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  Plus, Trash2, Pencil, AlignLeft, CircleDot, AtSign, Calendar, Timer, Hash,
+  Plus, Trash2, Pencil, AlignLeft, CircleDot, AtSign, Calendar, Timer, Hash, CheckCheck, Forward,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import api from '../../../lib/api';
@@ -23,8 +23,10 @@ import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
 import TicketTaskDialog from './TicketTaskDialog';
 import { useDateFormat } from '@/lib/dateFormat';
 import {
-  COMPLETED_TASK_STATUS, TASK_STATUSES, hrs, isSettledTask, taskCode, taskStatusLabel, taskStatusPill,
+  COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, TASK_STATUSES, hrs, isSettledTask, isUnfinishedTask,
+  taskCode, taskStatusChoices, taskStatusLabel, taskStatusPill,
 } from './taskMeta';
+import TechAssistancePanel, { useTechAssistance } from './TechAssistancePanel';
 import { staffLabel } from '@/lib/staffLabel';
 
 export interface Task {
@@ -42,6 +44,14 @@ export interface Task {
   commentCount?: number;
   /** Raised for technical assistance (the Add task tick) — shown as a small "Tech" badge. */
   technicalAssistance?: boolean;
+  /** The technical assistance category it was raised under; null = functional. */
+  techAssistanceId?: string | null;
+  /** Why it was not resolved / not completed. */
+  outcomeNote?: string | null;
+  followsTaskId?: string | null;
+  /** When a technical task's head reviewed and closed it. */
+  reviewedAt?: string | null;
+  reviewedByName?: string | null;
 }
 export interface UserOption { id: string; username: string; name?: string | null; }
 
@@ -85,11 +95,17 @@ export default function TasksTab({
   // "Technical assistance" (client request): optional; ticking it picks the
   // ticket's product-line technical lead as the assignee (still changeable).
   const [technical, setTechnical] = useState(false);
+  // With technical assistance categories on: what the new task is for ('' =
+  // functional, else a category on the ticket), and the task it takes over from.
+  const [forEntry, setForEntry] = useState('');
+  const [followsTask, setFollowsTask] = useState<Task | null>(null);
+  const { data: tech } = useTechAssistance(ticketId);
+  const enforced = !!tech?.enabled;
   // Who that is for this ticket, or why nobody — read when the form opens.
   const techLead = useQuery<{ lead: UserOption | null; reason: string | null }>({
     queryKey: ['ticket-technical-lead', ticketId],
     queryFn: async () => (await api.get(`/api/tickets/${ticketId}/technical-lead`)).data,
-    enabled: addOpen,
+    enabled: addOpen && !enforced,
   });
   const techBlocked = !techLead.data?.lead;
 
@@ -108,6 +124,18 @@ export default function TasksTab({
   // ticket's agent, the task's own assignee, or an admin — as `assertMayEdit`.
   const mayEdit = (t: Task) => mayReopen || (!!t.assigneeUserId && t.assigneeUserId === user?.id);
   const isCompleted = (t: Task) => t.status === COMPLETED_TASK_STATUS;
+  // Settled by someone's judgement — leaving it is a reopen, with a reason.
+  const isFinal = (t: Task) => isCompleted(t) || t.status === NOT_COMPLETED_TASK_STATUS;
+  // A technical task also answers to its category's technical consultant.
+  const entryOf = (t: Task) => tech?.entries.find((e) => e.id === t.techAssistanceId);
+  const ownsCategory = (t: Task) => !!entryOf(t) && entryOf(t)!.consultantUserId === user?.id;
+  const rightsFor = (t: Task) => ({
+    track: mayTrack(t), head: mayReopen || ownsCategory(t), reopen: mayReopen || ownsCategory(t),
+  });
+  // Who may raise what, and who it may go to.
+  const mayAddFunctional = !enforced || mayReopen;
+  const workable = (tech?.entries ?? []).filter((e) => e.status === 'OPEN' && e.canWork);
+  const mayAdd = mayAddFunctional || workable.length > 0;
 
   const { data: tasks = [] } = useQuery<Task[]>({
     queryKey: ['ticket-tasks', ticketId],
@@ -159,7 +187,31 @@ export default function TasksTab({
   const closeAdd = () => {
     setAddOpen(false);
     setTitle(''); setDescription(''); setEstimate(''); setAssignee(''); setDueDate(''); setTechnical(false);
+    setForEntry(''); setFollowsTask(null);
   };
+  const openAdd = (entryId?: string) => {
+    const target = entryId ?? (mayAddFunctional ? '' : workable[0]?.id ?? '');
+    setForEntry(target);
+    // A technical task starts with the category's own consultant.
+    setAssignee(tech?.entries.find((e) => e.id === target)?.consultantUserId ?? '');
+    setAddOpen(true);
+  };
+  // "Create another task and assign it to another consultant."
+  const followUp = (t: Task) => {
+    setFollowsTask(t);
+    setForEntry(t.techAssistanceId ?? '');
+    setTitle(t.title);
+    setAssignee('');
+    setAddOpen(true);
+  };
+  // The agents a task of this kind may go to (everyone when categories are off).
+  const teamFor = (entryId?: string | null): UserOption[] => {
+    if (!enforced) return users;
+    const entry = tech?.entries.find((e) => e.id === entryId);
+    if (entry) return entry.taskTeam;
+    return tech!.functionalTeam.length ? tech!.functionalTeam : users;
+  };
+  const addTeam = teamFor(forEntry).filter((u) => u.id !== followsTask?.assigneeUserId);
   const create = useMutation({
     mutationFn: () => api.post(`/api/tickets/${ticketId}/tasks`, {
       title,
@@ -169,9 +221,18 @@ export default function TasksTab({
       assigneeUserId: assignee || undefined,
       dueDate: dueDate || undefined,
       technicalAssistance: technical || undefined,
+      techAssistanceId: forEntry || undefined,
+      followsTaskId: followsTask?.id,
     }),
-    onSuccess: () => { invalidate(); closeAdd(); },
+    onSuccess: () => { invalidate(); qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] }); closeAdd(); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error adding task'),
+  });
+
+  // The head's sign-off on a completed technical task.
+  const closeTask = useMutation({
+    mutationFn: (taskId: string) => api.post(`/api/tickets/${ticketId}/tasks/${taskId}/close`),
+    onSuccess: () => { invalidate(); qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] }); toast.success('Task closed'); },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Error closing task'),
   });
 
   /**
@@ -200,6 +261,7 @@ export default function TasksTab({
     onSuccess: (res) => {
       invalidate();
       invalidateWorklogs();
+      qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
       setOpenTaskId(null);
       const { worklogsRemoved = 0, hoursRemoved = 0 } = res.data ?? {};
       toast.success(worklogsRemoved
@@ -275,15 +337,41 @@ export default function TasksTab({
   // qualifies — rather than firing and collecting 403s.
   // A completed row is deliberately excluded: reopening one demands a reason, so
   // it happens from its own edit screen where that can be asked for.
-  const mayTrackAll = chosen.length > 0 && chosen.every((t) => mayTrack(t) && !isCompleted(t));
+  const mayTrackAll = chosen.length > 0 && chosen.every((t) => mayTrack(t) && !isFinal(t));
 
   return (
     <div className="space-y-6">
       <div className="space-y-3">
+        {tech && <TechAssistancePanel ticketId={ticketId} data={tech} settled={settled} onAddTask={openAdd} />}
+
         <Dialog open={addOpen} onOpenChange={(o) => { if (!o) closeAdd(); }}>
           <DialogContent>
-            <DialogHeader><DialogTitle>Add task</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>{followsTask ? 'Add follow-up task' : 'Add task'}</DialogTitle></DialogHeader>
             <div className="space-y-4">
+              {followsTask && (
+                <p className="text-sm text-muted-foreground">
+                  Takes over from {taskCode(followsTask)}, not completed by {followsTask.assigneeName ?? 'its assignee'}.
+                </p>
+              )}
+              {enforced && !followsTask && (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Task type</label>
+                  <Combobox
+                    value={forEntry || 'functional'}
+                    options={[
+                      ...(mayAddFunctional ? [{ value: 'functional', label: 'Functional' }] : []),
+                      ...workable.map((e) => ({ value: e.id, label: `Technical · ${e.label}` })),
+                    ]}
+                    onChange={(v) => {
+                      if (!v) return;
+                      const id = v === 'functional' ? '' : v;
+                      setForEntry(id);
+                      setAssignee(tech?.entries.find((e) => e.id === id)?.consultantUserId ?? '');
+                    }}
+                    maxRows={5}
+                  />
+                </div>
+              )}
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">Title</label>
                 <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Order replacement part" />
@@ -325,7 +413,7 @@ export default function TasksTab({
                   value={assignee}
                   options={[
                     { value: '', label: 'Unassigned' },
-                    ...users.map((u) => ({ value: u.id, label: staffLabel(u) })),
+                    ...addTeam.map((u) => ({ value: u.id, label: staffLabel(u) })),
                   ]}
                   onChange={setAssignee}
                   placeholder="Unassigned"
@@ -335,7 +423,7 @@ export default function TasksTab({
               </div>
               {/* Optional. Blocked (with the reason on hover) when no technical
                   lead applies to this ticket's product line. */}
-              <label
+              {!enforced && <label
                 title={techLead.data && !techLead.data.lead ? techLead.data.reason ?? 'Assign a technical lead first' : undefined}
                 className={`flex w-fit items-center gap-2 text-sm font-medium ${techBlocked ? 'cursor-not-allowed text-muted-foreground' : 'cursor-pointer'}`}
               >
@@ -356,7 +444,7 @@ export default function TasksTab({
                 {technical && techLead.data?.lead && (
                   <span className="text-xs font-normal text-muted-foreground">· goes to the technical lead, {staffLabel(techLead.data.lead)}</span>
                 )}
-              </label>
+              </label>}
             </div>
             <DialogFooter>
               <Button onClick={() => create.mutate()} disabled={!title.trim() || create.isPending}>Add</Button>
@@ -383,7 +471,7 @@ export default function TasksTab({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {TASK_STATUSES.map((st) => (
+                  {TASK_STATUSES.filter((st) => !isUnfinishedTask(st.value)).map((st) => (
                     <DropdownMenuItem key={st.value} onSelect={() => bulkStatus(st.value)}>
                       {st.label}
                     </DropdownMenuItem>
@@ -448,11 +536,9 @@ export default function TasksTab({
                 <TableCell colSpan={8} className="text-center text-muted-foreground">No tasks yet.</TableCell>
               </TableRow>
             ) : tasks.map((t) => {
-              const completed = isCompleted(t);
-              // Moving a completed task at all is a reopen, so the status dropdown
-              // opens to the ticket's agent and admins even when they are not the
-              // task's assignee, and to nobody else.
-              const canEditStatus = completed ? mayReopen : mayTrack(t);
+              // Which moves this viewer may make; one choice (the current) = read-only.
+              const choices = taskStatusChoices(t.status, rightsFor(t));
+              const canEditStatus = choices.length > 1;
               const spent = Number(t.hoursSpent ?? 0);
               // Every cell that carries a control stops the click, or using it
               // also opens the edit dialog the row opens.
@@ -498,6 +584,12 @@ export default function TasksTab({
                       </span>
                     )}
                     {t.status === 'CANCELLED' && <span className="ml-2 text-xs no-underline">(cancelled)</span>}
+                    {t.reviewedAt && (
+                      <span className="ml-2 text-xs text-muted-foreground no-underline" title={t.reviewedByName ? `Closed by ${t.reviewedByName}` : undefined}>(closed)</span>
+                    )}
+                    {isUnfinishedTask(t.status) && t.outcomeNote && (
+                      <span className="block text-xs text-muted-foreground no-underline">{t.outcomeNote}</span>
+                    )}
                   </TableCell>
 
                   {/* The status is the task's clock: every change is stamped, and
@@ -525,7 +617,7 @@ export default function TasksTab({
                         </span>
                       </SelectTrigger>
                       <SelectContent>
-                        {TASK_STATUSES.map((s) => (
+                        {choices.map((s) => (
                           <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>
                         ))}
                       </SelectContent>
@@ -560,6 +652,18 @@ export default function TasksTab({
 
                   <TableCell className="w-px whitespace-nowrap" {...stop}>
                     <div className="flex items-center justify-end">
+                      {!settled && t.techAssistanceId && isCompleted(t) && !t.reviewedAt && entryOf(t)?.canWork && (
+                        <Button size="icon" variant="ghost" className="size-8 text-emerald-600" title="Review and close"
+                          onClick={() => closeTask.mutate(t.id)}>
+                          <CheckCheck className="size-4" />
+                        </Button>
+                      )}
+                      {!settled && t.status === NOT_COMPLETED_TASK_STATUS && rightsFor(t).head && (
+                        <Button size="icon" variant="ghost" className="size-8" title="Create follow-up task"
+                          onClick={() => followUp(t)}>
+                          <Forward className="size-4" />
+                        </Button>
+                      )}
                       <Button
                         size="icon" variant="ghost" className="size-8"
                         title="Edit task"
@@ -587,10 +691,14 @@ export default function TasksTab({
                   <p className="px-3 py-2.5 text-sm text-muted-foreground">
                     This ticket is resolved — reopen it to add tasks.
                   </p>
+                ) : !mayAdd ? (
+                  <p className="px-3 py-2.5 text-sm text-muted-foreground">
+                    Tasks are added by the ticket’s consultant or a category’s technical consultant.
+                  </p>
                 ) : (
                 <button
                   type="button"
-                  onClick={() => setAddOpen(true)}
+                  onClick={() => openAdd()}
                   className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted/40 hover:text-foreground"
                 >
                   <Plus className="size-4" /> Add task
@@ -611,10 +719,10 @@ export default function TasksTab({
       <TicketTaskDialog
         ticketId={ticketId}
         taskId={openTaskId}
-        users={users}
+        usersFor={(t) => teamFor(t.techAssistanceId)}
         canTrack={(t) => mayTrack(t)}
-        canEdit={(t) => mayEdit(t)}
-        canReopen={mayReopen}
+        canEdit={(t) => mayEdit(t) || ownsCategory(t)}
+        rightsFor={rightsFor}
         pendingStatus={pendingStatus}
         onPendingHandled={() => setPendingStatus(null)}
         onClose={() => { setOpenTaskId(null); setPendingStatus(null); }}

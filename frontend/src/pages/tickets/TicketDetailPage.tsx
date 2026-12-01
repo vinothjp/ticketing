@@ -23,6 +23,7 @@ import { EMPTY_RESOLVE, type ResolveDraft } from './detail/resolveDraft';
 import { useWorklogInvalidate } from './detail/ticketQueries';
 import ReopenControl from './detail/ReopenControl';
 import TasksTab from './detail/TasksTab';
+import ChangeModuleControl, { useOwnership } from './detail/ChangeModuleControl';
 import CommentsTab from './detail/CommentsTab';
 import ApprovalsTab from './detail/ApprovalsTab';
 import ConversationTab from './detail/ConversationTab';
@@ -101,6 +102,8 @@ interface TicketDetail {
   // worklog or task endpoints — still sees the time charged to their contract.
   totalHoursSpent?: number;
   openTaskCount?: number;
+  /** Technical assistance categories not yet marked completed — they block a resolve. */
+  openTechAssistanceCount?: number;
   // Approval bars: who raised a held ticket, and who refused it.
   createdBy?: string | null;
   raisedByName?: string | null;
@@ -241,6 +244,9 @@ export default function TicketDetailPage() {
   // task endpoints, so the figures are there for a customer too.
   const loggedHours = ticket?.totalHoursSpent ?? 0;
   const openTasks = ticket?.openTaskCount ?? 0;
+  const openAssistance = ticket?.openTechAssistanceCount ?? 0;
+  // Technical assistance categories on: who may reassign, and the module hand-over.
+  const { data: ownership } = useOwnership(id, isStaff);
 
   // A refused sign-off doesn't only land the agent on Tasks — it flags the rows
   // that are in the way. A bumped nonce rather than a boolean, so a second
@@ -959,6 +965,9 @@ export default function TicketDetailPage() {
                         <div>
                           <div className="mb-1 text-xs text-muted-foreground">Module</div>
                           <div className="text-sm text-foreground">{ticket.moduleName ?? '—'}</div>
+                          {isStaff && ownership && slaClockRunning && (
+                            <ChangeModuleControl ticketId={ticket.id} ownership={ownership} disabled={dirty} />
+                          )}
                         </div>
                         {/* Stored only when the template carries Issue type and one
                             was picked; otherwise the field is left out, not blank. */}
@@ -1005,6 +1014,17 @@ export default function TicketDetailPage() {
                               <div>
                                 <div className="text-sm text-foreground">{holder ? staffLabel(holder) : 'Unassigned'}</div>
                                 <p className="text-xs text-muted-foreground">Can be changed once the ticket is reopened.</p>
+                              </div>
+                            );
+                          }
+                          // With technical assistance categories on, only an Admin or
+                          // the project manager picks the agent directly.
+                          if (ownership && !ownership.canReassign) {
+                            const holder = ticket.technicians[0]?.user;
+                            return (
+                              <div>
+                                <div className="text-sm text-foreground">{holder ? staffLabel(holder) : 'Unassigned'}</div>
+                                <p className="text-xs text-muted-foreground">Changes with the module.</p>
                               </div>
                             );
                           }
@@ -1080,6 +1100,7 @@ export default function TicketDetailPage() {
                 readOnly={!isStaff}
                 loggedHours={loggedHours}
                 openTasks={openTasks}
+                openAssistance={openAssistance}
                 onViewTasks={sendToOpenTasks}
                 closed={statusMeaning === 'closed'}
                 draft={resolveDraft}
@@ -1190,6 +1211,11 @@ export default function TicketDetailPage() {
                           toast.error(
                             `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before marking it ${meaning}`,
                           );
+                          sendToOpenTasks();
+                          return;
+                        }
+                        if (signingOff && openAssistance > 0) {
+                          toast.error(`Technical assistance is still open — every category must be marked completed before marking it ${meaning}`);
                           sendToOpenTasks();
                           return;
                         }

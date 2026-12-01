@@ -47,6 +47,7 @@ export default function ResolutionTab({
   readOnly = false,
   loggedHours = 0,
   openTasks = 0,
+  openAssistance = 0,
   onViewTasks,
   closed = false,
   draft = EMPTY_RESOLVE,
@@ -68,6 +69,8 @@ export default function ResolutionTab({
   loggedHours?: number;
   /** Tasks still neither done nor cancelled — a resolution needs none of these. */
   openTasks?: number;
+  /** Technical assistance categories still open — they block a resolution too. */
+  openAssistance?: number;
   onViewTasks?: () => void;
 }) {
   const { fmtDateTime } = useDateFormat();
@@ -142,6 +145,7 @@ export default function ResolutionTab({
       closed={closed}
       loggedHours={loggedHours}
       openTasks={openTasks}
+      openAssistance={openAssistance}
       onViewTasks={onViewTasks}
       draft={draft}
       onDraft={onDraft}
@@ -163,7 +167,7 @@ export default function ResolutionTab({
  * The server keeps every gate: notes, time > 0, no open tasks.
  */
 function ResolutionEditor({
-  ticketId, resolved, closed, notice, reopenedAt, loggedHours, openTasks, onViewTasks, draft, onDraft,
+  ticketId, resolved, closed, notice, reopenedAt, loggedHours, openTasks, openAssistance, onViewTasks, draft, onDraft,
   onResolve, resolving,
 }: {
   ticketId: string;
@@ -175,6 +179,7 @@ function ResolutionEditor({
   reopenedAt: string | null;
   loggedHours: number;
   openTasks: number;
+  openAssistance: number;
   onViewTasks?: () => void;
   draft: ResolveDraft;
   onDraft: (d: ResolveDraft) => void;
@@ -216,8 +221,10 @@ function ResolutionEditor({
 
   // Outstanding tasks are checked first, in the status dropdown's order.
   const tasksBlock = () => {
-    if (openTasks === 0) return false;
-    toast.error(`${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before resolving`);
+    if (openTasks === 0 && openAssistance === 0) return false;
+    toast.error(openTasks > 0
+      ? `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before resolving`
+      : 'Technical assistance is still open — every category must be marked completed before resolving');
     onViewTasks?.();
     return true;
   };

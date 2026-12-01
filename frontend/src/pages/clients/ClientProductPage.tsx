@@ -12,6 +12,8 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ProductIcon from '@/components/ProductIcon';
 import ConsultantGrid from '@/components/ConsultantGrid';
 import ConsultantSaveBar from '@/components/ConsultantSaveBar';
+import TechConsultantsEditor from '@/components/TechConsultantsEditor';
+import { useTechAssistanceEnabled, useTechCategories, type TechAssignment } from '@/lib/techAssistance';
 import { useConsultantDraft } from '@/components/useConsultantDraft';
 import ManagerSelect from '@/components/ManagerSelect';
 import DeploymentModelChoice, { hasDeploymentModel } from '@/components/DeploymentModelChoice';
@@ -54,7 +56,7 @@ interface Purchased {
 interface Consultant { id: string; userId: string; username: string | null; name?: string | null; productId: string | null; moduleId: string | null; track: string | null; isPrimary?: boolean }
 interface CatAgent { user: { id: string; username: string; name?: string | null } }
 interface CatModule { id: string; name: string; tracks: string[]; consultants: CatAgent[] }
-interface CatProduct { id: string; name: string; imageUrl?: string | null; consultantMode?: 'PRODUCT' | 'MODULES'; modules: CatModule[]; consultants: CatAgent[] }
+interface CatProduct { techCategories?: string[]; id: string; name: string; imageUrl?: string | null; consultantMode?: 'PRODUCT' | 'MODULES'; modules: CatModule[]; consultants: CatAgent[] }
 interface StaffUser { id: string; username: string; name?: string | null; isActive?: boolean }
 
 const statusCls = (s: string) =>
@@ -84,6 +86,15 @@ export default function ClientProductPage() {
   const { data: consultants = [] } = useQuery<Consultant[]>({ queryKey: ['client-consultants', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}/consultants`)).data });
   const { data: catalog = [] } = useQuery<CatProduct[]>({ queryKey: ['products'], queryFn: async () => (await api.get('/api/products')).data });
   const { data: staff = [] } = useQuery<StaffUser[]>({ queryKey: ['users'], queryFn: async () => (await api.get('/api/users')).data });
+
+  // This client's technical consultants per Technical Assistance Category.
+  const techOn = useTechAssistanceEnabled();
+  const techCategories = useTechCategories(techOn);
+  const { data: techRows = [] } = useQuery<{ productId: string; category: string; userId: string }[]>({
+    queryKey: ['client-tech-consultants', companyId],
+    queryFn: async () => (await api.get(`/api/customer-companies/${companyId}/tech-consultants`)).data,
+    enabled: techOn,
+  });
 
   const cp = products.find((p) => p.id === cpId);
   const cat = catalog.find((c) => c.id === cp?.productId);
@@ -373,6 +384,32 @@ export default function ClientProductPage() {
           inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive} />
       </section>
 
+      {techOn && (
+        <section className="mt-8 space-y-3">
+          <h2 className="text-base font-semibold text-foreground">Technical consultants</h2>
+          <p className="text-sm text-muted-foreground">
+            For the whole product, whatever its modules. A category left empty uses the product’s own technical consultants.
+          </p>
+          <TechConsultantsEditor
+            categories={techCategories.filter((c) => cat?.techCategories?.includes(c.value))}
+            saved={techRows
+              .filter((r) => r.productId === cp.productId)
+              .reduce<TechAssignment[]>((list, r) => {
+                const found = list.find((a) => a.category === r.category);
+                if (found) found.userIds.push(r.userId);
+                else list.push({ category: r.category, userIds: [r.userId] });
+                return list;
+              }, [])}
+            staff={staff}
+            readOnly={!isAdmin}
+            emptyHint="No technical assistance category applies to this product — set them on the product screen."
+            onSave={async (next) => {
+              await api.put(`/api/customer-companies/${companyId}/tech-consultants`, { productId: cp.productId, categories: next });
+              await qc.invalidateQueries({ queryKey: ['client-tech-consultants', companyId] });
+            }}
+          />
+        </section>
+      )}
 
       <Dialog open={renewOpen} onOpenChange={setRenewOpen}>
         <DialogContent>

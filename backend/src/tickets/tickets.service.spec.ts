@@ -67,6 +67,8 @@ function build(
     },
     ticketWorklog: { aggregate: jest.fn().mockResolvedValue({ _sum: { hours: loggedHours } }) },
     ticketTask: { count: jest.fn().mockResolvedValue(openTasks) },
+    // No technical assistance on these tickets.
+    ticketTechAssistance: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null) },
     ticket: {
       findFirst: jest.fn().mockResolvedValue(ticket),
       // What the sweep's cutoff query returns.
@@ -821,7 +823,7 @@ describe('TicketsService — resolving requires outstanding tasks to be settled'
 
     expect(prisma.ticket.update).toHaveBeenCalled();
     expect(prisma.ticketTask.count).toHaveBeenCalledWith({
-      where: { ticketId: 'ticket-1', status: { notIn: ['DONE', 'CANCELLED'] } },
+      where: { ticketId: 'ticket-1', status: { notIn: ['DONE', 'CANCELLED', 'NOT_COMPLETED'] } },
     });
   });
 

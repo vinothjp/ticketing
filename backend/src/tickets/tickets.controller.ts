@@ -23,6 +23,7 @@ import { CreateTicketDto } from './dto/create-ticket.dto';
 import { UpdateTicketDto } from './dto/update-ticket.dto';
 import { AssignTechniciansDto } from './dto/assign-technicians.dto';
 import { SetResolutionDto } from './dto/set-resolution.dto';
+import { ChangeModuleDto } from './dto/change-module.dto';
 import { RejectTicketDto } from './dto/reject-ticket.dto';
 import { ReopenTicketDto } from './dto/reopen-ticket.dto';
 import { CreateWorklogDto, UpdateWorklogDto } from './dto/worklog.dto';
@@ -88,6 +89,19 @@ export class TicketsController {
   @UseGuards(StaffGuard)
   getTechnicalLead(@Param('id') id: string, @Request() req: AuthedRequest) {
     return this.ticketsService.technicalLead(id, req.user.clientId, req.user);
+  }
+
+  // Who may reassign, and the modules it can be moved to (technical assistance on).
+  @Get(':id/ownership')
+  @UseGuards(StaffGuard)
+  getOwnership(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.ticketsService.ownership(id, req.user.clientId, req.user);
+  }
+
+  @Post(':id/change-module')
+  @UseGuards(StaffGuard)
+  changeModule(@Param('id') id: string, @Body() dto: ChangeModuleDto, @Request() req: AuthedRequest) {
+    return this.ticketsService.changeModule(id, req.user.clientId, dto.moduleId, req.user.id, req.user);
   }
 
   @Get(':id/activity')

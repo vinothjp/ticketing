@@ -24,6 +24,8 @@ import { Roles } from '../auth/roles.decorator';
 
 type AuthedRequest = { user: { id: string; clientId: string; roles: string[] } };
 
+import { SetCustomerTechDto } from '../products/dto/tech-assistance.dto';
+
 /** Consultants read the client screens; only a tenant Admin sees what a client pays. */
 const isAdmin = (req: AuthedRequest) => req.user.roles.includes('Admin');
 
@@ -245,6 +247,18 @@ export class CustomerCompaniesController {
   @Roles('Admin')
   setConsultantPrimary(@Param('ccId') ccId: string, @Request() req: AuthedRequest) {
     return this.customerProducts.setCustomerPrimary(ccId, req.user.clientId);
+  }
+
+  @Get(':id/tech-consultants')
+  @Roles('Admin', 'Viewer')
+  listTechConsultants(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.customerProducts.listTechConsultants(id, req.user.clientId);
+  }
+
+  @Put(':id/tech-consultants')
+  @Roles('Admin')
+  setTechConsultants(@Param('id') id: string, @Body() dto: SetCustomerTechDto, @Request() req: AuthedRequest) {
+    return this.customerProducts.setTechConsultants(id, dto.productId, dto.categories, req.user.clientId);
   }
 
   @Patch(':id/po')

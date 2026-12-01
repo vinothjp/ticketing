@@ -88,6 +88,9 @@ export class UpdateMyClientDto {
   @IsIn([...ISSUE_TYPES], { message: 'Default issue type must be Technical, Functional or Other' })
   defaultIssueType?: string;
 
+  // Technical Assistance Categories on or off (client request).
+  @IsOptional() @IsBoolean() techAssistanceEnabled?: boolean;
+
   // Technical leads per product line (client request): any active internal
   // staff user, checked in ClientsService.update. null clears one.
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadB1Id?: string | null;

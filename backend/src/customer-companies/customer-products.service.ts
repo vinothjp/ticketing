@@ -976,6 +976,7 @@ export class CustomerProductsService {
     // Drop this client's consultants for the product too, so re-adding it later
     // starts fresh from the product's module mapping (not the old snapshot).
     await this.prisma.customerConsultant.deleteMany({ where: { customerCompanyId: cp.customerCompanyId, productId: cp.productId } });
+    await this.prisma.customerTechConsultant.deleteMany({ where: { customerCompanyId: cp.customerCompanyId, productId: cp.productId } });
     // The product's monthly ledger has no owner any more.
     await this.prisma.supportHoursLedger.deleteMany({ where: { scope: 'PRODUCT', ownerId: cpId } });
     return { message: 'Product removed from company' };
@@ -1656,6 +1657,43 @@ export class CustomerProductsService {
       body: `Your request for ${req.product?.name} was declined${note ? `: ${note.trim()}` : ''}.`,
     });
     return { message: 'Request declined' };
+  }
+
+  // ---- the client's technical consultants per technical assistance category ----
+
+  async listTechConsultants(companyId: string, clientId: string) {
+    await this.ownedCompany(companyId, clientId);
+    return this.prisma.customerTechConsultant.findMany({
+      where: { customerCompanyId: companyId, clientId },
+      orderBy: { sortOrder: 'asc' },
+      select: { productId: true, category: true, userId: true },
+    });
+  }
+
+  /** Replace one client product's technical consultants; the first of each category is its head. */
+  async setTechConsultants(
+    companyId: string, productId: string,
+    categories: { category: string; userIds: string[] }[], clientId: string,
+  ) {
+    await this.ownedCompany(companyId, clientId);
+    const product = await this.prisma.product.findFirst({ where: { id: productId, clientId }, select: { techCategories: true } });
+    if (!product) throw new NotFoundException('Product not found');
+    if (categories.some((c) => !product.techCategories.includes(c.category))) {
+      throw new BadRequestException('That category does not apply to this product — add it on the product screen first');
+    }
+    const userIds = [...new Set(categories.flatMap((c) => c.userIds))];
+    const staff = await this.prisma.user.count({ where: { id: { in: userIds }, clientId, customerCompanyId: null } });
+    if (staff !== userIds.length) throw new BadRequestException('A technical consultant must be a staff user');
+    await this.prisma.$transaction([
+      this.prisma.customerTechConsultant.deleteMany({ where: { customerCompanyId: companyId, productId } }),
+      this.prisma.customerTechConsultant.createMany({
+        data: categories.flatMap((c) =>
+          [...new Set(c.userIds)].map((userId, sortOrder) => ({
+            clientId, customerCompanyId: companyId, productId, category: c.category, userId, sortOrder,
+          }))),
+      }),
+    ]);
+    return this.listTechConsultants(companyId, clientId);
   }
 
   // ---- customer-level consultants (auto-assignment overrides) ----------------

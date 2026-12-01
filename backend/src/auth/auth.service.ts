@@ -310,7 +310,7 @@ export class AuthService {
       // — staff and customer contacts alike — needs it to render a date, and
       // this is the one client read they all have. `currency` likewise, so a
       // customer screen quoting money uses the tenant's currency.
-      select: { name: true, logoUrl: true, dateFormat: true, timeFormat: true, currency: true },
+      select: { name: true, logoUrl: true, dateFormat: true, timeFormat: true, currency: true, techAssistanceEnabled: true },
     });
     if (!client) return null;
     // A customer contact's header shows their own company, not the provider.

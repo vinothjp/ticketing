@@ -196,7 +196,7 @@ export default function TicketListPage() {
 
   const viewCounts = useMemo(() => ({
     all: byType.length,
-    mine: byType.filter((t) => t.technicians.some((tt) => tt.user.id === user?.id)).length,
+    mine: byType.filter((t) => t.technicians.some((tt) => tt.user.id === user?.id) || t.secondaryConsultantIds?.includes(user?.id ?? '')).length,
     today: byType.filter(isCreatedTodayTicket).length,
     overdue: byType.filter(isOverdueTicket).length,
     unassigned: byType.filter((t) => t.technicians.length === 0).length,
@@ -207,7 +207,7 @@ export default function TicketListPage() {
 
   const filtered = useMemo(() => {
     let list = byType;
-    if (view === 'mine') list = list.filter((t) => t.technicians.some((tt) => tt.user.id === user?.id));
+    if (view === 'mine') list = list.filter((t) => t.technicians.some((tt) => tt.user.id === user?.id) || t.secondaryConsultantIds?.includes(user?.id ?? ''));
     if (view === 'today') list = list.filter(isCreatedTodayTicket);
     if (view === 'overdue') list = list.filter(isOverdueTicket);
     if (view === 'unassigned') list = list.filter((t) => t.technicians.length === 0);

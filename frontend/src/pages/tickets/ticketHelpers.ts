@@ -30,6 +30,8 @@ export interface TicketSummary {
   template: { id: string; name: string; category?: string | null };
   technicians: TicketTechnicianRow[];
   customerCompany?: { id: string; name: string } | null;
+  /** Technical (secondary) consultants — the ticket is on their list too. */
+  secondaryConsultantIds?: string[];
   /** The viewer is the project manager of this ticket's client product — they may assign it. */
   managedByMe?: boolean;
 }

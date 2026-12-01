@@ -16,6 +16,11 @@ export class CreateTaskDto {
   // product line's technical lead unless an assignee is given, and is refused
   // when no lead applies. Create-only — it stays with the task.
   @IsOptional() @IsBoolean() technicalAssistance?: boolean;
+  // The technical assistance category (TicketTechAssistance.id) this task is
+  // raised under; none = a functional task.
+  @IsOptional() @IsString() techAssistanceId?: string;
+  // The "Not completed" task this one takes over from.
+  @IsOptional() @IsString() followsTaskId?: string;
 }
 
 export class UpdateTaskDto {
@@ -38,4 +43,6 @@ export class UpdateTaskDto {
   // transition (`TasksService.update` rejects a blank one) and ignored on every
   // other, so it is optional here.
   @IsOptional() @IsString() reopenNote?: string;
+  // Why the work was not finished — required to mark a task Not resolved or Not completed.
+  @IsOptional() @IsString() outcomeNote?: string;
 }

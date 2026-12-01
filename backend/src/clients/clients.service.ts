@@ -169,6 +169,7 @@ export class ClientsService {
       helpdeskEmail?: string | null;
       ticketMaxOpenPerAgent?: number | null;
       defaultIssueType?: string;
+      techAssistanceEnabled?: boolean;
       technicalLeadB1Id?: string | null;
       technicalLeadS4PrivateId?: string | null;
       technicalLeadS4PublicId?: string | null;

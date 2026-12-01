@@ -59,6 +59,8 @@ function build(task: TaskRow, events: EventRow[] = [], worklogHours: number | nu
       ]),
     },
     ticket: { findUniqueOrThrow: jest.fn().mockResolvedValue({ clientId: CLIENT_ID }) },
+    // Technical assistance categories off — the ordinary task flow.
+    client: { findUnique: jest.fn().mockResolvedValue({ techAssistanceEnabled: false }) },
     // Who holds the ticket, which is what decides whether a viewer reads the
     // whole task board or only their own rows. Defaults to "the viewer does",
     // so a test about anything else sees every task.
@@ -332,7 +334,11 @@ describe('TasksService — reading tasks', () => {
 
     expect(prisma.ticketTask.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { ticketId: TICKET_ID, assigneeUserId: otherAgent.id },
+        // Their own tasks, plus those of a category they are the technical consultant of.
+        where: {
+          ticketId: TICKET_ID,
+          OR: [{ assigneeUserId: otherAgent.id }, { techAssistance: { consultantUserId: otherAgent.id } }],
+        },
       }),
     );
   });

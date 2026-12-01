@@ -9,7 +9,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { COMPLETED_TASK_STATUS, TASK_STATUSES, hrs, taskCode } from './taskMeta';
+import {
+  COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, UNRESOLVED_TASK_STATUS, hrs, isUnfinishedTask, taskCode,
+  taskStatusChoices,
+} from './taskMeta';
 import type { Task, UserOption } from './TasksTab';
 import TaskComments from './TaskComments';
 import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
@@ -39,29 +42,33 @@ const toDateInput = (v?: string | null) => (v ? new Date(v).toISOString().slice(
 export default function TicketTaskDialog({
   ticketId,
   taskId,
-  users,
+  usersFor,
   canTrack,
   canEdit,
-  canReopen,
+  rightsFor,
   pendingStatus,
   onPendingHandled,
   onClose,
   onDelete,
+  canDelete,
 }: {
   ticketId: string;
   taskId: string | null;
-  users: UserOption[];
+  /** The agents this task may be given to. */
+  usersFor: (task: Task) => UserOption[];
   canTrack: (task: Task) => boolean;
   /** Title, description, assignee and due date: the ticket's agent, the task's assignee, or an admin. */
   canEdit: (task: Task) => boolean;
-  /** Whether the viewer may pull a completed task back open — the ticket's agent, or an admin. */
-  canReopen: boolean;
+  /** Which status moves the viewer may make on this task. */
+  rightsFor: (task: Task) => { track: boolean; head: boolean; reopen: boolean };
   /** A move picked in the grid, queued for the panel below rather than written there. */
   pendingStatus?: string | null;
   /** Clears that queued move once it has been confirmed or dropped. */
   onPendingHandled: () => void;
   onClose: () => void;
   onDelete: (taskId: string) => void;
+  /** Whether the viewer may delete this task — not the consultant it was handed to. */
+  canDelete: (task: Task) => boolean;
 }) {
   const qc = useQueryClient();
   const [title, setTitle] = useState('');
@@ -75,6 +82,10 @@ export default function TicketTaskDialog({
   // an empty string included — is the consultant's and is left alone.
   const [logDraft, setLogDraft] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  // Why the work was not finished (Not resolved / Not completed).
+  // null = untouched, so a lead taking a Not resolved task to Not completed starts
+  // from the consultant's own reason (below) rather than a blank box.
+  const [outcomeDraft, setOutcomeDraft] = useState<string | null>(null);
   // Assignee and due date drafts; null = untouched (the stored value shows).
   // '' for the assignee means Unassigned.
   const [assigneeDraft, setAssigneeDraft] = useState<string | null>(null);
@@ -113,12 +124,18 @@ export default function TicketTaskDialog({
   // Leaving Completed is a reopen: it answers to a wider right and demands a
   // reason instead of an hours figure — the work was already booked when the task
   // was closed, so pulling it back open charges nothing.
-  const reopening = !!pending && completed;
+  const reopening = !!pending && pending !== NOT_COMPLETED_TASK_STATUS
+    && (completed || task?.status === NOT_COMPLETED_TASK_STATUS);
+  const unfinished = isUnfinishedTask(pending);
+  const outcomePrefill = pending === 'NOT_COMPLETED' && task?.status === 'UNRESOLVED' ? task.outcomeNote ?? '' : '';
+  const outcomeText = outcomeDraft ?? outcomePrefill;
   // Time is asked for on **completion only**. Starting a task, pausing it or
   // cancelling one costs the customer nothing at the moment it happens; the
   // hours are what the finished task actually took, entered once, on the way
   // out. Until then the estimate is all the screen shows, and it is read-only.
-  const asksForTime = pending === COMPLETED_TASK_STATUS && !reopening;
+  const asksForTime = !reopening && (pending === COMPLETED_TASK_STATUS || pending === UNRESOLVED_TASK_STATUS
+    // The head's "Not completed" asks only when nobody has booked the time yet.
+    || (pending === NOT_COMPLETED_TASK_STATUS && logged <= 0));
   // Work in progress is somebody's work, so starting an unassigned task waits on
   // one. There is no second picker for it: the hint points at the Assignee field
   // the form already has, and both go out together on Save. Mirrors the same refusal
@@ -142,7 +159,11 @@ export default function TicketTaskDialog({
   // on it, so clearing the field has to be as reachable as picking someone.
   const assigneeOptions = [
     { value: UNASSIGNED, label: 'Unassigned' },
-    ...users.map((u) => ({ value: u.id, label: staffLabel(u) })),
+    ...(task ? usersFor(task) : []).map((u) => ({ value: u.id, label: staffLabel(u) })),
+    // Whoever holds it now is always shown, listed or not.
+    ...(task?.assigneeUserId && !usersFor(task).some((u) => u.id === task.assigneeUserId)
+      ? [{ value: task.assigneeUserId, label: task.assigneeName ?? 'Current assignee' }]
+      : []),
   ];
 
   /**
@@ -202,6 +223,7 @@ export default function TicketTaskDialog({
     setPicked(null);
     setLogDraft(null);
     setNoteDraft('');
+    setOutcomeDraft(null);
     onPendingHandled();
   };
   // Throws away every unsaved change: the status move and the field drafts.
@@ -225,10 +247,12 @@ export default function TicketTaskDialog({
   // unassigned task editable by Admins alone, so nobody could even assign it.
   // The *status* — the timesheet — belongs to the task's assignee or an admin.
   const editable = !!task && canEdit(task);
-  const mayTrack = !!task && canTrack(task);
-  // Moving a completed task at all is a reopen, so the status control answers to
-  // that rule instead: the ticket's own agent or an admin.
-  const statusEditable = completed ? canReopen : mayTrack;
+  const choices = task
+    ? taskStatusChoices(task.status, { ...rightsFor(task), track: canTrack(task) })
+    : [];
+  const statusEditable = choices.length > 1;
+  // Once given up on, the task stays against that consultant.
+  const lockedAssignee = isUnfinishedTask(pending ?? task?.status);
 
   const save = () => {
     if (!task || !dirty) return;
@@ -244,13 +268,15 @@ export default function TicketTaskDialog({
     // the consultant is told to fill the box in front of them rather than
     // bouncing off a 400.
     if (asksForTime && logged + hours <= 0) {
-      return toast.error(`Log the time spent on "${task.title}" before completing it`);
+      return toast.error(`Log the time spent on "${task.title}" before ${unfinished ? 'giving it up' : 'completing it'}`);
     }
+    if (unfinished && !outcomeText.trim()) return toast.error('Say why the work was not finished');
     applyStatus.mutate({
       ...fieldChanges(),
       status: pending,
       ...(hours > 0 && { logHours: hours }),
       ...(reopening && { reopenNote: noteDraft.trim() }),
+      ...(unfinished && { outcomeNote: outcomeText.trim() }),
     });
   };
 
@@ -293,11 +319,12 @@ export default function TicketTaskDialog({
                     setPicked(v);
                     setLogDraft(null);
                     setNoteDraft('');
+                    setOutcomeDraft(null);
                   }}
                 >
                   <SelectTrigger className="w-full"><SelectValue placeholder="Status" /></SelectTrigger>
                   <SelectContent>
-                    {TASK_STATUSES.map((s) => (
+                    {choices.map((s) => (
                       <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>
                     ))}
                   </SelectContent>
@@ -313,7 +340,7 @@ export default function TicketTaskDialog({
                     so the panel's line below has something to point at. */}
                 <Combobox
                   value={assigneeNow || UNASSIGNED}
-                  disabled={!editable}
+                  disabled={!editable || lockedAssignee}
                   options={assigneeOptions}
                   placeholder="Unassigned"
                   emptyText="No agent matches that"
@@ -418,6 +445,24 @@ export default function TicketTaskDialog({
               </div>
             )}
 
+            {unfinished && (
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Why was it not finished?</label>
+                <Textarea rows={3} autoFocus value={outcomeText} onChange={(e) => setOutcomeDraft(e.target.value)} />
+                <p className="text-xs text-muted-foreground">
+                  Recorded against {task.assigneeName ?? 'the assignee'} in the task’s trail and the ticket history.
+                </p>
+              </div>
+            )}
+            {!pending && isUnfinishedTask(task.status) && task.outcomeNote && (
+              // Laid out like the Description field above — a bold label over a
+              // box — so the reason it was not finished is not a stray line of text.
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Why it was not finished</label>
+                <Textarea rows={2} readOnly value={task.outcomeNote} />
+              </div>
+            )}
+
             {/* The task's own thread, on the screen the task is worked from. Reads
                 the one shared comments cache the Comments tab uses, so a comment
                 posted here shows up there without a refetch. */}
@@ -429,7 +474,7 @@ export default function TicketTaskDialog({
         )}
 
         <DialogFooter className="items-center gap-2">
-          {task && (
+          {task && canDelete(task) && (
             <Button
               variant="ghost"
               size="sm"

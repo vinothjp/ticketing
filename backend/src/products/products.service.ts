@@ -7,6 +7,7 @@ import {
 import { type AgentPicker, type IssueType } from '../tickets/auto-assign';
 
 const PRODUCT_INCLUDE = {
+  techConsultants: { orderBy: { sortOrder: 'asc' } },
   consultants: { include: { user: { select: { id: true, username: true, name: true } } } },
   modules: {
     orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
@@ -113,6 +114,37 @@ export class ProductsService {
     await this.ownedModule(moduleId, clientId);
     await this.prisma.productModule.delete({ where: { id: moduleId } });
     return { message: 'Module deleted' };
+  }
+
+  // ---- technical assistance categories ----
+
+  /**
+   * Which Technical Assistance Categories apply to the product, and each one's
+   * technical consultants (whole-product, whatever its modules). A category
+   * dropped here takes its consultants with it, the clients' too.
+   */
+  async setTechAssistance(id: string, categories: { category: string; userIds: string[] }[], clientId: string) {
+    await this.ownedProduct(id, clientId);
+    const names = categories.map((c) => c.category);
+    if (new Set(names).size !== names.length) throw new BadRequestException('A category was listed twice');
+    const known = await this.prisma.picklistOption.findMany({
+      where: { clientId, listKey: 'technicalAssistanceCategory', value: { in: names } },
+      select: { value: true },
+    });
+    if (known.length !== names.length) throw new BadRequestException('Unknown technical assistance category');
+    const userIds = [...new Set(categories.flatMap((c) => c.userIds))];
+    const staff = await this.prisma.user.count({ where: { id: { in: userIds }, clientId, customerCompanyId: null } });
+    if (staff !== userIds.length) throw new BadRequestException('A technical consultant must be a staff user');
+    await this.prisma.$transaction([
+      this.prisma.productTechConsultant.deleteMany({ where: { productId: id } }),
+      this.prisma.customerTechConsultant.deleteMany({ where: { clientId, productId: id, category: { notIn: names } } }),
+      this.prisma.productTechConsultant.createMany({
+        data: categories.flatMap((c) =>
+          [...new Set(c.userIds)].map((userId, sortOrder) => ({ productId: id, category: c.category, userId, sortOrder }))),
+      }),
+      this.prisma.product.update({ where: { id }, data: { techCategories: names } }),
+    ]);
+    return this.getOne(id, clientId);
   }
 
   // ---- module-level agents ----

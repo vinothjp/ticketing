@@ -77,6 +77,9 @@ export async function assertUserDeletable(prisma: PrismaService, userId: string,
     [['module consultant list', 'module consultant lists'], count(prisma.moduleConsultant.count({ where: { userId } }))],
     [['client as account manager', 'clients as account manager'], count(prisma.customerCompany.count({ where: { accountManagerId: userId } }))],
     [['client product as project manager', 'client products as project manager'], count(prisma.customerCompanyProduct.count({ where: { productManagerId: userId } }))],
+    [['product technical consultant list', 'product technical consultant lists'], count(prisma.productTechConsultant.count({ where: { userId } }))],
+    [['client technical consultant assignment', 'client technical consultant assignments'], count(prisma.customerTechConsultant.count({ where: { userId } }))],
+    [['open technical assistance', 'open technical assistances'], onTickets(prisma.ticketTechAssistance.findMany({ where: { consultantUserId: userId, status: 'OPEN' }, ...ticketNo }))],
     // The Organization screen's technical leads (one per product line).
     [['technical lead post', 'technical lead posts'], count(prisma.client.count({ where: { OR: [
       { technicalLeadB1Id: userId }, { technicalLeadS4PrivateId: userId },

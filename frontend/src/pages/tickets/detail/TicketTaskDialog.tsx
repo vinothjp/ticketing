@@ -83,7 +83,9 @@ export default function TicketTaskDialog({
   const [logDraft, setLogDraft] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   // Why the work was not finished (Not resolved / Not completed).
-  const [outcomeDraft, setOutcomeDraft] = useState('');
+  // null = untouched, so a lead taking a Not resolved task to Not completed starts
+  // from the consultant's own reason (below) rather than a blank box.
+  const [outcomeDraft, setOutcomeDraft] = useState<string | null>(null);
   // Assignee and due date drafts; null = untouched (the stored value shows).
   // '' for the assignee means Unassigned.
   const [assigneeDraft, setAssigneeDraft] = useState<string | null>(null);
@@ -125,6 +127,8 @@ export default function TicketTaskDialog({
   const reopening = !!pending && pending !== NOT_COMPLETED_TASK_STATUS
     && (completed || task?.status === NOT_COMPLETED_TASK_STATUS);
   const unfinished = isUnfinishedTask(pending);
+  const outcomePrefill = pending === 'NOT_COMPLETED' && task?.status === 'UNRESOLVED' ? task.outcomeNote ?? '' : '';
+  const outcomeText = outcomeDraft ?? outcomePrefill;
   // Time is asked for on **completion only**. Starting a task, pausing it or
   // cancelling one costs the customer nothing at the moment it happens; the
   // hours are what the finished task actually took, entered once, on the way
@@ -219,7 +223,7 @@ export default function TicketTaskDialog({
     setPicked(null);
     setLogDraft(null);
     setNoteDraft('');
-    setOutcomeDraft('');
+    setOutcomeDraft(null);
     onPendingHandled();
   };
   // Throws away every unsaved change: the status move and the field drafts.
@@ -266,13 +270,13 @@ export default function TicketTaskDialog({
     if (asksForTime && logged + hours <= 0) {
       return toast.error(`Log the time spent on "${task.title}" before ${unfinished ? 'giving it up' : 'completing it'}`);
     }
-    if (unfinished && !outcomeDraft.trim()) return toast.error('Say why the work was not finished');
+    if (unfinished && !outcomeText.trim()) return toast.error('Say why the work was not finished');
     applyStatus.mutate({
       ...fieldChanges(),
       status: pending,
       ...(hours > 0 && { logHours: hours }),
       ...(reopening && { reopenNote: noteDraft.trim() }),
-      ...(unfinished && { outcomeNote: outcomeDraft.trim() }),
+      ...(unfinished && { outcomeNote: outcomeText.trim() }),
     });
   };
 
@@ -315,7 +319,7 @@ export default function TicketTaskDialog({
                     setPicked(v);
                     setLogDraft(null);
                     setNoteDraft('');
-                    setOutcomeDraft('');
+                    setOutcomeDraft(null);
                   }}
                 >
                   <SelectTrigger className="w-full"><SelectValue placeholder="Status" /></SelectTrigger>
@@ -444,7 +448,7 @@ export default function TicketTaskDialog({
             {unfinished && (
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">Why was it not finished?</label>
-                <Textarea rows={3} autoFocus value={outcomeDraft} onChange={(e) => setOutcomeDraft(e.target.value)} />
+                <Textarea rows={3} autoFocus value={outcomeText} onChange={(e) => setOutcomeDraft(e.target.value)} />
                 <p className="text-xs text-muted-foreground">
                   Recorded against {task.assigneeName ?? 'the assignee'} in the task’s trail and the ticket history.
                 </p>

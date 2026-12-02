@@ -15,6 +15,7 @@ import { CheckPermissionDto } from './dto/check-permission.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { RedeemQrDto } from './dto/redeem-qr.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 @Controller('api/auth')
@@ -48,6 +49,14 @@ export class AuthController {
   @Post('qr-login/redeem')
   redeemQrLogin(@Body() dto: RedeemQrDto) {
     return this.authService.redeemQrLogin(dto.token);
+  }
+
+  // Public: the refresh token is the credential. Used by the mobile app only —
+  // the website never calls it, so its sessions still end when the access
+  // token expires.
+  @Post('refresh')
+  refresh(@Body() dto: RefreshTokenDto) {
+    return this.authService.refresh(dto.refreshToken);
   }
 
   @Post('forgot-password')

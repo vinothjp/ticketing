@@ -217,8 +217,37 @@ export class AuthService {
     }
   }
 
+  // ── Session renewal (mobile app) ──────────────────────────
+  // The mobile app stays signed in until its user logs out: it trades its
+  // refresh token here for a fresh pair whenever it opens or its access token
+  // runs out. The new refresh token lasts MOBILE_IDLE_DAYS, so a phone left
+  // unopened that long has to sign in again. Every renewal re-reads the user,
+  // so a deactivated account, a suspended organization or a lapsed licence
+  // ends the session, and role changes reach the phone. The website never
+  // calls this — its sessions still end with the access token.
+  private static readonly MOBILE_IDLE_DAYS = 30;
+
+  async refresh(refreshToken: string) {
+    let payload: { sub?: string };
+    try {
+      payload = this.jwtService.verify(refreshToken, { secret: this.config.get('JWT_REFRESH_SECRET') });
+    } catch {
+      throw new UnauthorizedException('Your session has ended — please sign in again');
+    }
+    const user = payload?.sub
+      ? await this.prisma.user.findUnique({
+          where: { id: payload.sub },
+          include: { userRoles: { include: { role: true } } },
+        })
+      : null;
+    if (!user || !user.isActive) throw new UnauthorizedException('Account is inactive or no longer exists');
+    await this.assertOrganizationActive(user.clientId);
+    const roles = user.userRoles.map((ur) => ur.role.name);
+    return this.issueTokens(user, roles, AuthService.MOBILE_IDLE_DAYS * 24 * 60 * 60);
+  }
+
   // ── Token helpers ─────────────────────────────────────────
-  private issueTokens(user: any, roles: string[]) {
+  private issueTokens(user: any, roles: string[], refreshExpiresInSeconds?: number) {
     const payload = {
       sub: user.id,
       username: user.username,
@@ -234,7 +263,7 @@ export class AuthService {
 
     const refreshToken = this.jwtService.sign(payload, {
       secret: this.config.get('JWT_REFRESH_SECRET'),
-      expiresIn: this.config.get('JWT_REFRESH_EXPIRES_IN'),
+      expiresIn: refreshExpiresInSeconds ?? this.config.get('JWT_REFRESH_EXPIRES_IN'),
     });
 
     return {

@@ -10,13 +10,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import {
-  COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, UNRESOLVED_TASK_STATUS, hrs, isUnfinishedTask, taskCode,
-  taskStatusChoices,
+  COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, RESOLVED_TASK_STATUS, UNRESOLVED_TASK_STATUS, hrs, isUnfinishedTask, taskCode,
+  taskStatusChoices, DEFAULT_NOT_FINISHED_REASONS, NOT_FINISHED_REASON_LIST,
 } from './taskMeta';
 import type { Task, UserOption } from './TasksTab';
 import TaskComments from './TaskComments';
 import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
 import { staffLabel } from '@/lib/staffLabel';
+import { optionListQuery } from '@/lib/optionLists';
 
 const UNASSIGNED = '__none__';
 
@@ -60,7 +61,7 @@ export default function TicketTaskDialog({
   /** Title, description, assignee and due date: the ticket's agent, the task's assignee, or an admin. */
   canEdit: (task: Task) => boolean;
   /** Which status moves the viewer may make on this task. */
-  rightsFor: (task: Task) => { track: boolean; head: boolean; reopen: boolean };
+  rightsFor: (task: Task) => { track: boolean; head: boolean; reopen: boolean; complete?: boolean; technical?: boolean };
   /** A move picked in the grid, queued for the panel below rather than written there. */
   pendingStatus?: string | null;
   /** Clears that queued move once it has been confirmed or dropped. */
@@ -127,13 +128,23 @@ export default function TicketTaskDialog({
   const reopening = !!pending && pending !== NOT_COMPLETED_TASK_STATUS
     && (completed || task?.status === NOT_COMPLETED_TASK_STATUS);
   const unfinished = isUnfinishedTask(pending);
-  const outcomePrefill = pending === 'NOT_COMPLETED' && task?.status === 'UNRESOLVED' ? task.outcomeNote ?? '' : '';
+  // The reason is picked from the `taskNotFinishedReason` option list (client request).
+  const { data: reasonRows = [] } = useQuery(optionListQuery(NOT_FINISHED_REASON_LIST));
+  const listed = reasonRows.filter((r) => r.isActive).sort((a, b) => a.sortOrder - b.sortOrder).map((r) => r.label || r.value);
+  const reasons = listed.length ? listed : DEFAULT_NOT_FINISHED_REASONS;
+  // "Not completed" after "Not resolved" starts on the reason already given, if it is still a listed one.
+  const outcomePrefill = pending === 'NOT_COMPLETED' && task?.status === 'UNRESOLVED' && reasons.includes(task.outcomeNote ?? '')
+    ? task.outcomeNote ?? '' : '';
   const outcomeText = outcomeDraft ?? outcomePrefill;
   // Time is asked for on **completion only**. Starting a task, pausing it or
   // cancelling one costs the customer nothing at the moment it happens; the
   // hours are what the finished task actually took, entered once, on the way
   // out. Until then the estimate is all the screen shows, and it is read-only.
-  const asksForTime = !reopening && (pending === COMPLETED_TASK_STATUS || pending === UNRESOLVED_TASK_STATUS
+  // Resolved books the consultant's own hours; the lead's Completed after it
+  // asks only when nothing has been booked yet.
+  const fromResolved = task?.status === RESOLVED_TASK_STATUS;
+  const asksForTime = !reopening && ((pending === COMPLETED_TASK_STATUS && !(fromResolved && logged > 0))
+    || pending === RESOLVED_TASK_STATUS || pending === UNRESOLVED_TASK_STATUS
     // The head's "Not completed" asks only when nobody has booked the time yet.
     || (pending === NOT_COMPLETED_TASK_STATUS && logged <= 0));
   // Work in progress is somebody's work, so starting an unassigned task waits on
@@ -196,6 +207,8 @@ export default function TicketTaskDialog({
     qc.invalidateQueries({ queryKey: ['ticket-tasks', ticketId] });
     qc.invalidateQueries({ queryKey: ['ticket-activity', ticketId] });
     qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
+    // A technical task's move changes its category's counts (Details tab).
+    qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
   };
   /**
    * Save: the changed fields and any status move (with the time it cost) in one
@@ -268,9 +281,9 @@ export default function TicketTaskDialog({
     // the consultant is told to fill the box in front of them rather than
     // bouncing off a 400.
     if (asksForTime && logged + hours <= 0) {
-      return toast.error(`Log the time spent on "${task.title}" before ${unfinished ? 'giving it up' : 'completing it'}`);
+      return toast.error(`Log the time spent on "${task.title}" before ${unfinished ? 'giving it up' : pending === RESOLVED_TASK_STATUS ? 'resolving it' : 'completing it'}`);
     }
-    if (unfinished && !outcomeText.trim()) return toast.error('Say why the work was not finished');
+    if (unfinished && !outcomeText.trim()) return toast.error('Pick why the work was not finished');
     applyStatus.mutate({
       ...fieldChanges(),
       status: pending,
@@ -448,7 +461,14 @@ export default function TicketTaskDialog({
             {unfinished && (
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">Why was it not finished?</label>
-                <Textarea rows={3} autoFocus value={outcomeText} onChange={(e) => setOutcomeDraft(e.target.value)} />
+                <Combobox
+                  value={outcomeText}
+                  options={reasons.map((r) => ({ value: r, label: r }))}
+                  onChange={(v) => setOutcomeDraft(v)}
+                  placeholder="Select a reason"
+                  emptyText="No reason matches that"
+                  maxRows={7}
+                />
                 <p className="text-xs text-muted-foreground">
                   Recorded against {task.assigneeName ?? 'the assignee'} in the task’s trail and the ticket history.
                 </p>

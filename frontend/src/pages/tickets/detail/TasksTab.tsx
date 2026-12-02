@@ -26,7 +26,7 @@ import {
   COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, TASK_STATUSES, hrs, isSettledTask, isUnfinishedTask,
   taskCode, taskStatusChoices, taskStatusLabel, taskStatusPill,
 } from './taskMeta';
-import TechAssistancePanel, { useTechAssistance } from './TechAssistancePanel';
+import { useTechAssistance } from './TechAssistancePanel';
 import { staffLabel } from '@/lib/staffLabel';
 
 export interface Task {
@@ -113,7 +113,8 @@ export default function TasksTab({
   // correct one. Same rule the backend enforces, mirrored here so the control is
   // simply disabled rather than bouncing off a 403.
   const isAdmin = !!user?.roles.includes('Admin');
-  const mayTrack = (t: Task) => isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id);
+  // A technical task's lead (its category's technical consultant) runs it too.
+  const mayTrack = (t: Task) => isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id) || ownsCategory(t);
 
   // Reopening a completed task is a different right from running it: it belongs
   // to the agent the *ticket* is assigned to, or an admin — deliberately not the
@@ -137,11 +138,19 @@ export default function TasksTab({
     isAdmin || (t.status !== NOT_COMPLETED_TASK_STATUS
       && !(!!t.assigneeUserId && t.assigneeUserId === user?.id && !mayReopen && !ownsCategory(t)));
   const rightsFor = (t: Task) => ({
-    track: mayTrack(t), head: mayReopen || ownsCategory(t), reopen: mayReopen || ownsCategory(t),
+    // A technical task is judged by its category's lead (or an Admin) alone —
+    // not the ticket's functional consultant (client request).
+    track: mayTrack(t),
+    head: t.techAssistanceId ? isAdmin || ownsCategory(t) : mayReopen,
+    reopen: t.techAssistanceId ? isAdmin || ownsCategory(t) : mayReopen,
+    // Only the lead completes a technical task (client request).
+    complete: !t.techAssistanceId || isAdmin || ownsCategory(t),
+    technical: !!t.techAssistanceId,
   });
   // Who may raise what, and who it may go to.
   const mayAddFunctional = !enforced || mayReopen;
-  const workable = (tech?.entries ?? []).filter((e) => e.status === 'OPEN' && e.canWork);
+  // One active task per category: one whose task is still running takes no new one.
+  const workable = (tech?.entries ?? []).filter((e) => e.status === 'OPEN' && e.canWork && e.openTasks === 0);
   const mayAdd = mayAddFunctional || workable.length > 0;
 
   const { data: tasks = [] } = useQuery<Task[]>({
@@ -190,6 +199,8 @@ export default function TasksTab({
     // The ticket's open-task count gates resolving it, so the ticket itself still
     // has to be refetched.
     qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
+    // So do the technical assistance categories' task counts (Details tab).
+    qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
   };
   const closeAdd = () => {
     setAddOpen(false);
@@ -270,10 +281,10 @@ export default function TasksTab({
       invalidateWorklogs();
       qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
       setOpenTaskId(null);
-      const { worklogsRemoved = 0, hoursRemoved = 0 } = res.data ?? {};
-      toast.success(worklogsRemoved
+      const { worklogsRemoved = 0, hoursRemoved = 0, categoryWithdrawn } = res.data ?? {};
+      toast.success((worklogsRemoved
         ? `Task deleted · ${hrs(hoursRemoved)} credited back to the support hours`
-        : 'Task deleted');
+        : 'Task deleted') + (categoryWithdrawn ? ` · ${categoryWithdrawn} unticked` : ''));
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error removing task'),
   });
@@ -349,8 +360,6 @@ export default function TasksTab({
   return (
     <div className="space-y-6">
       <div className="space-y-3">
-        {tech && <TechAssistancePanel ticketId={ticketId} data={tech} settled={settled} onAddTask={openAdd} />}
-
         <Dialog open={addOpen} onOpenChange={(o) => { if (!o) closeAdd(); }}>
           <DialogContent>
             <DialogHeader><DialogTitle>{followsTask ? 'Add follow-up task' : 'Add task'}</DialogTitle></DialogHeader>
@@ -478,7 +487,8 @@ export default function TasksTab({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {TASK_STATUSES.filter((st) => !isUnfinishedTask(st.value)).map((st) => (
+                  {/* Resolved books the consultant's hours, so it is set from the task itself. */}
+                  {TASK_STATUSES.filter((st) => !isUnfinishedTask(st.value) && st.value !== 'RESOLVED').map((st) => (
                     <DropdownMenuItem key={st.value} onSelect={() => bulkStatus(st.value)}>
                       {st.label}
                     </DropdownMenuItem>

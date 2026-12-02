@@ -10,6 +10,7 @@ import {
   Building2,
   Mail,
   LogOut,
+  Smartphone,
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
@@ -50,6 +51,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import ChangePasswordDialog from './ChangePasswordDialog';
+import MobileLoginDialog from './MobileLoginDialog';
 import PreferencesMenu from './PreferencesMenu';
 import GlobalSearch from './GlobalSearch';
 
@@ -265,6 +267,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     document.documentElement.style.setProperty('--app-content-left', contentLeft);
   }, [contentLeft]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [mobileLoginOpen, setMobileLoginOpen] = useState(false);
   const isSuperAdmin = !!user?.roles.includes('SuperAdmin');
   const isAdmin = !!user?.roles.includes('Admin');
   const isCustomerAdmin = !!user?.roles.includes('CustomerAdmin');
@@ -500,6 +503,14 @@ export default function Layout({ children }: { children: ReactNode }) {
                 <Lock className="size-4" />
                 Change Password
               </DropdownMenuItem>
+              {/* A QR the mobile app scans to sign this user in on their phone.
+                  Not for a Super Admin, whose sign-in needs the emailed code. */}
+              {!user?.roles.includes('SuperAdmin') && (
+                <DropdownMenuItem onSelect={() => setMobileLoginOpen(true)}>
+                  <Smartphone className="size-4" />
+                  Sign in on mobile
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onClick={handleLogout}>
                 <LogOut className="size-4" />
@@ -521,6 +532,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       </main>
 
       <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
+      <MobileLoginDialog open={mobileLoginOpen} onOpenChange={setMobileLoginOpen} />
     </div>
   );
 }

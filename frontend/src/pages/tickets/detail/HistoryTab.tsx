@@ -29,6 +29,7 @@ const ICON: Record<string, typeof Circle> = {
   TASK_CANCELLED: Ban,
   TASK_REOPENED: RefreshCw,
   TASK_STATUS_CHANGED: ListTodo,
+  TASK_RESOLVED: CheckCircle2,
   TASK_UNRESOLVED: Ban,
   TASK_NOT_COMPLETED: Ban,
   TASK_CLOSED: CheckCircle2,

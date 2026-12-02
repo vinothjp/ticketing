@@ -5,6 +5,7 @@ import {
   Body,
   UseGuards,
   Request,
+  Param,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
@@ -13,6 +14,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { CheckPermissionDto } from './dto/check-permission.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
+import { RedeemQrDto } from './dto/redeem-qr.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 @Controller('api/auth')
@@ -27,6 +29,25 @@ export class AuthController {
   @Post('verify-otp')
   verifyOtp(@Body() dto: VerifyOtpDto) {
     return this.authService.verifyOtp(dto);
+  }
+
+  // Sign in on mobile: the website shows a QR (profile menu), the app redeems it.
+  @UseGuards(JwtAuthGuard)
+  @Post('qr-login')
+  createQrLogin(@Request() req: { user: { id: string } }) {
+    return this.authService.createQrLogin(req.user.id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('qr-login/:id')
+  qrLoginStatus(@Param('id') id: string, @Request() req: { user: { id: string } }) {
+    return this.authService.qrLoginStatus(id, req.user.id);
+  }
+
+  // Public: the code itself is the credential.
+  @Post('qr-login/redeem')
+  redeemQrLogin(@Body() dto: RedeemQrDto) {
+    return this.authService.redeemQrLogin(dto.token);
   }
 
   @Post('forgot-password')

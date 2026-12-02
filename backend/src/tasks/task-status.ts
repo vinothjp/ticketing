@@ -6,9 +6,15 @@
  * to decide whether a ticket may be resolved. A constants module has no
  * dependency of its own, so neither import risks a cycle.
  */
-export const TASK_STATUSES = ['OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED', 'UNRESOLVED', 'NOT_COMPLETED'] as const;
+export const TASK_STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'DONE', 'CANCELLED', 'UNRESOLVED', 'NOT_COMPLETED'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+/**
+ * A technical assistance task's consultant has finished it — it waits for the
+ * category's lead (or an Admin) to mark it Completed or Not completed. Not
+ * settled. The consultant's hours are booked on this move (client request).
+ */
+export const RESOLVED_TASK_STATUS = 'RESOLVED';
 /** The assignee could not finish it — it waits for the head to decide. Not settled. */
 export const UNRESOLVED_TASK_STATUS = 'UNRESOLVED';
 /** The head's verdict on such a task: settled, and kept against the assignee. */
@@ -35,6 +41,7 @@ export const SETTLED_TASK_STATUSES: TaskStatus[] = ['DONE', 'CANCELLED', 'NOT_CO
 export const TASK_STATUS_LABELS: Record<string, string> = {
   OPEN: 'Open',
   IN_PROGRESS: 'In progress',
+  RESOLVED: 'Resolved',
   DONE: 'Completed',
   CANCELLED: 'Cancelled',
   UNRESOLVED: 'Not resolved',
@@ -50,3 +57,18 @@ export const COMPLETED_TASK_STATUS = 'DONE';
 
 /** The one status that accrues time. Everything else stops the clock. */
 export const RUNNING_TASK_STATUS = 'IN_PROGRESS';
+
+/**
+ * Why a task was not finished — the reason picked when it goes to Not resolved
+ * or Not completed. An option list (`taskNotFinishedReason`, Option List
+ * screen); these are its seeded values and the fallback while it has none.
+ */
+export const NOT_FINISHED_REASON_LIST = 'taskNotFinishedReason';
+export const DEFAULT_NOT_FINISHED_REASONS = [
+  'Needs more information from the client',
+  'Outside my skill area',
+  'Waiting on another team',
+  'System access or environment issue',
+  'Not enough time',
+  'Other',
+];

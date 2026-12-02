@@ -25,7 +25,7 @@ import {
 } from './auto-assign';
 import { formatTenantStamp, renderTicketEmail, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
 import { technicalLeadFor } from './technical-lead';
-import { functionalTeam, techAssistanceEnabled, TECH_OPEN } from './tech-assistance';
+import { functionalHead, functionalTeam, techAssistanceEnabled, TECH_OPEN } from './tech-assistance';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
 import {
@@ -546,12 +546,13 @@ export class TicketsService {
       return { agent: null, unassigned: 'auto-assignment is off for this client' };
     }
     // Technical assistance categories on (client request): the ticket goes to
-    // the head functional consultant, whatever they already hold.
+    // the functional head — the primary Functional consultant on the client's
+    // product page for its module — whatever they already hold.
     if (ticket.productId && (await techAssistanceEnabled(this.prisma, clientId))) {
-      const [head] = await functionalTeam(this.prisma, clientId, ticket);
+      const head = await functionalHead(this.prisma, clientId, ticket);
       return head
         ? this.recordAutoAssignment(ticket.id, head, actorId)
-        : { agent: null, unassigned: 'no functional consultant is set up for it' };
+        : { agent: null, unassigned: "no primary functional consultant is set for its module on the client's product" };
     }
     const [org, product] = await Promise.all([
       this.prisma.client.findUnique({ where: { id: clientId }, select: { defaultIssueType: true } }),
@@ -2352,7 +2353,9 @@ export class TicketsService {
   async ownership(id: string, clientId: string, viewer: TicketViewer) {
     const ticket = await this.findOne(id, clientId, viewer);
     const enabled = await techAssistanceEnabled(this.prisma, clientId);
-    if (!enabled) return { enabled, canReassign: true, canChangeModule: false, modules: [] };
+    if (!enabled) return { enabled, canReassign: true, canChangeModule: false, modules: [], headId: null };
+    // The current module's functional head — the Details tab's hover hint.
+    const headId = await functionalHead(this.prisma, clientId, ticket);
     const canReassign = isAdmin(viewer) || (await this.isProjectManager(clientId, viewer.id, ticket));
     const isOwner = ticket.technicians.some((t) => t.user.id === viewer.id);
     const [modules, cp] = ticket.productId
@@ -2376,14 +2379,14 @@ export class TicketsService {
     const withHeads = [];
     if (canChangeModule) {
       for (const m of choices) {
-        const [headId] = await functionalTeam(this.prisma, clientId, { ...ticket, moduleId: m.id });
+        const headId = await functionalHead(this.prisma, clientId, { ...ticket, moduleId: m.id });
         const head = headId
           ? await this.prisma.user.findUnique({ where: { id: headId }, select: { username: true, name: true } })
           : null;
         withHeads.push({ id: m.id, name: m.name, headName: head ? displayName(head) : null });
       }
     }
-    return { enabled, canReassign, canChangeModule, modules: withHeads };
+    return { enabled, canReassign, canChangeModule, modules: withHeads, headId };
   }
 
   /**
@@ -2416,8 +2419,10 @@ export class TicketsService {
       });
       if (cp?.inactiveModuleIds.includes(mod.id)) throw new BadRequestException(`${mod.name} is switched off for this client`);
     }
-    const [headId] = await functionalTeam(this.prisma, clientId, { ...ticket, moduleId: mod.id });
-    if (!headId) throw new BadRequestException(`No functional consultant is set up for ${mod.name}`);
+    const headId = await functionalHead(this.prisma, clientId, { ...ticket, moduleId: mod.id });
+    if (!headId) {
+      throw new BadRequestException(`No primary functional consultant is set for ${mod.name} on this client's product`);
+    }
 
     const userSelect = { id: true, username: true, name: true, email: true, phone: true } as const;
     const previous = (

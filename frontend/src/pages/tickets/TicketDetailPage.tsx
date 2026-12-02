@@ -24,6 +24,7 @@ import { useWorklogInvalidate } from './detail/ticketQueries';
 import ReopenControl from './detail/ReopenControl';
 import TasksTab from './detail/TasksTab';
 import ChangeModuleControl, { useOwnership } from './detail/ChangeModuleControl';
+import { TechAssistanceField, useTechAssistance } from './detail/TechAssistancePanel';
 import CommentsTab from './detail/CommentsTab';
 import ApprovalsTab from './detail/ApprovalsTab';
 import ConversationTab from './detail/ConversationTab';
@@ -247,6 +248,8 @@ export default function TicketDetailPage() {
   const openAssistance = ticket?.openTechAssistanceCount ?? 0;
   // Technical assistance categories on: who may reassign, and the module hand-over.
   const { data: ownership } = useOwnership(id, isStaff);
+  // The Details tab's technical assistance categories (staff only, like tasks).
+  const { data: tech } = useTechAssistance(id ?? '', isStaff);
 
   // A refused sign-off doesn't only land the agent on Tasks — it flags the rows
   // that are in the way. A bumped nonce rather than a boolean, so a second
@@ -386,7 +389,9 @@ export default function TicketDetailPage() {
     // A step that failed leaves the earlier ones saved: the refetch below drops
     // those from the draft (they now equal the stored values) and keeps the rest.
     onError: (e: any) => toast.error(e.response?.data?.message || e.message || 'Error saving ticket'),
-    onSettled: () => { invalidateTicket(); invalidateWorklogs(); },
+    onSettled: () => {
+      invalidateTicket(); invalidateWorklogs();
+    },
   });
 
   // The Resolution tab's Resolve: books the round's entry (when given) and
@@ -983,6 +988,10 @@ export default function TicketDetailPage() {
                         )}
                       </>
                     )}
+                    {/* Beside Module: clicking it opens the categories in a dialog. */}
+                    {isStaff && tech && (
+                      <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} />
+                    )}
 
                     {/* The template, then the values captured for its own fields. */}
                     <div className="sm:col-start-1">
@@ -996,7 +1005,13 @@ export default function TicketDetailPage() {
                       </div>
                     ))}
 
-                    <div className="sm:col-start-1">
+                    <div
+                      className="sm:col-start-1"
+                      // Hovering the agent says when they are this product and module's functional head.
+                      title={isStaff && ownership?.headId && ownership.headId === (draft.agentId ?? ticket.technicians[0]?.user.id)
+                        ? `Functional head of ${[ticket.productName, ticket.moduleName].filter(Boolean).join(' ')}`
+                        : undefined}
+                    >
                       <div className="mb-1 text-xs text-muted-foreground">Assigned agent</div>
                       {isStaff ? (
                         // A ticket has at most one agent. Selecting a name (re)assigns; "Unassigned" clears it.

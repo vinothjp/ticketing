@@ -34,6 +34,26 @@ export async function categoryLabels(
   return new Map(rows.map((r) => [r.value, r.label || r.value]));
 }
 
+/**
+ * The categories a ticket may ask for: the product's (Products screen), and —
+ * for a client's ticket — only those also ticked for that client on its client
+ * product screen. An internal ticket has no client, so the product's alone.
+ */
+export async function applicableCategories(
+  prisma: PrismaService, clientId: string, t: TicketScope,
+): Promise<string[]> {
+  if (!t.productId) return [];
+  const product = await prisma.product.findFirst({ where: { id: t.productId, clientId }, select: { techCategories: true } });
+  if (!product) return [];
+  if (!t.customerCompanyId) return product.techCategories;
+  const cp = await prisma.customerCompanyProduct.findFirst({
+    where: { customerCompanyId: t.customerCompanyId, productId: t.productId },
+    select: { techCategories: true },
+  });
+  const ticked = new Set(cp?.techCategories ?? []);
+  return product.techCategories.filter((c) => ticked.has(c));
+}
+
 /** Ids → the active internal staff among them, keeping the given order. */
 async function activeStaff(prisma: PrismaService, clientId: string, ids: string[]): Promise<string[]> {
   const unique = [...new Set(ids)];
@@ -93,6 +113,47 @@ export async function functionalTeam(
       });
   ids.push(...catalogue.map((r) => r.userId));
   return activeStaff(prisma, clientId, ids);
+}
+
+/**
+ * The functional head of a ticket — who owns it (client request): the primary
+ * Functional consultant on the client's own product page, on the ticket's
+ * module row (the whole-product row when the product is assigned as a whole).
+ * Deliberately no fallback to the client's default consultants or the Products
+ * screen: with nobody there the ticket is left unassigned for the project
+ * manager. An internal ticket has no client page, so it reads the Products
+ * screen's row the same way. Inactive people are skipped.
+ */
+export async function functionalHead(
+  prisma: PrismaService, clientId: string, t: TicketScope,
+): Promise<string | null> {
+  if (!t.productId) return null;
+  const product = await prisma.product.findFirst({
+    where: { id: t.productId, clientId },
+    select: { consultantMode: true },
+  });
+  if (!product) return null;
+  const moduleId = product.consultantMode === 'MODULES' ? t.moduleId : null;
+  if (product.consultantMode === 'MODULES' && !moduleId) return null;
+  const rows = t.customerCompanyId
+    ? await prisma.customerConsultant.findMany({
+        where: { clientId, customerCompanyId: t.customerCompanyId, productId: t.productId, moduleId, track: 'FUNCTIONAL' },
+        orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+        select: { userId: true },
+      })
+    : moduleId
+      ? await prisma.moduleConsultant.findMany({
+          where: { moduleId, track: 'FUNCTIONAL', module: { productId: t.productId } },
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+          select: { userId: true },
+        })
+      : await prisma.productConsultant.findMany({
+          where: { productId: t.productId, track: 'FUNCTIONAL' },
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+          select: { userId: true },
+        });
+  const [head] = await activeStaff(prisma, clientId, rows.map((r) => r.userId));
+  return head ?? null;
 }
 
 /**

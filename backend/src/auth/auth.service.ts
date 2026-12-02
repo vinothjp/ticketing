@@ -33,13 +33,21 @@ export class AuthService {
   // was for so verify-otp can issue their JWT without a second password prompt).
   private otpChallenges = new Map<string, { userId: string; expiresAt: number }>();
 
+  // "Sign in on mobile" QR codes (client request): id → the code's state. In
+  // memory, like the OTP challenges — a code lives two minutes, so a restart
+  // only means showing a new one. Only a hash of the secret is kept.
+  private qrCodes = new Map<string, { tokenHash: string; userId: string; expiresAt: number; usedAt?: number }>();
+  private static readonly QR_TTL_MS = 2 * 60 * 1000;
+
   async login(dto: LoginDto) {
     // A username must be typed exactly as saved — capitals count. Creating a user
     // already treats `vinoth` and `Vinoth` as different accounts, and a
     // case-insensitive login matched both and checked the password against
     // whichever came first, so the newer one could never sign in. An email is
     // still matched ignoring case: a mailbox address is not case-sensitive.
-    const login = dto.username;
+    // Surrounding spaces are dropped: a phone keyboard adds one after an
+    // autocompleted email, which then matched nobody.
+    const login = dto.username.trim();
     const include = { userRoles: { include: { role: true } } } as const;
     const user =
       (await this.prisma.user.findFirst({ where: { username: login, isActive: true }, include })) ??
@@ -52,21 +60,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    if (user.clientId) {
-      const client = await this.prisma.client.findUnique({
-        where: { id: user.clientId },
-        include: { license: true },
-      });
-
-      if (!client || client.status !== 'ACTIVE') {
-        throw new UnauthorizedException('Your organization access is suspended');
-      }
-
-      const license = client.license;
-      if (!license || license.status !== 'ACTIVE' || license.expiryDate < new Date()) {
-        throw new UnauthorizedException('Your organization license is inactive or has expired');
-      }
-    }
+    await this.assertOrganizationActive(user.clientId);
 
     const roles = user.userRoles.map((ur) => ur.role.name);
     const isSuperAdmin = roles.includes('SuperAdmin');
@@ -139,6 +133,88 @@ export class AuthService {
     // The challenge only ever vouches for a SuperAdmin sign-in
     if (!roles.includes('SuperAdmin')) throw new UnauthorizedException('Not authorized');
     return this.issueTokens(user, roles);
+  }
+
+  /** A tenant user signs in only while their organization and its licence are active. */
+  private async assertOrganizationActive(clientId: string | null) {
+    if (!clientId) return;
+    const client = await this.prisma.client.findUnique({
+      where: { id: clientId },
+      include: { license: true },
+    });
+    if (!client || client.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Your organization access is suspended');
+    }
+    const license = client.license;
+    if (!license || license.status !== 'ACTIVE' || license.expiryDate < new Date()) {
+      throw new UnauthorizedException('Your organization license is inactive or has expired');
+    }
+  }
+
+  // ── Sign in on mobile (QR) ────────────────────────────────
+  // A signed-in user shows a QR code (profile menu); the mobile app scans it
+  // and redeems its secret for the same tokens a password login gives. A code
+  // works once, for two minutes, and only the newest one per user is live. Not
+  // for a Super Admin, whose sign-in needs the emailed code.
+
+  private qrHash(token: string) {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  private sweepQrCodes() {
+    const now = Date.now();
+    for (const [id, c] of this.qrCodes) if (c.expiresAt < now - 60_000) this.qrCodes.delete(id);
+  }
+
+  private async qrUser(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { userRoles: { include: { role: true } } },
+    });
+    if (!user || !user.isActive) throw new UnauthorizedException('Account is inactive or no longer exists');
+    const roles = user.userRoles.map((ur) => ur.role.name);
+    if (roles.includes('SuperAdmin')) {
+      throw new BadRequestException('A Super Admin signs in with a password and an emailed code, not a QR code');
+    }
+    await this.assertOrganizationActive(user.clientId);
+    return { user, roles };
+  }
+
+  async createQrLogin(userId: string) {
+    this.sweepQrCodes();
+    await this.qrUser(userId);
+    for (const [id, c] of this.qrCodes) if (c.userId === userId && !c.usedAt) this.qrCodes.delete(id);
+    const id = crypto.randomUUID();
+    const token = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = Date.now() + AuthService.QR_TTL_MS;
+    this.qrCodes.set(id, { tokenHash: this.qrHash(token), userId, expiresAt });
+    return { id, token, expiresAt: new Date(expiresAt).toISOString(), ttlSeconds: AuthService.QR_TTL_MS / 1000 };
+  }
+
+  /** Whether the code the screen is showing has been scanned yet. */
+  qrLoginStatus(id: string, userId: string): { status: 'pending' | 'used' | 'expired' } {
+    const c = this.qrCodes.get(id);
+    if (!c || c.userId !== userId) return { status: 'expired' };
+    if (c.usedAt) return { status: 'used' };
+    return { status: Date.now() > c.expiresAt ? 'expired' : 'pending' };
+  }
+
+  async redeemQrLogin(token: string) {
+    this.sweepQrCodes();
+    const hash = this.qrHash(token);
+    const code = [...this.qrCodes.values()].find((c) => c.tokenHash === hash);
+    if (!code || code.usedAt || Date.now() > code.expiresAt) {
+      throw new UnauthorizedException('This QR code has expired or was already used — show a new one on the website');
+    }
+    // Spent before anything is awaited, so two scans can't both sign in.
+    code.usedAt = Date.now();
+    try {
+      const { user, roles } = await this.qrUser(code.userId);
+      return this.issueTokens(user, roles);
+    } catch (e) {
+      if (e instanceof BadRequestException) throw new UnauthorizedException(e.message);
+      throw e;
+    }
   }
 
   // ── Token helpers ─────────────────────────────────────────

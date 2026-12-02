@@ -16,7 +16,7 @@ interface Staff { id: string; username: string; name?: string | null; isActive?:
  * With `selectable`, each category also has an "applies to this product" tick.
  */
 export default function TechConsultantsEditor({
-  categories, saved, staff, selectable = false, readOnly = false, emptyHint, onSave,
+  categories, saved, staff, selectable = false, readOnly = false, emptyHint, offLabel = 'Does not apply to this product', onSave,
 }: {
   categories: TechCategory[];
   saved: TechAssignment[];
@@ -24,6 +24,8 @@ export default function TechConsultantsEditor({
   selectable?: boolean;
   readOnly?: boolean;
   emptyHint: string;
+  /** What an unticked category's row says (with `selectable`). */
+  offLabel?: string;
   onSave: (next: TechAssignment[]) => Promise<unknown>;
 }) {
   // Keyed on the saved content, so a refetch never discards unsaved picks.
@@ -97,7 +99,7 @@ export default function TechConsultantsEditor({
                   </td>
                   <td className="border-b border-l px-3 py-2">
                     {!applies ? (
-                      <span className="text-muted-foreground">Does not apply to this product</span>
+                      <span className="text-muted-foreground">{offLabel}</span>
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
                         {users.map((id, i) => (

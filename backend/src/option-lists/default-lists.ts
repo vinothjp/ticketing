@@ -1,3 +1,4 @@
+import { DEFAULT_NOT_FINISHED_REASONS, NOT_FINISHED_REASON_LIST } from '../tasks/task-status';
 // The lists application code references by key, seeded into every tenant's
 // Option List registry. They are `isSystem`: renameable, their values fully
 // editable, but never re-keyed or deleted — a ticket status dropdown reading
@@ -109,6 +110,11 @@ export const DEFAULT_LISTS: DefaultList[] = [
     code: 'TECH_ASSISTANCE_CATEGORY', name: 'Technical Assistance Category', source: 'PICKLIST', listKey: 'technicalAssistanceCategory',
     description: 'Kinds of technical help a ticket can need; each product picks the ones that apply.',
     defaultValues: ['API Support', 'Mobile App Support'],
+  },
+  {
+    code: 'TASK_NOT_FINISHED_REASON', name: 'Task Not Finished Reason', source: 'PICKLIST', listKey: NOT_FINISHED_REASON_LIST,
+    description: 'Why a ticket task was not finished — picked when it is marked Not resolved or Not completed.',
+    defaultValues: DEFAULT_NOT_FINISHED_REASONS,
   },
 
   // ---- Knowledge Base (PicklistOption, Knowledge Base module) ----

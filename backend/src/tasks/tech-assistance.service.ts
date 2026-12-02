@@ -4,7 +4,7 @@ import { TicketsService, TicketViewer } from '../tickets/tickets.service';
 import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
-  categoryLabels, categoryTeam, functionalPool, techAssistanceEnabled, technicalTaskTeam,
+  applicableCategories, categoryLabels, categoryTeam, functionalPool, techAssistanceEnabled, technicalTaskTeam,
   TECH_COMPLETED, TECH_OPEN,
 } from '../tickets/tech-assistance';
 import { COMPLETED_TASK_STATUS, SETTLED_TASK_STATUSES } from './task-status';
@@ -30,7 +30,7 @@ export class TechAssistanceService {
   async list(ticketId: string, clientId: string, viewer: TicketViewer) {
     const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
     const enabled = await techAssistanceEnabled(this.prisma, clientId);
-    const [entries, labels, allLabels, product] = await Promise.all([
+    const [entries, labels, allLabels, allowed] = await Promise.all([
       this.prisma.ticketTechAssistance.findMany({
         where: { ticketId },
         orderBy: { requestedAt: 'asc' },
@@ -38,14 +38,12 @@ export class TechAssistanceService {
       }),
       categoryLabels(this.prisma, clientId),
       categoryLabels(this.prisma, clientId, true),
-      ticket.productId
-        ? this.prisma.product.findFirst({ where: { id: ticket.productId, clientId }, select: { techCategories: true } })
-        : null,
+      applicableCategories(this.prisma, clientId, ticket),
     ]);
     const isAdmin = viewer.roles.includes('Admin');
     const isOwner = ticket.technicians.some((t) => t.user.id === viewer.id);
 
-    const applicable = enabled ? [...labels.keys()].filter((v) => product?.techCategories.includes(v)) : [];
+    const applicable = enabled ? [...labels.keys()].filter((v) => allowed.includes(v)) : [];
     const categoryIds = new Map<string, string[]>();
     for (const value of applicable) categoryIds.set(value, await categoryTeam(this.prisma, clientId, ticket, value));
     const taskIds = new Map<string, string[]>();
@@ -122,20 +120,27 @@ export class TechAssistanceService {
     return (await categoryLabels(this.prisma, clientId, true)).get(category) ?? category;
   }
 
-  async request(ticketId: string, clientId: string, category: string, consultantUserId: string, viewer: TicketViewer) {
+  /**
+   * Tick a category on a ticket. It goes to the category's lead — the first
+   * (starred) technical consultant on the client's product page, else the
+   * Products screen's — never to someone the requester picks (client request).
+   * The lead hands its tasks on to their consultants or does them.
+   */
+  async request(ticketId: string, clientId: string, category: string, viewer: TicketViewer) {
     const ticket = await this.openTicket(ticketId, clientId, viewer);
     this.assertOwner(ticket, viewer);
     if (!(await techAssistanceEnabled(this.prisma, clientId))) {
       throw new BadRequestException('Technical assistance categories are switched off');
     }
-    const product = ticket.productId
-      ? await this.prisma.product.findFirst({ where: { id: ticket.productId, clientId }, select: { techCategories: true } })
-      : null;
+    const applicable = await applicableCategories(this.prisma, clientId, ticket);
     const labels = await categoryLabels(this.prisma, clientId);
-    if (!product?.techCategories.includes(category) || !labels.has(category)) {
-      throw new BadRequestException("That category does not apply to this ticket's product");
+    if (!applicable.includes(category) || !labels.has(category)) {
+      throw new BadRequestException(ticket.customerCompanyId
+        ? "That category is not ticked for this client's product"
+        : "That category does not apply to this ticket's product");
     }
-    await this.assertInTeam(clientId, ticket, category, consultantUserId);
+    const [consultantUserId] = await categoryTeam(this.prisma, clientId, ticket, category);
+    if (!consultantUserId) throw new BadRequestException('No technical consultant is set up for this category on the product');
     if (await this.prisma.ticketTechAssistance.findFirst({ where: { ticketId, category } })) {
       throw new BadRequestException('That category is already on this ticket — reopen it instead');
     }

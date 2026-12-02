@@ -717,6 +717,10 @@ model CustomerCompanyProduct {
   // screen): PRIVATE_CLOUD | PUBLIC_CLOUD | ON_PREMISES. Null = not set.
   // Not a term — saved on pick, kept across scope / client-type switches.
   deploymentModel      String?
+  // Technical assistance categories ticked for THIS client (client product
+  // screen) — only these are offered on the client's tickets. A subset of the
+  // product's own `techCategories`; one the product drops simply stops applying.
+  techCategories       String[] @default([])
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

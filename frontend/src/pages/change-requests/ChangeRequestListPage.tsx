@@ -28,13 +28,13 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
 
 import { cn } from '@/lib/utils';
 import {
-  crStatusVariant, crPriorityVariant, crApprovalMeta, crOptionsQuery,
-  type ChangeRequestSummary, type CrOption,
+  crStatusVariant, crPriorityVariant, crApprovalMeta, crOptionsQuery, crBuckets,
+  type ChangeRequestSummary, type CrOption, type CrBucket,
 } from './changeRequestMeta';
 
 const PAGE_SIZE = 10;
 
-// A clickable summary tile that toggles the status filter.
+// A clickable summary tile that toggles its bucket filter.
 function StatCard({ label, value, active, onClick }: { label: string; value: number; active: boolean; onClick: () => void }) {
   return (
     <button
@@ -55,6 +55,8 @@ export default function ChangeRequestListPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  // The summary tile picked, if any — applied on top of the Status dropdown.
+  const [bucket, setBucket] = useState<CrBucket | 'all'>('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [page, setPage] = useState(1);
 
@@ -65,15 +67,21 @@ export default function ChangeRequestListPage() {
   const { data: statusOpts = [] } = useQuery<CrOption[]>(crOptionsQuery('status'));
   const { data: priorityOpts = [] } = useQuery<CrOption[]>(crOptionsQuery('priority'));
 
-  useEffect(() => { setPage(1); }, [search, statusFilter, priorityFilter]);
+  useEffect(() => { setPage(1); }, [search, statusFilter, priorityFilter, bucket]);
 
-  // Counts by status across the whole dataset (independent of the active filters),
+  // Tile counts across the whole dataset (independent of the active filters),
   // so the summary stays a stable overview.
-  const statusCounts = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of crs) m.set(c.status, (m.get(c.status) ?? 0) + 1);
+  const bucketCounts = useMemo(() => {
+    const m = new Map<CrBucket, number>();
+    for (const c of crs) for (const b of crBuckets(c)) m.set(b, (m.get(b) ?? 0) + 1);
     return m;
   }, [crs]);
+  const TILES: { key: CrBucket; label: string }[] = [
+    { key: 'OPEN', label: 'Open' },
+    { key: 'AWAITING', label: 'Awaiting approval' },
+    { key: 'COMPLETED', label: 'Completed' },
+    { key: 'REJECTED', label: 'Rejected / Cancelled' },
+  ];
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -85,9 +93,10 @@ export default function ChangeRequestListPage() {
         || (c.projectName ?? '').toLowerCase().includes(term);
       const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
       const matchesPriority = priorityFilter === 'all' || c.priority === priorityFilter;
-      return matchesSearch && matchesStatus && matchesPriority;
+      const matchesBucket = bucket === 'all' || crBuckets(c).includes(bucket);
+      return matchesSearch && matchesStatus && matchesPriority && matchesBucket;
     });
-  }, [crs, search, statusFilter, priorityFilter]);
+  }, [crs, search, statusFilter, priorityFilter, bucket]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -104,18 +113,16 @@ export default function ChangeRequestListPage() {
 
       {crs.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
-          <StatCard label="Total" value={crs.length} active={statusFilter === 'all'} onClick={() => setStatusFilter('all')} />
-          {statusOpts
-            .filter((o) => o.isActive && (statusCounts.get(o.value) ?? 0) > 0)
-            .map((o) => (
-              <StatCard
-                key={o.id}
-                label={o.label}
-                value={statusCounts.get(o.value) ?? 0}
-                active={statusFilter === o.value}
-                onClick={() => setStatusFilter(statusFilter === o.value ? 'all' : o.value)}
-              />
-            ))}
+          <StatCard label="Total" value={crs.length} active={bucket === 'all'} onClick={() => setBucket('all')} />
+          {TILES.map((t) => (
+            <StatCard
+              key={t.key}
+              label={t.label}
+              value={bucketCounts.get(t.key) ?? 0}
+              active={bucket === t.key}
+              onClick={() => setBucket(bucket === t.key ? 'all' : t.key)}
+            />
+          ))}
         </div>
       )}
 

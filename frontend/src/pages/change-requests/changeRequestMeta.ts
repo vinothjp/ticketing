@@ -87,8 +87,31 @@ export interface ChangeRequestSummary {
   priority?: string | null;
   status: string;
   approvalStatus?: string | null;
+  cabApprovalStatus?: string | null;
   crDate?: string | null;
   createdAt: string;
+}
+
+/**
+ * The list screen's summary tiles. A fixed set, so the row of tiles doesn't grow
+ * with every status an admin adds to the Status option list.
+ *  - REJECTED: turned down — status Rejected / Cancelled, or the customer or CAB
+ *    rejected it (the same rule `cr-limits.ts` uses to stop counting a CR).
+ *  - COMPLETED: status Completed, or it has reached the final Close stage.
+ *  - OPEN: everything else.
+ *  - AWAITING (a subset of OPEN): waiting on the customer's approval, or sitting
+ *    at CAB Evaluation with a CAB decision still to make.
+ * Total = Open + Completed + Rejected / Cancelled.
+ */
+export type CrBucket = 'OPEN' | 'AWAITING' | 'COMPLETED' | 'REJECTED';
+
+export function crBuckets(c: ChangeRequestSummary): CrBucket[] {
+  if (c.status === 'Rejected' || c.status === 'Cancelled'
+    || c.approvalStatus === 'REJECTED' || c.cabApprovalStatus === 'REJECTED') return ['REJECTED'];
+  if (c.status === 'Completed' || c.stage === 'Close') return ['COMPLETED'];
+  const awaitingCab = c.stage === CAB_STAGE && CAB_TYPES.includes(c.changeType ?? '')
+    && c.cabApprovalStatus !== 'APPROVED';
+  return c.approvalStatus === 'PENDING' || awaitingCab ? ['OPEN', 'AWAITING'] : ['OPEN'];
 }
 
 // Customer-approval state shown on the provider's CR list.

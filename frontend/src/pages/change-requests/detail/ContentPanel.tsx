@@ -6,10 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { OptionSelect, EntitySelect } from '../OptionSelect';
+import { Combobox } from '@/components/ui/combobox';
+import { OptionSelect, EntitySelect, CR_LIST_ROWS } from '../OptionSelect';
 import { crOptionsQuery, type ChangeRequest } from '../changeRequestMeta';
-import { Field } from './section';
+import { Field, ROLE_HINTS } from './section';
 
 // The change's own details — what it is, who it's for, who owns it. They belong
 // to the record rather than to any one stage, so they stay on screen (and stay
@@ -117,10 +117,14 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
           <Field label="Reason for the change" className="sm:col-span-2"><Textarea rows={2} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
           {!internal && (
             <Field label="Customer name">
-              <Select value={form.customerCompanyId || undefined} onValueChange={(v) => { if (v) set({ customerCompanyId: v, customer: companies.find((c) => c.id === v)?.name ?? '' }); }}>
-                <SelectTrigger className="w-full"><SelectValue placeholder="Select the customer" /></SelectTrigger>
-                <SelectContent>{companies.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <Combobox
+                value={form.customerCompanyId}
+                options={companies.map((c) => ({ value: c.id, label: c.name }))}
+                onChange={(v) => { if (v && v !== form.customerCompanyId) set({ customerCompanyId: v, customer: companies.find((c) => c.id === v)?.name ?? '' }); }}
+                placeholder="Select the customer"
+                maxRows={CR_LIST_ROWS}
+                className="w-full"
+              />
             </Field>
           )}
           <Field label="Change Group"><OptionSelect listKey="change_group" value={form.changeGroup} onChange={(v) => set({ changeGroup: v })} /></Field>
@@ -128,9 +132,9 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
           <Field label="Priority"><OptionSelect listKey="priority" value={form.priority} onChange={(v) => set({ priority: v })} /></Field>
           <Field label="Category"><OptionSelect listKey="category" value={form.crCategory} onChange={(v) => set({ crCategory: v, subCategory: '' })} /></Field>
           {hasSub && <Field label="Sub Category"><OptionSelect listKey="subcategory" parent={form.crCategory} value={form.subCategory} onChange={(v) => set({ subCategory: v })} /></Field>}
-          <Field label="Change Requestor"><EntitySelect source="person" value={form.requestedBy} onChange={(v) => set({ requestedBy: v })} /></Field>
-          <Field label="Change Co-Ordinator"><EntitySelect source="person" value={form.changeCoordinator} onChange={(v) => set({ changeCoordinator: v })} /></Field>
-          <Field label="Change Owner"><EntitySelect source="person" value={form.changeOwner} onChange={(v) => set({ changeOwner: v })} /></Field>
+          <Field label="Change Requestor" hint={ROLE_HINTS.requestedBy}><EntitySelect source="person" value={form.requestedBy} onChange={(v) => set({ requestedBy: v })} /></Field>
+          <Field label="Change Co-Ordinator" hint={ROLE_HINTS.changeCoordinator}><EntitySelect source="person" value={form.changeCoordinator} onChange={(v) => set({ changeCoordinator: v })} /></Field>
+          <Field label="Change Owner" hint={ROLE_HINTS.changeOwner}><EntitySelect source="person" value={form.changeOwner} onChange={(v) => set({ changeOwner: v })} /></Field>
           <Field label="Comments" className="sm:col-span-2"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
         </div>
       </div>

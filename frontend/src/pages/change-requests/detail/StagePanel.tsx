@@ -7,14 +7,27 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { DateField } from '@/components/ui/date-field';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { OptionSelect, EntitySelect } from '../OptionSelect';
+import { Combobox } from '@/components/ui/combobox';
+import { OptionSelect, EntitySelect, CR_LIST_ROWS } from '../OptionSelect';
 import { useAuth } from '../../../context/AuthContext';
 import {
   CHANGE_STAGES, CAB_STAGE, CAB_TYPES, stageIndex, dateVal, type ChangeRequest,
 } from '../changeRequestMeta';
-import { Field } from './section';
+import { Field, ROLE_HINTS, InfoTip } from './section';
 import CrAttachments from './CrAttachments';
+
+// What each stage is for — shown on hover of the ⓘ beside the stage's name,
+// never as a line in the panel (client request).
+const STAGE_HINTS: Record<string, string> = {
+  Submission: "Submission is the change's own details — fill them in on the left, then move the change on from here.",
+  Planning: 'Assess the impact and risk, set the scheduled dates and name the implementor, line manager and reviewer.',
+  'CAB Evaluation': 'Pick the change approver. Major, Minor and Standard changes need their CAB decision before this stage can complete; Emergency changes are exempt.',
+  Implementation: 'Record the build: developer, development status and dates, transport number and repository.',
+  UAT: 'Record testing — who tested, the status, who performed UAT, any retest and the approval.',
+  Release: 'Record how and when the change was released to production.',
+  Review: 'Review the change after release and note what was learned.',
+  Close: 'The final stage — add any closing notes. A closed change cannot move further.',
+};
 
 // Only the fields a stage owns live here — the change's own content sits in the
 // left-hand ContentPanel and stays editable at every stage.
@@ -153,6 +166,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-foreground" title={stage}>{stage}</span>
+          {STAGE_HINTS[stage] && <InfoTip hint={STAGE_HINTS[stage]} label={`About the ${stage} stage`} />}
           {relationBadge}
         </div>
         {!readOnly && (canAdvance ? (
@@ -171,12 +185,6 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
         )}
 
         <fieldset disabled={readOnly} className="space-y-3 disabled:opacity-70">
-          {stage === 'Submission' && (
-            <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-              Submission is the change's own details — fill them in on the left, then move the change on from here.
-            </p>
-          )}
-
           {stage === 'Planning' && (
             <>
               <Field label="Impact"><OptionSelect listKey="impact" value={form.impact} onChange={(v) => set({ impact: v })} /></Field>
@@ -185,22 +193,25 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
               <Field label="Services Affected"><Textarea rows={2} value={form.servicesAffected} onChange={(e) => set({ servicesAffected: e.target.value })} /></Field>
               <Field label="Scheduled Start Date"><DateField value={form.crStartDate} onChange={(v) => set({ crStartDate: v })} /></Field>
               <Field label="Scheduled End Date"><DateField value={form.crEndDate} onChange={(v) => set({ crEndDate: v })} min={form.crStartDate || undefined} /></Field>
-              <Field label="Implementor"><EntitySelect source="person" value={form.implementor} onChange={(v) => set({ implementor: v })} /></Field>
-              <Field label="Line Manager"><EntitySelect source="person" value={form.lineManager} onChange={(v) => set({ lineManager: v })} /></Field>
-              <Field label="Reviewer"><EntitySelect source="person" value={form.reviewer} onChange={(v) => set({ reviewer: v })} /></Field>
+              <Field label="Implementor" hint={ROLE_HINTS.implementor}><EntitySelect source="person" value={form.implementor} onChange={(v) => set({ implementor: v })} /></Field>
+              <Field label="Line Manager" hint={ROLE_HINTS.lineManager}><EntitySelect source="person" value={form.lineManager} onChange={(v) => set({ lineManager: v })} /></Field>
+              <Field label="Reviewer" hint={ROLE_HINTS.reviewer}><EntitySelect source="person" value={form.reviewer} onChange={(v) => set({ reviewer: v })} /></Field>
             </>
           )}
 
           {stage === CAB_STAGE && (
             <>
-              <Field label="Change Approver">
+              <Field label="Change Approver" hint={ROLE_HINTS.changeApprover}>
                 {/* A real staff user (shown by full name), not a free-text name —
-                    this identity is what authorises the CAB decision below.
-                    Ignore Radix's empty re-emission so an async-loaded value isn't wiped. */}
-                <Select value={form.changeApproverUserId || undefined} onValueChange={(v) => { if (v) set({ changeApproverUserId: v }); }}>
-                  <SelectTrigger className="w-full"><SelectValue placeholder="Select a staff member" /></SelectTrigger>
-                  <SelectContent>{staff.map((u) => <SelectItem key={u.id} value={u.id}>{staffLabel(u)}</SelectItem>)}</SelectContent>
-                </Select>
+                    this identity is what authorises the CAB decision below. */}
+                <Combobox
+                  value={form.changeApproverUserId}
+                  options={staff.map((u) => ({ value: u.id, label: staffLabel(u) }))}
+                  onChange={(v) => { if (v && v !== form.changeApproverUserId) set({ changeApproverUserId: v }); }}
+                  placeholder="Select a staff member"
+                  maxRows={CR_LIST_ROWS}
+                  className="w-full"
+                />
               </Field>
               <Field label="CAB approval status">
                 <div className="flex min-h-9 items-center text-sm">
@@ -240,7 +251,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
 
           {stage === 'Implementation' && (
             <>
-              <Field label="Developer"><EntitySelect source="person" value={form.developer} onChange={(v) => set({ developer: v })} /></Field>
+              <Field label="Developer" hint={ROLE_HINTS.developer}><EntitySelect source="person" value={form.developer} onChange={(v) => set({ developer: v })} /></Field>
               <Field label="Development Status"><OptionSelect listKey="dev_status" value={form.developmentStatus} onChange={(v) => set({ developmentStatus: v })} /></Field>
               <Field label="Development Start"><DateField value={form.developmentStartDate} onChange={(v) => set({ developmentStartDate: v })} /></Field>
               <Field label="Completion Date"><DateField value={form.completionDate} onChange={(v) => set({ completionDate: v })} min={form.developmentStartDate || undefined} /></Field>
@@ -253,9 +264,9 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           {stage === 'UAT' && (
             <>
               <Field label="Test Case"><Textarea rows={2} value={form.testCase} onChange={(e) => set({ testCase: e.target.value })} /></Field>
-              <Field label="Testing Person"><EntitySelect source="person" value={form.testingPerson} onChange={(v) => set({ testingPerson: v })} /></Field>
+              <Field label="Testing Person" hint={ROLE_HINTS.testingPerson}><EntitySelect source="person" value={form.testingPerson} onChange={(v) => set({ testingPerson: v })} /></Field>
               <Field label="Testing Status"><OptionSelect listKey="test_status" value={form.testingStatus} onChange={(v) => set({ testingStatus: v })} /></Field>
-              <Field label="UAT Performed By"><EntitySelect source="person" value={form.uatPerformedBy} onChange={(v) => set({ uatPerformedBy: v })} /></Field>
+              <Field label="UAT Performed By" hint={ROLE_HINTS.uatPerformedBy}><EntitySelect source="person" value={form.uatPerformedBy} onChange={(v) => set({ uatPerformedBy: v })} /></Field>
               <Field label="Defect Count"><Input type="number" min="0" step="1" value={form.defectCount} onChange={(e) => set({ defectCount: e.target.value })} /></Field>
               <Field label="Retest"><OptionSelect listKey="yes_no" value={form.retest} onChange={(v) => set({ retest: v })} /></Field>
               <Field label="Approval"><OptionSelect listKey="approval" value={form.testApproval} onChange={(v) => set({ testApproval: v })} /></Field>
@@ -279,11 +290,10 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
         {/* The UAT sign-off document belongs to the UAT stage, so it travelled
             here with the rest of the old Testing section. */}
         {stage === 'UAT' && (
-          <div className="rounded-lg border p-3">
-            <h3 className="text-sm font-semibold text-foreground">UAT Document</h3>
-            <p className="mb-2 text-xs text-muted-foreground">Attach the UAT sign-off document (upload a file or paste a link).</p>
+          <Field label="UAT Document">
+            <p className="text-xs text-muted-foreground">Attach the UAT sign-off document (upload a file or paste a link).</p>
             <CrAttachments crId={cr.id} entityType="uat" />
-          </div>
+          </Field>
         )}
       </div>
     </div>

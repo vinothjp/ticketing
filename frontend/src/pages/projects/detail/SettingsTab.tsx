@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Combobox } from '@/components/ui/combobox';
 import { CURRENCIES, convertAmount, formatMoney } from '@/lib/currencies';
 import { DateField } from '@/components/ui/date-field';
 import { Textarea } from '@/components/ui/textarea';
@@ -29,7 +29,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <div><div className="mb-1 text-sm">{label}</div>{children}</div>;
 }
 
-const NO_COMPANY = '__none__';
+// Long lists (client, currency) are typeable and show this many rows before scrolling.
+const LIST_ROWS = 5;
 
 export default function SettingsTab({ project }: { project: ProjectDetail }) {
   const qc = useQueryClient();
@@ -107,16 +108,14 @@ export default function SettingsTab({ project }: { project: ProjectDetail }) {
             <Field label="Sponsor"><Input value={f.projectSponsor} onChange={(e) => set({ projectSponsor: e.target.value })} /></Field>
             <Field label="Department"><Input value={f.department} onChange={(e) => set({ department: e.target.value })} /></Field>
             <Field label="Customer company">
-              <Select
-                value={f.customerCompanyId || NO_COMPANY}
-                onValueChange={(v) => set({ customerCompanyId: v === NO_COMPANY ? '' : v })}
-              >
-                <SelectTrigger className="w-full"><SelectValue placeholder="None" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_COMPANY}>None</SelectItem>
-                  {companies.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Combobox
+                value={f.customerCompanyId}
+                options={[{ value: '', label: 'None' }, ...companies.map((c) => ({ value: c.id, label: c.name }))]}
+                onChange={(v) => set({ customerCompanyId: v })}
+                placeholder="None"
+                maxRows={LIST_ROWS}
+                className="w-full"
+              />
             </Field>
             <Field label="Project type"><Input value={f.projectType} onChange={(e) => set({ projectType: e.target.value })} placeholder="Implementation" /></Field>
             {/* Budget is set at project creation; here it's read-only and re-expressed
@@ -127,21 +126,22 @@ export default function SettingsTab({ project }: { project: ProjectDetail }) {
               </div>
             </Field>
             <Field label="Currency">
-              <Select
+              <Combobox
                 value={f.currency}
-                onValueChange={(next) =>
+                options={CURRENCIES.map((c) => ({ value: c.code, label: c.code, hint: c.name }))}
+                onChange={(next) => {
+                  // A re-pick is a no-op — converting a figure to its own currency.
+                  if (next === f.currency) return;
                   setF((s) => ({
                     ...s,
                     budget: s.budget == null ? s.budget : convertAmount(s.budget, s.currency, next),
                     currency: next,
-                  }))
-                }
-              >
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {CURRENCIES.map((c) => <SelectItem key={c.code} value={c.code}>{c.code} — {c.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+                  }));
+                }}
+                placeholder="Currency"
+                maxRows={LIST_ROWS}
+                className="w-full"
+              />
             </Field>
             <Field label="Start date"><DateField value={f.startDate} onChange={(v) => set({ startDate: v })} max={f.endDate || undefined} /></Field>
             <Field label="End date"><DateField value={f.endDate} onChange={(v) => set({ endDate: v })} min={f.startDate || undefined} /></Field>

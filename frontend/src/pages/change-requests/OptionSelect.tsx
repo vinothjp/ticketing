@@ -1,13 +1,41 @@
 import { useQuery } from '@tanstack/react-query';
 import api from '../../lib/api';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { crOptionsQuery } from './changeRequestMeta';
 
-const NONE = '__none__';
+// Every Change Management dropdown shows at most this many rows before it
+// scrolls, and filters as you type.
+export const CR_LIST_ROWS = 5;
 
-// A dropdown bound to a CR option list. Empty maps to the __none__ sentinel
-// (Radix Select can't hold an empty value). A stored value that is no longer in
-// the active list is still shown so it isn't silently dropped.
+// The typeable dropdown both selects render. The first row is the placeholder
+// on an empty value, so a field can always be cleared back to "None". A re-pick
+// of the current value is ignored — the combobox emits on every click, and some
+// callers clear a dependent field on change (Category → Sub Category).
+function CrCombobox({
+  value, options, onChange, placeholder, className, disabled,
+}: {
+  value: string;
+  options: ComboboxOption[];
+  onChange: (v: string) => void;
+  placeholder: string;
+  className?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Combobox
+      value={value}
+      options={[{ value: '', label: placeholder }, ...options]}
+      onChange={(v) => { if (v !== value) onChange(v); }}
+      placeholder={placeholder}
+      disabled={disabled}
+      maxRows={CR_LIST_ROWS}
+      className={className}
+    />
+  );
+}
+
+// A dropdown bound to a CR option list. A stored value that is no longer in the
+// active list is still shown so it isn't silently dropped.
 export function OptionSelect({
   listKey, value, onChange, placeholder = 'None', className = 'w-full', disabled, parent,
 }: {
@@ -27,15 +55,13 @@ export function OptionSelect({
     .filter((o) => (parent === undefined ? true : (o.parentValue ?? '') === (parent ?? '')));
   const known = new Set(active.map((o) => o.value));
   const current = value ?? '';
+  const options: ComboboxOption[] = [
+    ...(current && !known.has(current) ? [{ value: current, label: current }] : []),
+    ...active.map((o) => ({ value: o.value, label: o.label })),
+  ];
   return (
-    <Select value={current || NONE} onValueChange={(v) => onChange(v === NONE ? '' : v)} disabled={disabled}>
-      <SelectTrigger className={className}><SelectValue placeholder={placeholder} /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value={NONE}>{placeholder}</SelectItem>
-        {current && !known.has(current) && <SelectItem value={current}>{current}</SelectItem>}
-        {active.map((o) => <SelectItem key={o.id} value={o.value}>{o.label}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <CrCombobox value={current} options={options} onChange={onChange}
+      placeholder={placeholder} className={className} disabled={disabled} />
   );
 }
 
@@ -96,14 +122,12 @@ export function EntitySelect({
   const { data = [] } = useQuery(ENTITY_QUERIES[source]);
   const names = [...new Set(data.filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const current = value ?? '';
+  const options: ComboboxOption[] = [
+    ...(current && !names.includes(current) ? [current] : []),
+    ...names,
+  ].map((n) => ({ value: n, label: n }));
   return (
-    <Select value={current || NONE} onValueChange={(v) => onChange(v === NONE ? '' : v)} disabled={disabled}>
-      <SelectTrigger className={className}><SelectValue placeholder={placeholder} /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value={NONE}>{placeholder}</SelectItem>
-        {current && !names.includes(current) && <SelectItem value={current}>{current}</SelectItem>}
-        {names.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <CrCombobox value={current} options={options} onChange={onChange}
+      placeholder={placeholder} className={className} disabled={disabled} />
   );
 }

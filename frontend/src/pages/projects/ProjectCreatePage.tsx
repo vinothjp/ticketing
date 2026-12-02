@@ -21,6 +21,8 @@ import {
 import { staffLabel } from '@/lib/staffLabel';
 
 const NONE = '__none__';
+// Long lists (manager, client, template, currency) are typeable and show this many rows before scrolling.
+const LIST_ROWS = 5;
 
 const createSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -156,31 +158,35 @@ export default function ProjectCreatePage() {
                   value={field.value || ''}
                   onChange={field.onChange}
                   options={[{ value: '', label: 'Unassigned' }, ...users.map((u) => ({ value: u.id, label: staffLabel(u) }))]}
+                  maxRows={LIST_ROWS}
                 />
               </FormItem>
             )} />
             <FormField control={form.control} name="customerCompanyId" render={({ field }) => (
               <FormItem>
                 <FormLabel>Customer Company</FormLabel>
-                <Select value={field.value || NONE} onValueChange={(v) => field.onChange(v === NONE ? '' : v)}>
-                  <FormControl><SelectTrigger className="w-full"><SelectValue placeholder="None" /></SelectTrigger></FormControl>
-                  <SelectContent>
-                    <SelectItem value={NONE}>None</SelectItem>
-                    {companies.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+                <Combobox
+                  value={field.value || ''}
+                  onChange={field.onChange}
+                  options={[{ value: '', label: 'None' }, ...companies.map((c) => ({ value: c.id, label: c.name }))]}
+                  placeholder="None"
+                  maxRows={LIST_ROWS}
+                />
               </FormItem>
             )} />
             <FormField control={form.control} name="projectTemplateId" render={({ field }) => (
               <FormItem>
                 <FormLabel>Project template</FormLabel>
-                <Select value={field.value || NONE} onValueChange={(v) => field.onChange(v === NONE ? '' : v)}>
-                  <FormControl><SelectTrigger className="w-full"><SelectValue placeholder="None (blank project)" /></SelectTrigger></FormControl>
-                  <SelectContent>
-                    <SelectItem value={NONE}>None (blank project)</SelectItem>
-                    {projectTemplates.filter((t) => t.isActive).map((t) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+                <Combobox
+                  value={field.value || ''}
+                  onChange={field.onChange}
+                  options={[
+                    { value: '', label: 'None (blank project)' },
+                    ...projectTemplates.filter((t) => t.isActive).map((t) => ({ value: t.id, label: t.name })),
+                  ]}
+                  placeholder="None (blank project)"
+                  maxRows={LIST_ROWS}
+                />
               </FormItem>
             )} />
             <FormField control={form.control} name="budget" render={({ field }) => (
@@ -193,12 +199,13 @@ export default function ProjectCreatePage() {
             <FormField control={form.control} name="currency" render={({ field }) => (
               <FormItem>
                 <FormLabel>Currency</FormLabel>
-                <Select value={field.value || 'USD'} onValueChange={field.onChange}>
-                  <FormControl><SelectTrigger className="w-full"><SelectValue placeholder="USD" /></SelectTrigger></FormControl>
-                  <SelectContent>
-                    {CURRENCIES.map((c) => <SelectItem key={c.code} value={c.code}>{c.code} — {c.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+                <Combobox
+                  value={field.value || 'USD'}
+                  onChange={field.onChange}
+                  options={CURRENCIES.map((c) => ({ value: c.code, label: c.code, hint: c.name }))}
+                  placeholder="USD"
+                  maxRows={LIST_ROWS}
+                />
                 <FormMessage />
               </FormItem>
             )} />

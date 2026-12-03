@@ -25,7 +25,8 @@ import {
 } from './auto-assign';
 import { formatTenantStamp, renderTicketEmail, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
 import { technicalLeadFor } from './technical-lead';
-import { assertChangeAllowed, changeRequestDraft, registersChange } from './change-request-register';
+import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
+import { logCrActivity } from '../change-requests/cr-activity';
 import { functionalHead, functionalTeam, headedScopes, techAssistanceEnabled } from './tech-assistance';
 import { closersMessage, FINISHING_STATUS_LABELS, mayFinishTicket } from './ticket-closers';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
@@ -335,7 +336,11 @@ export class TicketsService {
     // customer's ticket at PENDING until a tenant Admin decides it; an Admin's
     // own ticket goes straight through. While it waits nobody is assigned and
     // its SLA clock does not run — both start in `approve()`.
-    const needsProviderApproval = template.requiresApproval && !(viewer && isAdmin(viewer));
+    // A Change Request ticket is held for the Admin whoever raises it, an Admin
+    // included (client request): it arrives unassigned, and approving it is what
+    // accepts the change (`approveChangeRequest`).
+    const needsProviderApproval =
+      registersChange(template) || (template.requiresApproval && !(viewer && isAdmin(viewer)));
     // On a template that needs approval, a customer's *employee* asks their own
     // company admin first (PENDING_CUSTOMER), who forwards it to the provider's
     // Admin (PENDING). Any other ticket an employee raises is live at once — the
@@ -3705,6 +3710,9 @@ export class TicketsService {
     if (ticket.approvalStatus !== 'PENDING') {
       throw new BadRequestException('Only tickets awaiting approval can be approved');
     }
+    if (ticket.template && registersChange(ticket.template)) {
+      return this.approveChangeRequest(ticket, clientId, actorId);
+    }
     // The raiser and the requester hear of the approval from `notifyDecision`,
     // so 1. Created leaves the requester out rather than tell them twice.
     const updated = await this.openHeldTicket(ticket, clientId, actorId, 'Ticket approved', {
@@ -3712,6 +3720,60 @@ export class TicketsService {
       skipRoles: ['REQUESTOR'],
     });
     await this.notifyDecision(clientId, { ...updated, templateName: ticket.template?.name ?? 'Ticket' }, 'APPROVED');
+    return updated;
+  }
+
+  /**
+   * Approving a Change Request ticket accepts the change (client request): the
+   * work is done in Change Management, where its CR was registered when the
+   * ticket was raised, so the ticket is resolved on the spot — no agent, no SLA
+   * clock, no tasks or time, and none of the resolve gates. The client gets one
+   * email, that the CR is approved (no separate Resolved notice); the ticket
+   * then closes when they acknowledge it or by the auto-close sweep, and may be
+   * reopened like any other.
+   */
+  private async approveChangeRequest(
+    ticket: Awaited<ReturnType<TicketsService['findOne']>>,
+    clientId: string,
+    actorId: string,
+  ) {
+    const id = ticket.id;
+    const now = new Date();
+    const [resolvedStatus] = [...(await this.resolvedStatusValues(clientId))];
+    const cr = await this.prisma.changeRequest.findFirst({ where: { ticketId: id, clientId }, select: { id: true, crNumber: true } });
+    const updated = await this.prisma.ticket.update({
+      where: { id },
+      data: {
+        approvalStatus: 'APPROVED',
+        approvedById: actorId,
+        approvedAt: now,
+        ticketStatus: resolvedStatus,
+        statusChangedAt: now,
+        resolvedAt: now,
+        resolvedById: actorId,
+        resolution: cr
+          ? `Change request approved and registered in Change Management as ${cr.crNumber}. Its progress continues there.`
+          : 'Change request approved. Its progress continues in Change Management.',
+        updatedBy: actorId,
+      },
+    });
+    await this.activity.log({ ticketId: id, actorUserId: actorId, type: 'APPROVED', summary: 'Change request approved' });
+    await this.activity.log({
+      ticketId: id, actorUserId: actorId, type: 'RESOLVED',
+      summary: `Ticket resolved — work continues in Change Management${cr ? ` as ${cr.crNumber}` : ''}`,
+    });
+    if (cr) {
+      await logCrActivity(this.prisma, {
+        clientId, changeRequestId: cr.id, actorUserId: actorId, type: 'TICKET_APPROVED',
+        summary: `Approved on ticket ${ticket.ticketNumber}`,
+      });
+    }
+    await this.notifyDecision(
+      clientId,
+      { ...updated, templateName: ticket.template?.name ?? 'Change Request' },
+      'APPROVED',
+      cr?.crNumber ?? null,
+    );
     return updated;
   }
 
@@ -3806,6 +3868,7 @@ export class TicketsService {
       summary: 'Ticket request rejected',
       meta: { reason },
     });
+    await rejectLinkedChangeRequest(this.prisma, clientId, { id, ticketNumber: ticket.ticketNumber }, actorId, reason);
     await this.notifyDecision(clientId, { ...updated, templateName: ticket.template?.name ?? 'Ticket' }, 'REJECTED');
     return updated;
   }
@@ -3825,8 +3888,11 @@ export class TicketsService {
       slaHours: number | null; customerCompanyId: string | null;
     },
     decision: 'APPROVED' | 'REJECTED',
+    /** Set for an approved Change Request ticket — the CR it was registered as. */
+    crNumber?: string | null,
   ) {
     const approved = decision === 'APPROVED';
+    const isChange = crNumber !== undefined;
     const label = `${ticket.ticketNumber} · ${ticket.subject}`;
     try {
       const raiser = ticket.createdBy
@@ -3837,7 +3903,9 @@ export class TicketsService {
           clientId, userId: raiser.id, type: approved ? 'TICKET_APPROVED' : 'TICKET_REJECTED', ticketId: ticket.id,
           title: `${ticket.ticketNumber} ${approved ? 'approved' : 'rejected'}`,
           body: approved
-            ? `Your ${ticket.templateName} was approved. Its SLA has started.`
+            ? isChange
+              ? `Your change request was approved${crNumber ? ` and registered as ${crNumber}` : ''}.`
+              : `Your ${ticket.templateName} was approved. Its SLA has started.`
             : `Reason: ${ticket.rejectionReason ?? ''}`,
         });
       }
@@ -3855,9 +3923,20 @@ export class TicketsService {
           { email: ticket.requestorEmail, name: ticket.requestorName },
         ],
         approved
-          ? `[Ticket Accepted] - ${ticket.ticketNumber}`
+          ? isChange ? `[Change Request Approved] - ${ticket.ticketNumber}` : `[Ticket Accepted] - ${ticket.ticketNumber}`
           : `[Ticket Not Approved] - ${ticket.ticketNumber}`,
-        approved
+        approved && isChange
+          ? {
+              // The one notice an approved Change Request ticket sends (client
+              // request) — no separate Resolved email.
+              intro: `${what} has been reviewed and approved.\n` +
+                (crNumber
+                  ? `It is registered in Change Management as ${crNumber}, where its progress continues.`
+                  : 'Its progress continues in Change Management.'),
+              fields: ['number', 'subject', 'priority', 'status'],
+              outro: 'You can follow the change through the ticketing portal.',
+            }
+          : approved
           ? {
               // 4. Ticket Accepted — its SLA clock starts on this approval.
               ...MAIL.accepted(),
@@ -3892,7 +3971,7 @@ export class TicketsService {
     const approverName = approver ? displayName(approver) : null;
     // A template that needs the provider's approval goes on to their Admin;
     // any other ticket was held only for this stage and opens now.
-    const toProvider = !!ticket.template?.requiresApproval;
+    const toProvider = !!ticket.template?.requiresApproval || (!!ticket.template && registersChange(ticket.template));
     let updated;
     if (toProvider) {
       updated = await this.prisma.ticket.update({
@@ -3988,6 +4067,7 @@ export class TicketsService {
       summary: 'Ticket rejected by company admin',
       meta: { reason },
     });
+    await rejectLinkedChangeRequest(this.prisma, clientId, { id, ticketNumber: ticket.ticketNumber }, actorId, reason);
     if (ticket.createdBy && ticket.createdBy !== actorId) {
       await this.notifications
         .notify({

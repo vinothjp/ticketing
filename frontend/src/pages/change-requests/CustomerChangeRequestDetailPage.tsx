@@ -53,6 +53,8 @@ const HISTORY_ICON: Record<string, typeof Circle> = {
   UPDATED: Pencil,
   CAB_APPROVED: ShieldCheck,
   CAB_REJECTED: ShieldX,
+  TICKET_APPROVED: CheckCircle2,
+  TICKET_REJECTED: XCircle,
 };
 
 const badge = (s: string) =>

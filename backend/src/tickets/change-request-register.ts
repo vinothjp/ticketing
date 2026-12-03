@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
 import { assertCrWithinContract } from '../change-requests/cr-limits';
+import { logCrActivity } from '../change-requests/cr-activity';
 
 /**
  * A ticket raised on a template of category "Change Request" is registered in
@@ -145,5 +146,31 @@ export async function changeRequestDraft(
     createdBy: actor.id,
     createdByName: actor.name,
     updatedBy: actor.id,
+  });
+}
+
+/**
+ * A Change Request ticket turned down — by the customer's company admin or the
+ * provider's Admin — turns its CR down too (client request). CRs are never
+ * deleted, so it is set to the "Rejected" status (which also stops it counting
+ * against the client's monthly CR limit) and the reason goes in its history.
+ */
+export async function rejectLinkedChangeRequest(
+  prisma: PrismaService,
+  clientId: string,
+  ticket: { id: string; ticketNumber: string },
+  actorId: string,
+  reason: string,
+) {
+  const cr = await prisma.changeRequest.findFirst({ where: { ticketId: ticket.id, clientId }, select: { id: true } });
+  if (!cr) return;
+  const rejected = await prisma.changeRequestOption.findFirst({
+    where: { clientId, listKey: 'status', label: { equals: 'Rejected', mode: 'insensitive' } },
+    select: { value: true },
+  });
+  await prisma.changeRequest.update({ where: { id: cr.id }, data: { status: rejected?.value ?? 'Rejected', updatedBy: actorId } });
+  await logCrActivity(prisma, {
+    clientId, changeRequestId: cr.id, actorUserId: actorId, type: 'TICKET_REJECTED',
+    summary: `Rejected on ticket ${ticket.ticketNumber}: ${reason}`,
   });
 }

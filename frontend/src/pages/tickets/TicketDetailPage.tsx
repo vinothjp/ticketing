@@ -426,7 +426,12 @@ export default function TicketDetailPage() {
   };
   const approveMutation = useMutation({
     mutationFn: () => api.post(`/api/tickets/${id}/approve`),
-    onSuccess: () => { invalidateTicket(); toast.success('Ticket approved'); },
+    // A Change Request ticket is resolved by its approval — its work goes on in
+    // Change Management (the response's resolvedAt says which kind this was).
+    onSuccess: (res) => {
+      invalidateTicket();
+      toast.success(res.data?.resolvedAt ? 'Change request approved — ticket resolved, work continues in Change Management' : 'Ticket approved');
+    },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error approving ticket'),
   });
   const rejectMutation = useMutation({

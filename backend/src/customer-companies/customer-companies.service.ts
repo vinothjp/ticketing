@@ -171,6 +171,7 @@ export class CustomerCompaniesService {
       contactPerson: c.contactPerson, contactNumber: c.contactNumber, logoUrl: c.logoUrl,
       clientType: c.clientType, contractScope: c.contractScope, contractStart: c.contractStart, contractEnd: c.contractEnd, contractHours: c.contractHours,
       autoAssignTickets: c.autoAssignTickets,
+      ticketClosers: c.ticketClosers,
       accountManagerId: c.accountManagerId, accountManagerName: managerName(c.accountManager),
     };
   }
@@ -701,6 +702,7 @@ export class CustomerCompaniesService {
         ...(poolChanged ? { supportAlertSentAt: null } : {}),
         // Absent leaves it be; empty or null clears it.
         ...(accountManagerId !== undefined ? { accountManagerId: accountManagerId || null } : {}),
+        ...(rest.ticketClosers ? { ticketClosers: [...new Set(rest.ticketClosers)] } : {}),
         updatedBy: actorId,
       },
     });

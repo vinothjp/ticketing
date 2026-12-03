@@ -35,6 +35,7 @@ export function Combobox({
   size = 'default',
   maxRows = 6,
   placement = 'auto',
+  hintInline = false,
   className = '',
 }: {
   value: string;
@@ -49,6 +50,8 @@ export function Combobox({
   maxRows?: number;
   /** `below` always drops the list under the field; `auto` flips it up when there is no room below. */
   placement?: 'auto' | 'below';
+  /** Put the hint straight after the label (`TCK-000227 - subject`) instead of at the row's far end. */
+  hintInline?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -172,9 +175,20 @@ export function Combobox({
                 i === active ? 'bg-accent text-accent-foreground' : ''
               } ${o.value === value ? 'font-medium' : ''}`}
             >
-              {/* The label keeps the room; a long hint is the part that shortens. */}
-              <span className="min-w-0 flex-1 truncate">{o.label}</span>
-              {o.hint && <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{o.hint}</span>}
+              {hintInline ? (
+                // A short code then its description, read as one line; the
+                // description is the part that shortens.
+                <>
+                  <span className="shrink-0">{o.label}</span>
+                  {o.hint && <span className="min-w-0 flex-1 truncate text-muted-foreground">- {o.hint}</span>}
+                </>
+              ) : (
+                <>
+                  {/* The label keeps the room; a long hint is the part that shortens. */}
+                  <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                  {o.hint && <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{o.hint}</span>}
+                </>
+              )}
             </button>
           ))}
         </div>,

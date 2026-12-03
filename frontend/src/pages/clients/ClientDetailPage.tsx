@@ -17,6 +17,7 @@ import ConsultantSaveBar from '@/components/ConsultantSaveBar';
 import { useConsultantDraft } from '@/components/useConsultantDraft';
 import SupportHoursChoice from '@/components/SupportHoursChoice';
 import AutoAssignChoice from '@/components/AutoAssignChoice';
+import TicketClosersChoice from '@/components/TicketClosersChoice';
 import SupportHoursConfig from '@/components/SupportHoursConfig';
 import ContractServicesConfig from '@/components/ContractServicesConfig';
 import { servicesForm, servicesPayload, type ContractServicesValue } from '@/components/contractServices';
@@ -35,7 +36,7 @@ interface Purchased {
   activeForClient: boolean;
   productManagerName: string | null;
 }
-interface Client { id: string; name: string; code: string | null; status: string; autoAssignTickets?: boolean; accountManagerId: string | null; accountManagerName: string | null }
+interface Client { id: string; name: string; code: string | null; status: string; autoAssignTickets?: boolean; ticketClosers?: string[]; accountManagerId: string | null; accountManagerName: string | null }
 interface CPool { allocated: number | null; used: number; left: number | null; unlimited?: boolean }
 interface Support {
   period: 'FULL_AMC' | 'MONTHLY'; carryForward: boolean; allowTicketsAfterHours: boolean; allowExcess: boolean;
@@ -213,6 +214,14 @@ export default function ClientDetailPage() {
       autoAssignTickets ? 'Tickets will be auto-assigned' : 'Tickets will be assigned manually',
     );
   };
+  // Who may resolve / reject / close this client's tickets — client-level, so it
+  // saves on click like auto-assign. An empty list means "not configured".
+  const setClosers = (ticketClosers: string[]) =>
+    run(
+      api.patch(`/api/customer-companies/${companyId}`, { ticketClosers })
+        .then(() => qc.invalidateQueries({ queryKey: ['client', companyId] })),
+      'Ticket closure authority saved',
+    );
   // The client's one account manager — saves on pick, like auto-assign.
   const setAccountManager = (accountManagerId: string | null) =>
     run(
@@ -434,6 +443,12 @@ export default function ClientDetailPage() {
                 <ContractServicesConfig value={services} readOnly={!isAdmin}
                   onChange={(patch) => setServices((s) => ({ ...s, ...patch }))} />
               </div>
+              {/* The same Save as the Terms card (client request) — this card saves with it. */}
+              {isAdmin && (
+                <div className="mt-auto flex justify-end pt-2">
+                  <Button size="sm" disabled={cust.productIds.length === 0} onClick={saveCustomer}>Save contract</Button>
+                </div>
+              )}
             </section>
           </div>
         </section>
@@ -500,6 +515,17 @@ export default function ClientDetailPage() {
             )}
           </section>
         </div>
+      )}
+
+      {/* Who may finish this client's tickets — any client type or scope. Saves on
+          click, like auto-assignment (see setClosers). */}
+      {contractLoaded && client && (
+        <section className="mb-6 space-y-3 rounded-lg border bg-card p-4">
+          <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground">
+            <ShieldCheck className="size-4" /> Authorised to resolve, reject or close tickets
+          </h2>
+          <TicketClosersChoice value={client.ticketClosers ?? []} disabled={!isAdmin} onChange={setClosers} />
+        </section>
       )}
 
       {/* The client's common team. One shared set whatever the contract scope —

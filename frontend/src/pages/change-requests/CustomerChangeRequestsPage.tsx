@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { GitPullRequestArrow, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { CR_TILE_TONE, type CrTileTone } from './changeRequestMeta';
 import api from '../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -23,14 +24,15 @@ interface CR {
 }
 
 // A clickable summary tile that filters the list.
-function StatCard({ label, value, active, onClick }: { label: string; value: number; active: boolean; onClick: () => void }) {
+function StatCard({ label, value, active, onClick, tone }: { label: string; value: number; active: boolean; onClick: () => void; tone: CrTileTone }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={cn('min-w-28 rounded-lg border px-4 py-3 text-left transition-colors', active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50')}
+      className={cn('min-w-28 rounded-lg border px-4 py-3 text-left transition-colors', CR_TILE_TONE[tone].tile,
+        active && 'ring-2 ring-primary ring-offset-1 ring-offset-background')}
     >
-      <div className="text-2xl font-bold text-foreground">{value}</div>
+      <div className={cn('text-2xl font-bold', CR_TILE_TONE[tone].value)}>{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </button>
   );
@@ -83,10 +85,10 @@ export default function CustomerChangeRequestsPage() {
 
       {/* Summary tiles (click to filter) */}
       <div className="mb-6 flex flex-wrap gap-3">
-        <StatCard label="Total" value={counts.total} active={filter === 'all'} onClick={() => setFilter('all')} />
-        <StatCard label="Awaiting approval" value={counts.PENDING} active={filter === 'PENDING'} onClick={() => setFilter('PENDING')} />
-        <StatCard label="Approved" value={counts.APPROVED} active={filter === 'APPROVED'} onClick={() => setFilter('APPROVED')} />
-        <StatCard label="Rejected" value={counts.REJECTED} active={filter === 'REJECTED'} onClick={() => setFilter('REJECTED')} />
+        <StatCard label="Total" tone="indigo" value={counts.total} active={filter === 'all'} onClick={() => setFilter('all')} />
+        <StatCard label="Awaiting approval" tone="amber" value={counts.PENDING} active={filter === 'PENDING'} onClick={() => setFilter('PENDING')} />
+        <StatCard label="Approved" tone="green" value={counts.APPROVED} active={filter === 'APPROVED'} onClick={() => setFilter('APPROVED')} />
+        <StatCard label="Rejected" tone="red" value={counts.REJECTED} active={filter === 'REJECTED'} onClick={() => setFilter('REJECTED')} />
       </div>
 
       {isLoading ? (

@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
+import { Combobox } from '@/components/ui/combobox';
 import type {
   ClientVisit,
   CustomerCompanyOption,
@@ -34,6 +35,13 @@ const Req = () => <span className="text-destructive">*</span>;
  * empty emissions and let the value stand until its options arrive.
  */
 const pick = (set: (v: string) => void) => (v: string) => { if (v) set(v); };
+
+// The typeable dropdowns (client, consultant, product, ticket) show at most this
+// many rows before the list scrolls. The combobox emits on every click, the
+// current value included — `pickNew` drops a re-pick, so re-choosing the same
+// client doesn't reset product and consultant.
+const LIST_ROWS = 5;
+const pickNew = (current: string, set: (v: string) => void) => (v: string) => { if (v && v !== current) set(v); };
 
 export function ClientVisitFormPage() {
   const { id } = useParams();
@@ -149,13 +157,18 @@ export function ClientVisitFormPage() {
     ? tickets.filter((t) => !t.customerCompanyId || t.customerCompanyId === customerCompanyId)
     : tickets;
 
-  // Options carry "TCK-000099 - subject" so the choice is unambiguous, but a long
-  // subject would blow out the closed trigger. Show just the number there.
-  // Looked up against the unfiltered list so an edit form still resolves the
-  // saved ticket while the client-scoped filter is settling.
-  const ticketLabel = ticketId === 'none'
-    ? 'None'
-    : tickets.find((t) => t.id === ticketId)?.ticketNumber ?? '';
+  // The closed box shows just the ticket number — a long subject would blow it
+  // out — and the subject rides along as the searchable hint. The saved ticket
+  // is looked up against the unfiltered list so an edit form still shows it
+  // while the client-scoped filter is settling.
+  const savedTicket = ticketId !== 'none' && !customerTickets.some((t) => t.id === ticketId)
+    ? tickets.find((t) => t.id === ticketId)
+    : undefined;
+  const ticketOptions = [
+    { value: 'none', label: 'None' },
+    ...[...(savedTicket ? [savedTicket] : []), ...customerTickets]
+      .map((t) => ({ value: t.id, label: t.ticketNumber, hint: t.subject })),
+  ];
 
   // Keep the dependent picks honest when the client changes. A blanket reset
   // would wipe a deliberate ticket pick — only drop it when the chosen ticket
@@ -262,16 +275,14 @@ export function ClientVisitFormPage() {
             header rather than sitting in the grid as one field among many. */}
         <div className="flex items-center gap-2">
           <Label htmlFor="client" className="whitespace-nowrap">Client <Req /></Label>
-          <Select value={customerCompanyId} onValueChange={pick(onCustomerChange)}>
-            <SelectTrigger id="client" className="w-[260px]">
-              <SelectValue placeholder="Select client" />
-            </SelectTrigger>
-            <SelectContent>
-              {customerCompanies.map((c) => (
-                <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Combobox
+            value={customerCompanyId}
+            options={customerCompanies.map((c) => ({ value: c.id, label: c.name }))}
+            onChange={pickNew(customerCompanyId, onCustomerChange)}
+            placeholder="Select client"
+            maxRows={LIST_ROWS}
+            className="w-[260px]"
+          />
         </div>
       </div>
 
@@ -289,16 +300,15 @@ export function ClientVisitFormPage() {
 
           <div className="space-y-1.5">
             <Label>Consultant <Req /></Label>
-            <Select value={consultantId} onValueChange={pick(setConsultantId)} disabled={!customerCompanyId}>
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder={customerCompanyId ? 'Select consultant' : 'Select a client first'} />
-              </SelectTrigger>
-              <SelectContent>
-                {consultantOptions.map((c) => (
-                  <SelectItem key={c.userId} value={c.userId}>{c.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Combobox
+              value={consultantId}
+              options={consultantOptions.map((c) => ({ value: c.userId, label: c.label }))}
+              onChange={pickNew(consultantId, setConsultantId)}
+              placeholder={customerCompanyId ? 'Select consultant' : 'Select a client first'}
+              disabled={!customerCompanyId}
+              maxRows={LIST_ROWS}
+              className="w-full"
+            />
             {customerCompanyId && consultantOptions.length === 0 && (
               <p className="text-xs text-muted-foreground">
                 {productPicked
@@ -347,19 +357,20 @@ export function ClientVisitFormPage() {
 
           <div className="space-y-1.5">
             <Label>Product {productRequired && <Req />}</Label>
-            <Select value={productId} onValueChange={pick(setProductId)} disabled={!customerCompanyId}>
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder={customerCompanyId ? 'Select product' : 'Select a client first'} />
-              </SelectTrigger>
-              <SelectContent>
-                {/* Only a pooled customer contract can absorb a visit with no
-                    product; on per-product coverage there is nowhere to book it. */}
-                {!productRequired && <SelectItem value="none">None</SelectItem>}
-                {customerProducts.map((p) => (
-                  <SelectItem key={p.productId} value={p.productId}>{p.productName ?? p.productId}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {/* Only a pooled customer contract can absorb a visit with no
+                product; on per-product coverage there is nowhere to book it. */}
+            <Combobox
+              value={productId}
+              options={[
+                ...(productRequired ? [] : [{ value: 'none', label: 'None' }]),
+                ...customerProducts.map((p) => ({ value: p.productId, label: p.productName ?? p.productId })),
+              ]}
+              onChange={pickNew(productId, setProductId)}
+              placeholder={customerCompanyId ? 'Select product' : 'Select a client first'}
+              disabled={!customerCompanyId}
+              maxRows={LIST_ROWS}
+              className="w-full"
+            />
             {customerCompanyId && customerProducts.length === 0 ? (
               <p className="text-xs text-muted-foreground">No products assigned to this client.</p>
             ) : productRequired ? (
@@ -371,19 +382,15 @@ export function ClientVisitFormPage() {
 
           <div className="space-y-1.5">
             <Label>Related ticket</Label>
-            <Select value={ticketId} onValueChange={pick(setTicketId)}>
-              {/* min-w-0 lets the value span shrink inside the flex trigger so
-                  `truncate` can clip it instead of pushing the chevron out. */}
-              <SelectTrigger className="w-full [&>span]:min-w-0 [&>span]:truncate">
-                <SelectValue placeholder="Optional">{ticketLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">None</SelectItem>
-                {customerTickets.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>{t.ticketNumber} - {t.subject}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Combobox
+              value={ticketId}
+              options={ticketOptions}
+              onChange={pickNew(ticketId, setTicketId)}
+              placeholder="Optional"
+              maxRows={LIST_ROWS}
+              hintInline
+              className="w-full"
+            />
           </div>
         </div>
 

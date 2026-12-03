@@ -73,6 +73,41 @@ const STATUS_ORDER = [
 // Friendlier labels for a few status boxes (value stays the real status).
 const STATUS_LABELS: Record<string, string> = { Open: 'Open tickets' };
 
+/** A status tile's colour (client request): done green, rejected red, reopened/overdue orange,
+ *  waiting amber, being worked blue. Keyed on the lower-cased label, so a status the tenant
+ *  added later falls back to the plain grey tile. `tile` tints the card, `value` the count. */
+type Tone = { tile: string; value: string };
+const TONES = {
+  green: { tile: 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/50', value: 'text-emerald-600 dark:text-emerald-400' },
+  red: { tile: 'bg-red-50 hover:bg-red-100 dark:bg-red-950/30 dark:hover:bg-red-950/50', value: 'text-red-600 dark:text-red-400' },
+  orange: { tile: 'bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/30 dark:hover:bg-orange-950/50', value: 'text-orange-600 dark:text-orange-400' },
+  amber: { tile: 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-950/50', value: 'text-amber-600 dark:text-amber-400' },
+  blue: { tile: 'bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/30 dark:hover:bg-blue-950/50', value: 'text-blue-600 dark:text-blue-400' },
+  violet: { tile: 'bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/30 dark:hover:bg-violet-950/50', value: 'text-violet-600 dark:text-violet-400' },
+  cyan: { tile: 'bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/30 dark:hover:bg-cyan-950/50', value: 'text-cyan-600 dark:text-cyan-400' },
+  teal: { tile: 'bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/30 dark:hover:bg-teal-950/50', value: 'text-teal-600 dark:text-teal-400' },
+  indigo: { tile: 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/30 dark:hover:bg-indigo-950/50', value: 'text-indigo-600 dark:text-indigo-400' },
+  slate: { tile: 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/50 dark:hover:bg-slate-800', value: 'text-slate-600 dark:text-slate-300' },
+} satisfies Record<string, Tone>;
+const STATUS_TONE: Record<string, Tone> = {
+  open: TONES.blue,
+  assigned: TONES.blue,
+  'in progress': TONES.blue,
+  'on hold': TONES.amber,
+  'awaiting vendor update': TONES.amber,
+  'awaiting end-user response': TONES.amber,
+  resolved: TONES.green,
+  closed: TONES.green,
+  rejected: TONES.red,
+  reopened: TONES.orange,
+  'approval pending': TONES.amber,
+  duplicate: TONES.slate,
+};
+const statusTone = (status: string): Tone => STATUS_TONE[status.trim().toLowerCase()] ?? TONES.slate;
+/** Tile + count classes for one tone, so every tile reads the same way. */
+const tileCls = (t: Tone) => `rounded-lg p-4 transition-colors ${t.tile}`;
+const countCls = (t: Tone) => `mt-1 text-3xl font-bold ${t.value}`;
+
 export default function DashboardPage() {
   const providerName = useProviderName();
   const { user } = useAuth();
@@ -257,42 +292,42 @@ export default function DashboardPage() {
       </div>
 
       <div className={`mb-8 grid grid-cols-2 gap-4 ${isCustomer ? 'lg:grid-cols-5' : 'lg:grid-cols-7'}`}>
-        <Link to="/tickets" className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+        <Link to="/tickets" className={tileCls(TONES.blue)}>
           <div className="text-sm text-muted-foreground">Unresolved</div>
-          <div className="mt-1 text-3xl font-bold text-foreground">{isLoading ? '—' : stats.open.length}</div>
+          <div className={countCls(TONES.blue)}>{isLoading ? '—' : stats.open.length}</div>
         </Link>
         {/* Tickets sitting in the Reopened status (client request) — opens the list filtered to it. */}
-        <Link to={`/tickets?status=${encodeURIComponent(REOPENED_STATUS)}`} className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+        <Link to={`/tickets?status=${encodeURIComponent(REOPENED_STATUS)}`} className={tileCls(TONES.orange)}>
           <div className="text-sm text-muted-foreground">Reopened</div>
-          <div className="mt-1 text-3xl font-bold text-foreground">{isLoading ? '—' : stats.reopened.length}</div>
+          <div className={countCls(TONES.orange)}>{isLoading ? '—' : stats.reopened.length}</div>
         </Link>
         {/* Open tickets with no agent (staff only — assigning is theirs). Opens the
             list's Unassigned view narrowed to open statuses, so the count matches. */}
         {!isCustomer && (
-          <Link to={`/tickets?view=unassigned&status=__open__&${monthRange(month)}`} className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+          <Link to={`/tickets?view=unassigned&status=__open__&${monthRange(month)}`} className={tileCls(TONES.amber)}>
             <div className="text-sm text-muted-foreground">Unassigned</div>
-            <div className="mt-1 text-3xl font-bold text-foreground">{isLoading ? '—' : stats.unassigned.length}</div>
+            <div className={countCls(TONES.amber)}>{isLoading ? '—' : stats.unassigned.length}</div>
           </Link>
         )}
         {!isCustomer && (
-          <Link to="/tickets?view=tasks" className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+          <Link to="/tickets?view=tasks" className={tileCls(TONES.violet)}>
             <div className="text-sm text-muted-foreground">Open tasks</div>
-            <div className="mt-1 text-3xl font-bold text-foreground">{scopedTasks.length}</div>
+            <div className={countCls(TONES.violet)}>{scopedTasks.length}</div>
           </Link>
         )}
-        <Link to="/tickets" className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+        <Link to="/tickets" className={tileCls(TONES.cyan)}>
           <div className="text-sm text-muted-foreground">Due today</div>
-          <div className="mt-1 text-3xl font-bold text-foreground">{isLoading ? '—' : stats.dueToday.length}</div>
+          <div className={countCls(TONES.cyan)}>{isLoading ? '—' : stats.dueToday.length}</div>
         </Link>
-        <Link to="/tickets?view=overdue" className={stats.slaAtRisk.length > 0 ? 'rounded-lg bg-destructive/10 p-4 transition-colors hover:bg-destructive/20' : 'rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted'}>
-          <div className={stats.slaAtRisk.length > 0 ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>SLA at risk</div>
-          <div className={stats.slaAtRisk.length > 0 ? 'mt-1 text-3xl font-bold text-destructive' : 'mt-1 text-3xl font-bold text-foreground'}>
+        <Link to="/tickets?view=overdue" className={tileCls(TONES.red)}>
+          <div className="text-sm text-muted-foreground">SLA at risk</div>
+          <div className={countCls(TONES.red)}>
             {isLoading ? '—' : stats.slaAtRisk.length}
           </div>
         </Link>
-        <div className="rounded-lg bg-muted/50 p-4">
+        <div className={`rounded-lg p-4 ${TONES.teal.tile}`}>
           <div className="text-sm text-muted-foreground">Avg. resolution</div>
-          <div className="mt-1 text-3xl font-bold text-foreground">
+          <div className={countCls(TONES.teal)}>
             {stats.avgResolutionHrs == null ? '—' : `${stats.avgResolutionHrs.toFixed(1)}h`}
           </div>
         </div>
@@ -309,23 +344,27 @@ export default function DashboardPage() {
             className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:[grid-template-columns:repeat(var(--status-tiles),minmax(0,1fr))]"
             style={{ '--status-tiles': statusBreakdown.length + 2 } as CSSProperties}
           >
-            {statusBreakdown.map((s) => (
-              <Link
-                key={s.status}
-                to={`/tickets?status=${encodeURIComponent(s.status)}`}
-                className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted"
-              >
-                <div className="truncate text-sm text-muted-foreground" title={s.status}>{STATUS_LABELS[s.status] ?? s.status}</div>
-                <div className="mt-1 text-3xl font-bold text-foreground">{s.count}</div>
-              </Link>
-            ))}
-            <Link to="/tickets?view=today" className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+            {statusBreakdown.map((s) => {
+              const tone = statusTone(s.status);
+              return (
+                <Link
+                  key={s.status}
+                  to={`/tickets?status=${encodeURIComponent(s.status)}`}
+                  className={tileCls(tone)}
+                >
+                  <div className="truncate text-sm text-muted-foreground" title={s.status}>{STATUS_LABELS[s.status] ?? s.status}</div>
+                  <div className={countCls(tone)}>{s.count}</div>
+                </Link>
+              );
+            })}
+            <Link to="/tickets?view=today" className={tileCls(TONES.indigo)}>
               <div className="truncate text-sm text-muted-foreground">Created today</div>
-              <div className="mt-1 text-3xl font-bold text-foreground">{createdTodayCount}</div>
+              <div className={countCls(TONES.indigo)}>{createdTodayCount}</div>
             </Link>
-            <Link to="/tickets?view=overdue" className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+            {/* Overdue = delayed: orange, like Reopened. */}
+            <Link to="/tickets?view=overdue" className={tileCls(TONES.orange)}>
               <div className="truncate text-sm text-muted-foreground">Overdue</div>
-              <div className="mt-1 text-3xl font-bold text-foreground">{overdueCount}</div>
+              <div className={countCls(TONES.orange)}>{overdueCount}</div>
             </Link>
           </div>
         </div>
@@ -338,14 +377,14 @@ export default function DashboardPage() {
           <div className="mb-2 text-sm font-medium text-muted-foreground">Projects</div>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {[
-              { label: 'Active projects', value: projectSummary.active, tone: 'text-foreground', to: '/projects' },
-              { label: 'On track', value: projectSummary.onTrack, tone: 'text-emerald-600 dark:text-emerald-400', to: '/projects?health=on-track' },
-              { label: 'At risk', value: projectSummary.atRisk, tone: 'text-amber-600 dark:text-amber-400', to: '/projects?health=at-risk' },
-              { label: 'Off track', value: projectSummary.offTrack, tone: 'text-destructive', to: '/projects?health=off-track' },
+              { label: 'Active projects', value: projectSummary.active, tone: TONES.blue, to: '/projects' },
+              { label: 'On track', value: projectSummary.onTrack, tone: TONES.green, to: '/projects?health=on-track' },
+              { label: 'At risk', value: projectSummary.atRisk, tone: TONES.amber, to: '/projects?health=at-risk' },
+              { label: 'Off track', value: projectSummary.offTrack, tone: TONES.red, to: '/projects?health=off-track' },
             ].map((t) => (
-              <Link key={t.label} to={t.to} className="rounded-lg bg-muted/50 p-4 transition-colors hover:bg-muted">
+              <Link key={t.label} to={t.to} className={tileCls(t.tone)}>
                 <div className="truncate text-sm text-muted-foreground">{t.label}</div>
-                <div className={`mt-1 text-3xl font-bold ${t.value ? t.tone : 'text-foreground'}`}>{t.value}</div>
+                <div className={countCls(t.tone)}>{t.value}</div>
               </Link>
             ))}
           </div>

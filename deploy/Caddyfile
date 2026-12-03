@@ -11,6 +11,17 @@
 		reverse_proxy backend:3000
 	}
 
+	# Android app (copied into frontend/public/downloads/ before the web image
+	# is built). No SPA fallback here: a missing APK must 404, not answer with
+	# index.html, and no long cache, so a replaced APK is picked up at once.
+	handle /downloads/* {
+		root * /srv
+		@apk path *.apk
+		header @apk Content-Type application/vnd.android.package-archive
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# Frontend SPA
 	handle {
 		root * /srv

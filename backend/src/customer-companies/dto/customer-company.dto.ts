@@ -1,5 +1,6 @@
 import { IsOptional, IsString, IsInt, IsNumber, Min, Max, IsEmail, IsArray, IsDateString, IsBoolean, MinLength, IsIn } from 'class-validator';
 import { CLIENT_TYPES, type ClientType } from '../client-type';
+import { TICKET_CLOSERS } from '../../tickets/ticket-closers';
 
 // Agreed support-hours pool. Shared by create + update so both validate the same way.
 class SupportHoursFields {
@@ -53,6 +54,8 @@ export class UpdateCompanyDto extends SupportHoursFields {
   // Scope-independent, so it is written here rather than through SetContractDto,
   // whose settings block only runs for a CUSTOMER-scope contract.
   @IsOptional() @IsBoolean() autoAssignTickets?: boolean;
+  // Who may resolve / reject / close this client's tickets; [] = not configured.
+  @IsOptional() @IsArray() @IsIn(TICKET_CLOSERS, { each: true }) ticketClosers?: string[];
   // The client's one account manager (internal staff); null clears it.
   @IsOptional() @IsString() accountManagerId?: string | null;
 }

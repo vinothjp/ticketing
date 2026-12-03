@@ -20,7 +20,7 @@ export class TechAssistanceController {
 
   @Post()
   request(@Param('ticketId') ticketId: string, @Body() dto: RequestTechAssistanceDto, @Request() req: AuthedRequest) {
-    return this.service.request(ticketId, req.user.clientId, dto.category, dto.consultantUserId, req.user);
+    return this.service.request(ticketId, req.user.clientId, dto.category, req.user);
   }
 
   @Patch(':id')

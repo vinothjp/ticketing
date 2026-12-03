@@ -13,6 +13,8 @@ export interface Ownership {
   canReassign: boolean;
   canChangeModule: boolean;
   modules: { id: string; name: string; headName: string | null }[];
+  /** The functional head of the ticket's current product and module, if any. */
+  headId: string | null;
 }
 
 export const useOwnership = (ticketId: string | undefined, isStaff: boolean) =>

@@ -23,6 +23,11 @@ export class MyChangeRequestsController {
     return this.crs.findOneForCustomer(id, req.user);
   }
 
+  @Get(':id/history')
+  history(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.crs.historyForCustomer(id, req.user);
+  }
+
   @Post(':id/approve')
   approve(@Param('id') id: string, @Request() req: AuthedRequest) {
     return this.crs.customerApprove(id, req.user);

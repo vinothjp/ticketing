@@ -11,6 +11,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { FILE_TYPE_OPTIONS } from '../templates/templateMeta';
 import type { KbArticle, KbAttachment } from '../KnowledgeBasePage';
 import { staffLabel } from '@/lib/staffLabel';
+import { Combobox } from '@/components/ui/combobox';
+
+// The typeable dropdowns (module, category, sub-category, owner) show at most
+// this many rows before the list scrolls.
+const LIST_ROWS = 5;
 
 interface PicklistOpt { value: string; label: string; parentValue?: string | null; isActive?: boolean }
 interface UserOption { id: string; username: string; name?: string | null; }
@@ -273,10 +278,9 @@ export default function KbArticleEditorPage() {
           {isEdit && <Field label="Document No."><Input value={documentNumber ?? '—'} readOnly disabled /></Field>}
           <Field label="Version"><Input value={form.versionNumber} onChange={(e) => set({ versionNumber: e.target.value })} placeholder="1.0" /></Field>
           <Field label="Module">
-            <Select value={form.module || undefined} onValueChange={(v) => set({ module: v })}>
-              <SelectTrigger><SelectValue placeholder="Select…" /></SelectTrigger>
-              <SelectContent>{modules.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
-            </Select>
+            <Combobox value={form.module} options={modules.map((m) => ({ value: m.value, label: m.label }))}
+              onChange={(v) => { if (v !== form.module) set({ module: v }); }}
+              placeholder="Select…" maxRows={LIST_ROWS} className="w-full" />
           </Field>
         </div>
         <Field label="Subject"><Input value={form.subject} onChange={(e) => set({ subject: e.target.value })} placeholder="Short summary" /></Field>
@@ -294,16 +298,16 @@ export default function KbArticleEditorPage() {
             </Select>
           </Field>
           <Field label="Category">
-            <Select value={form.category || undefined} onValueChange={(v) => set({ category: v, subCategory: '' })}>
-              <SelectTrigger><SelectValue placeholder="Select…" /></SelectTrigger>
-              <SelectContent>{categories.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
-            </Select>
+            {/* A re-pick of the same category must not clear its sub-category. */}
+            <Combobox value={form.category} options={categories.map((c) => ({ value: c.value, label: c.label }))}
+              onChange={(v) => { if (v !== form.category) set({ category: v, subCategory: '' }); }}
+              placeholder="Select…" maxRows={LIST_ROWS} className="w-full" />
           </Field>
           <Field label="Sub-category">
-            <Select value={form.subCategory || undefined} onValueChange={(v) => set({ subCategory: v })} disabled={!form.category}>
-              <SelectTrigger><SelectValue placeholder={form.category ? 'Select…' : 'Pick a category first'} /></SelectTrigger>
-              <SelectContent>{subOptions.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}</SelectContent>
-            </Select>
+            <Combobox value={form.subCategory} options={subOptions.map((o) => ({ value: o.value, label: o.label }))}
+              onChange={(v) => { if (v !== form.subCategory) set({ subCategory: v }); }}
+              placeholder={form.category ? 'Select…' : 'Pick a category first'} disabled={!form.category}
+              maxRows={LIST_ROWS} className="w-full" />
           </Field>
         </div>
       </Section>
@@ -311,10 +315,9 @@ export default function KbArticleEditorPage() {
       <Section title="Ownership & visibility">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Knowledge owner">
-            <Select value={form.knowledgeOwnerId || undefined} onValueChange={(v) => set({ knowledgeOwnerId: v })}>
-              <SelectTrigger><SelectValue placeholder="Select a user…" /></SelectTrigger>
-              <SelectContent>{users.map((u) => <SelectItem key={u.id} value={u.id}>{staffLabel(u)}</SelectItem>)}</SelectContent>
-            </Select>
+            <Combobox value={form.knowledgeOwnerId} options={users.map((u) => ({ value: u.id, label: staffLabel(u) }))}
+              onChange={(v) => { if (v !== form.knowledgeOwnerId) set({ knowledgeOwnerId: v }); }}
+              placeholder="Select a user…" maxRows={LIST_ROWS} className="w-full" />
           </Field>
           <Field label="Author"><Input value={existing?.createdByName ?? 'You'} readOnly disabled /></Field>
           <Field label="Published date"><Input type="date" value={form.publishedDate} onChange={(e) => set({ publishedDate: e.target.value })} /></Field>

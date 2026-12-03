@@ -20,7 +20,11 @@ export default function BusinessRequirementTab({ cr }: { cr: ChangeRequest }) {
 
   return (
     <div className="space-y-4">
-      <Section title="Business Requirement" cols={1}>
+      <Section title="Business Requirement" cols={1} action={
+        <Button size="sm" disabled={saver.isPending} onClick={() => saver.mutate(form)}>
+          {saver.isPending ? 'Saving...' : 'Save changes'}
+        </Button>
+      }>
         <Field label="Requirement Details">
           <Textarea rows={4} value={form.requirementDetails} onChange={(e) => set({ requirementDetails: e.target.value })} />
         </Field>
@@ -34,12 +38,6 @@ export default function BusinessRequirementTab({ cr }: { cr: ChangeRequest }) {
           <Textarea rows={3} value={form.benefitToCustomer} onChange={(e) => set({ benefitToCustomer: e.target.value })} />
         </Field>
       </Section>
-
-      <div className="flex justify-end">
-        <Button disabled={saver.isPending} onClick={() => saver.mutate(form)}>
-          {saver.isPending ? 'Saving...' : 'Save changes'}
-        </Button>
-      </div>
     </div>
   );
 }

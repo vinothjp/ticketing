@@ -9,6 +9,7 @@ import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Combobox } from '@/components/ui/combobox';
 import DynamicTicketField, { type MergedTemplateField } from './DynamicTicketField';
 import { useDateFormat } from '@/lib/dateFormat';
 
@@ -371,7 +372,10 @@ export default function CreateTicketPage() {
       return ticket;
     },
     onSuccess: (ticket) => {
-      toast.success(`Ticket ${ticket.ticketNumber} created${projectId ? ' and linked to the project' : ''}`);
+      toast.success(
+        `Ticket ${ticket.ticketNumber} created${projectId ? ' and linked to the project' : ''}` +
+          (ticket.crNumber ? ` · registered in Change Management as ${ticket.crNumber}` : ''),
+      );
       if (projectId) navigate(`/projects/${projectId}?tab=tickets`);
       else navigate('/dashboard');
     },
@@ -446,30 +450,39 @@ export default function CreateTicketPage() {
           {!isCustomerSide && companies.length > 0 && (
             <>
               <label className="text-sm font-medium text-muted-foreground">Client</label>
-              {/* No client picked = an internal ticket, raised against our own
-                  catalogue and closed by staff rather than a client's sign-off. */}
-              <Select value={selectedCompanyId || 'none'} onValueChange={(v) => chooseCompany(v === 'none' ? '' : v)}>
-                <SelectTrigger className="w-48"><SelectValue placeholder="Internal ticket" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Internal ticket</SelectItem>
-                  {companies.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              {/* No client picked = an internal ticket, raised against our own catalogue
+                  and closed by staff rather than a client's sign-off. Typeable, 5 rows then
+                  scroll (client request). The combobox emits on every click, the current
+                  value included, and picking a client resets the product: a re-pick is dropped. */}
+              <Combobox
+                value={selectedCompanyId || 'none'}
+                options={[{ value: 'none', label: 'Internal ticket' }, ...companies.map((c) => ({ value: c.id, label: c.name }))]}
+                onChange={(v) => {
+                  if (!v) return;
+                  const id = v === 'none' ? '' : v;
+                  if (id !== selectedCompanyId) chooseCompany(id);
+                }}
+                placeholder="Internal ticket"
+                emptyText="No client matches that"
+                maxRows={5}
+                placement="below"
+                className="w-48"
+              />
             </>
           )}
           <label className="text-sm font-medium text-muted-foreground">Template</label>
-          <Select
-            value={selectedTemplateId ?? undefined}
-            onValueChange={setSelectedTemplateId}
+          {/* Typeable, 5 rows then scroll (client request), for staff and clients alike. */}
+          <Combobox
+            value={selectedTemplateId ?? ''}
+            options={activeTemplates.map((t) => ({ value: t.id, label: t.name }))}
+            onChange={(v) => { if (v && v !== selectedTemplateId) setSelectedTemplateId(v); }}
+            placeholder="Select a template..."
+            emptyText="No template matches that"
             disabled={activeTemplates.length === 0}
-          >
-            <SelectTrigger className="w-56"><SelectValue placeholder="Select a template..." /></SelectTrigger>
-            <SelectContent>
-              {activeTemplates.map((t) => (
-                <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            maxRows={5}
+            placement="below"
+            className="w-56"
+          />
         </div>
       </div>
 

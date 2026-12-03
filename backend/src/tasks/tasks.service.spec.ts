@@ -58,7 +58,11 @@ function build(task: TaskRow, events: EventRow[] = [], worklogHours: number | nu
         { taskId: 'task-1', _sum: { hours: worklogHours } },
       ]),
     },
-    ticket: { findUniqueOrThrow: jest.fn().mockResolvedValue({ clientId: CLIENT_ID }) },
+    ticket: {
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ clientId: CLIENT_ID }),
+      // Read by `ownsTicket` to find the ticket's functional head — none without a product.
+      findUnique: jest.fn().mockResolvedValue({ id: TICKET_ID, clientId: CLIENT_ID, customerCompanyId: null, productId: null, moduleId: null }),
+    },
     // Technical assistance categories off — the ordinary task flow.
     client: { findUnique: jest.fn().mockResolvedValue({ techAssistanceEnabled: false }) },
     // Who holds the ticket, which is what decides whether a viewer reads the
@@ -334,10 +338,10 @@ describe('TasksService — reading tasks', () => {
 
     expect(prisma.ticketTask.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        // Their own tasks, plus those of a category they are the technical consultant of.
+        // Their own tasks, those of a category they lead, and those they raised.
         where: {
           ticketId: TICKET_ID,
-          OR: [{ assigneeUserId: otherAgent.id }, { techAssistance: { consultantUserId: otherAgent.id } }],
+          OR: [{ assigneeUserId: otherAgent.id }, { techAssistance: { consultantUserId: otherAgent.id } }, { createdBy: otherAgent.id }],
         },
       }),
     );

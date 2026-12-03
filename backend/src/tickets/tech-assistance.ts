@@ -34,6 +34,26 @@ export async function categoryLabels(
   return new Map(rows.map((r) => [r.value, r.label || r.value]));
 }
 
+/**
+ * The categories a ticket may ask for: the product's (Products screen), and —
+ * for a client's ticket — only those also ticked for that client on its client
+ * product screen. An internal ticket has no client, so the product's alone.
+ */
+export async function applicableCategories(
+  prisma: PrismaService, clientId: string, t: TicketScope,
+): Promise<string[]> {
+  if (!t.productId) return [];
+  const product = await prisma.product.findFirst({ where: { id: t.productId, clientId }, select: { techCategories: true } });
+  if (!product) return [];
+  if (!t.customerCompanyId) return product.techCategories;
+  const cp = await prisma.customerCompanyProduct.findFirst({
+    where: { customerCompanyId: t.customerCompanyId, productId: t.productId },
+    select: { techCategories: true },
+  });
+  const ticked = new Set(cp?.techCategories ?? []);
+  return product.techCategories.filter((c) => ticked.has(c));
+}
+
 /** Ids → the active internal staff among them, keeping the given order. */
 async function activeStaff(prisma: PrismaService, clientId: string, ids: string[]): Promise<string[]> {
   const unique = [...new Set(ids)];
@@ -93,6 +113,47 @@ export async function functionalTeam(
       });
   ids.push(...catalogue.map((r) => r.userId));
   return activeStaff(prisma, clientId, ids);
+}
+
+/**
+ * The functional head of a ticket — who owns it (client request): the primary
+ * Functional consultant on the client's own product page, on the ticket's
+ * module row (the whole-product row when the product is assigned as a whole).
+ * Deliberately no fallback to the client's default consultants or the Products
+ * screen: with nobody there the ticket is left unassigned for the project
+ * manager. An internal ticket has no client page, so it reads the Products
+ * screen's row the same way. Inactive people are skipped.
+ */
+export async function functionalHead(
+  prisma: PrismaService, clientId: string, t: TicketScope,
+): Promise<string | null> {
+  if (!t.productId) return null;
+  const product = await prisma.product.findFirst({
+    where: { id: t.productId, clientId },
+    select: { consultantMode: true },
+  });
+  if (!product) return null;
+  const moduleId = product.consultantMode === 'MODULES' ? t.moduleId : null;
+  if (product.consultantMode === 'MODULES' && !moduleId) return null;
+  const rows = t.customerCompanyId
+    ? await prisma.customerConsultant.findMany({
+        where: { clientId, customerCompanyId: t.customerCompanyId, productId: t.productId, moduleId, track: 'FUNCTIONAL' },
+        orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+        select: { userId: true },
+      })
+    : moduleId
+      ? await prisma.moduleConsultant.findMany({
+          where: { moduleId, track: 'FUNCTIONAL', module: { productId: t.productId } },
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+          select: { userId: true },
+        })
+      : await prisma.productConsultant.findMany({
+          where: { productId: t.productId, track: 'FUNCTIONAL' },
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+          select: { userId: true },
+        });
+  const [head] = await activeStaff(prisma, clientId, rows.map((r) => r.userId));
+  return head ?? null;
 }
 
 /**
@@ -170,4 +231,72 @@ export async function technicalTaskTeam(
     prisma.moduleConsultant.findMany({ where: { track: 'TECHNICAL', module: { productId: t.productId } }, select: { userId: true } }),
   ]);
   return activeStaff(prisma, clientId, [...team, ...[...clientRows, ...productRows, ...moduleRows].map((r) => r.userId)]);
+}
+
+/**
+ * The ticket's functional authority (client request): whoever holds the ticket
+ * now **and** its functional head. A reassignment hands the work on without
+ * taking the head's rights away — Anita reassigns to Suresh, and both may raise
+ * tasks, judge the functional ones and use the Technical assistance box.
+ */
+export async function isFunctionalOwner(
+  prisma: PrismaService, clientId: string, t: TicketScope & { id: string }, userId: string,
+): Promise<boolean> {
+  const holds = await prisma.ticketTechnician.findFirst({ where: { ticketId: t.id, userId }, select: { id: true } });
+  if (holds) return true;
+  return (await functionalHead(prisma, clientId, t)) === userId;
+}
+
+/** Whether `userId` leads any technical assistance category on this ticket. */
+export async function leadsTicketCategory(prisma: PrismaService, ticketId: string, userId: string): Promise<boolean> {
+  return !!(await prisma.ticketTechAssistance.findFirst({ where: { ticketId, consultantUserId: userId }, select: { id: true } }));
+}
+
+/**
+ * Where `userId` is the functional head, as ticket filters — so the head keeps
+ * seeing a ticket after handing it to someone else (client request). One entry
+ * per client product / module row (or Products-screen row, for internal
+ * tickets) whose head they are, checked with `functionalHead` itself so the
+ * list and the single-ticket read agree.
+ */
+export async function headedScopes(
+  prisma: PrismaService, clientId: string, userId: string,
+): Promise<{ customerCompanyId: string | null; productId: string; moduleId?: string }[]> {
+  const [clientRows, moduleRows, productRows] = await Promise.all([
+    prisma.customerConsultant.findMany({
+      where: { clientId, userId, track: 'FUNCTIONAL', productId: { not: null } },
+      select: { customerCompanyId: true, productId: true, moduleId: true },
+    }),
+    prisma.moduleConsultant.findMany({
+      where: { userId, track: 'FUNCTIONAL', module: { product: { clientId, consultantMode: 'MODULES' } } },
+      select: { moduleId: true, module: { select: { productId: true } } },
+    }),
+    prisma.productConsultant.findMany({
+      where: { userId, track: 'FUNCTIONAL', product: { clientId, consultantMode: 'PRODUCT' } },
+      select: { productId: true },
+    }),
+  ]);
+  const candidates = new Map<string, { customerCompanyId: string | null; productId: string; moduleId: string | null }>();
+  const add = (customerCompanyId: string | null, productId: string, moduleId: string | null) =>
+    candidates.set(`${customerCompanyId}|${productId}|${moduleId}`, { customerCompanyId, productId, moduleId });
+  const modes = new Map(
+    (await prisma.product.findMany({
+      where: { clientId, id: { in: [...new Set(clientRows.map((r) => r.productId!))] } },
+      select: { id: true, consultantMode: true },
+    })).map((p) => [p.id, p.consultantMode]),
+  );
+  for (const r of clientRows) {
+    if (!r.productId || !modes.has(r.productId)) continue;
+    const byModule = modes.get(r.productId) === 'MODULES';
+    // Only the row shape the product's mode reads counts.
+    if (byModule ? r.moduleId : !r.moduleId) add(r.customerCompanyId, r.productId, r.moduleId);
+  }
+  for (const r of moduleRows) add(null, r.module.productId, r.moduleId);
+  for (const r of productRows) add(null, r.productId, null);
+  const heads = await Promise.all(
+    [...candidates.values()].map(async (c) => ((await functionalHead(prisma, clientId, c)) === userId ? c : null)),
+  );
+  return heads
+    .filter((c): c is NonNullable<typeof c> => !!c)
+    .map((c) => ({ customerCompanyId: c.customerCompanyId, productId: c.productId, ...(c.moduleId ? { moduleId: c.moduleId } : {}) }));
 }

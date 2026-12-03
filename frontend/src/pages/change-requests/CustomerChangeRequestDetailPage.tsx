@@ -1,42 +1,62 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
+import {
+  ArrowLeft, Check, CheckCircle2, Circle, FilePlus2, Flag, Pencil, Send, ShieldCheck, ShieldX, Workflow, XCircle,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
+import { useDateFormat } from '@/lib/dateFormat';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { CHANGE_STAGES, stageIndex } from './changeRequestMeta';
 
-// Only the fields a customer needs to make an approval decision (no internal
-// development/testing/transport detail).
+// What the server returns to a customer (CUSTOMER_SELECT, cr-activity.ts): the
+// fields of the New Change Request form — the same ones a Change Request ticket
+// asks — and where the change stands. Nothing internal is sent.
 interface CR {
   id: string;
   crNumber: string;
   title: string;
   description?: string | null;
   priority?: string | null;
+  changeType?: string | null;
+  changeGroup?: string | null;
   crType?: string | null;
-  crCategory?: string | null;
+  projectName?: string | null;
   moduleName?: string | null;
-  featureName?: string | null;
-  requirementDetails?: string | null;
   objective?: string | null;
   reasonForCr?: string | null;
   benefitToCustomer?: string | null;
-  estimatedHours?: number | string | null;
-  complexity?: string | null;
-  crStartDate?: string | null;
-  crEndDate?: string | null;
-  targetReleaseDate?: string | null;
-  expectedGoLiveDate?: string | null;
-  createdByName?: string | null;
+  stage?: string | null;
   approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
   approvalReason?: string | null;
 }
 
-const fmtDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
+interface HistoryEntry {
+  id: string;
+  type: string;
+  summary: string;
+  actorName?: string | null;
+  createdAt: string;
+}
+
+const HISTORY_ICON: Record<string, typeof Circle> = {
+  CREATED: FilePlus2,
+  SENT_FOR_APPROVAL: Send,
+  CUSTOMER_APPROVED: CheckCircle2,
+  CUSTOMER_REJECTED: XCircle,
+  STAGE_CHANGED: Workflow,
+  STATUS_CHANGED: Flag,
+  UPDATED: Pencil,
+  CAB_APPROVED: ShieldCheck,
+  CAB_REJECTED: ShieldX,
+  TICKET_APPROVED: CheckCircle2,
+  TICKET_REJECTED: XCircle,
+};
+
 const badge = (s: string) =>
   s === 'PENDING' ? { label: 'Awaiting your approval', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
   : s === 'APPROVED' ? { label: 'Approved', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30' }
@@ -52,6 +72,42 @@ function Row({ label, value }: { label: string; value?: string | number | null }
   );
 }
 
+/** Where the change is in the fixed eight-stage pipeline. */
+function StageBar({ stage }: { stage?: string | null }) {
+  const current = Math.max(0, stageIndex(stage));
+  return (
+    <Card className="mb-4">
+      <CardContent className="py-4">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <div className="text-sm">
+            <span className="text-muted-foreground">Current stage: </span>
+            <span className="font-semibold text-foreground">{CHANGE_STAGES[current]}</span>
+          </div>
+          <span className="text-xs text-muted-foreground">Stage {current + 1} of {CHANGE_STAGES.length}</span>
+        </div>
+        <ol className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+          {CHANGE_STAGES.map((s, i) => {
+            const done = i < current;
+            const now = i === current;
+            return (
+              <li key={s} className="min-w-0">
+                <div className={`h-1.5 rounded-full ${done || now ? 'bg-primary' : 'bg-muted'}`} />
+                <div
+                  className={`mt-1.5 flex items-center gap-1 truncate text-[11px] ${now ? 'font-semibold text-foreground' : done ? 'text-foreground' : 'text-muted-foreground'}`}
+                  title={s}
+                >
+                  {done && <Check className="size-3 shrink-0 text-primary" />}
+                  <span className="truncate">{s}</span>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function CustomerChangeRequestDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -64,6 +120,12 @@ export default function CustomerChangeRequestDetailPage() {
     queryFn: async () => (await api.get(`/api/my-change-requests/${id}`)).data,
     enabled: !!id,
   });
+  const { data: history = [] } = useQuery<HistoryEntry[]>({
+    queryKey: ['my-change-requests', id, 'history'],
+    queryFn: async () => (await api.get(`/api/my-change-requests/${id}/history`)).data,
+    enabled: !!id,
+  });
+  const { fmtDateTime } = useDateFormat();
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['my-change-requests'] });
     qc.invalidateQueries({ queryKey: ['notifications'] });
@@ -108,16 +170,18 @@ export default function CustomerChangeRequestDetailPage() {
         </div>
       )}
 
+      <StageBar stage={cr.stage} />
+
       <div className="space-y-4">
         <Card>
           <CardHeader><CardTitle className="text-sm">Overview</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 gap-4 pb-5 sm:grid-cols-3">
             <Row label="Priority" value={cr.priority} />
-            <Row label="Type" value={cr.crType} />
-            <Row label="Category" value={cr.crCategory} />
-            <Row label="Module" value={cr.moduleName} />
-            <Row label="Feature" value={cr.featureName} />
-            <Row label="Raised by" value={cr.createdByName} />
+            <Row label="Change type" value={cr.changeType} />
+            <Row label="Change group" value={cr.changeGroup} />
+            <Row label="CR type" value={cr.crType} />
+            {cr.projectName && <Row label="Project" value={cr.projectName} />}
+            {cr.moduleName && <Row label="Module" value={cr.moduleName} />}
             <div className="sm:col-span-3"><Row label="Description" value={cr.description} /></div>
           </CardContent>
         </Card>
@@ -125,23 +189,37 @@ export default function CustomerChangeRequestDetailPage() {
         <Card>
           <CardHeader><CardTitle className="text-sm">Business need</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 gap-4 pb-5 sm:grid-cols-2">
-            <Row label="Requirement details" value={cr.requirementDetails} />
             <Row label="Objective" value={cr.objective} />
             <Row label="Reason for the change" value={cr.reasonForCr} />
-            <Row label="Benefit to you" value={cr.benefitToCustomer} />
+            <div className="sm:col-span-2"><Row label="Benefit to you" value={cr.benefitToCustomer} /></div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader><CardTitle className="text-sm">Effort &amp; schedule</CardTitle></CardHeader>
-          <CardContent className="grid grid-cols-1 gap-4 pb-5 sm:grid-cols-3">
-            <Row label="Estimated hours" value={cr.estimatedHours ?? undefined} />
-            <Row label="Complexity" value={cr.complexity} />
-            <div className="hidden sm:block" />
-            <Row label="Start date" value={fmtDate(cr.crStartDate)} />
-            <Row label="End date" value={fmtDate(cr.crEndDate)} />
-            <Row label="Target release" value={fmtDate(cr.targetReleaseDate)} />
-            <Row label="Expected go-live" value={fmtDate(cr.expectedGoLiveDate)} />
+          <CardHeader><CardTitle className="text-sm">Audit history</CardTitle></CardHeader>
+          <CardContent className="pb-5">
+            {history.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No history yet.</p>
+            ) : (
+              <ol className="space-y-3">
+                {history.map((h) => {
+                  const Icon = HISTORY_ICON[h.type] ?? Circle;
+                  return (
+                    <li key={h.id} className="flex gap-3">
+                      <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                        <Icon className="size-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm text-foreground">{h.summary}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {h.actorName ? `${h.actorName} · ` : ''}{fmtDateTime(h.createdAt)}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
           </CardContent>
         </Card>
       </div>

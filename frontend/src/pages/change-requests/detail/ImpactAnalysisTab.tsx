@@ -52,7 +52,11 @@ export default function ImpactAnalysisTab({ cr }: { cr: ChangeRequest }) {
 
   return (
     <div className="space-y-4">
-      <Section title="Impact Analysis">
+      <Section title="Impact Analysis" action={
+        <Button size="sm" disabled={saver.isPending} onClick={save}>
+          {saver.isPending ? 'Saving...' : 'Save changes'}
+        </Button>
+      }>
         <Field label="Affected Module"><EntitySelect source="module" value={form.affectedModule} onChange={(v) => set({ affectedModule: v })} /></Field>
         <Field label="Complexity"><OptionSelect listKey="complexity" value={form.complexity} onChange={(v) => set({ complexity: v })} /></Field>
         <Field label="Estimated Hours">
@@ -69,12 +73,6 @@ export default function ImpactAnalysisTab({ cr }: { cr: ChangeRequest }) {
         {area('Performance', 'performance')}
         {area('Risk', 'risk')}
       </Section>
-
-      <div className="flex justify-end">
-        <Button disabled={saver.isPending} onClick={save}>
-          {saver.isPending ? 'Saving...' : 'Save changes'}
-        </Button>
-      </div>
     </div>
   );
 }

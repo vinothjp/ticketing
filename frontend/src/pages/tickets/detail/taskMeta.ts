@@ -7,14 +7,17 @@
 export const TASK_STATUSES = [
   { value: 'OPEN', label: 'Open' },
   { value: 'IN_PROGRESS', label: 'In progress' },
+  // A technical task's consultant has finished; the lead completes it.
+  { value: 'RESOLVED', label: 'Resolved' },
   { value: 'DONE', label: 'Completed' },
   { value: 'CANCELLED', label: 'Cancelled' },
   // The assignee could not finish it; the head decides.
   { value: 'UNRESOLVED', label: 'Not resolved' },
   // The head's verdict — settled, and kept against the assignee.
-  { value: 'NOT_COMPLETED', label: 'Not completed' },
+  { value: 'NOT_COMPLETED', label: 'Unable to complete' },
 ] as const;
 
+export const RESOLVED_TASK_STATUS = 'RESOLVED';
 export const UNRESOLVED_TASK_STATUS = 'UNRESOLVED';
 export const NOT_COMPLETED_TASK_STATUS = 'NOT_COMPLETED';
 export const isUnfinishedTask = (status?: string | null) =>
@@ -24,12 +27,20 @@ export const isUnfinishedTask = (status?: string | null) =>
  * The statuses a viewer may move this task to (the current one included, so the
  * control can show it). `track` = the assignee or an Admin; `head` = the
  * ticket's consultant, the category's technical consultant or an Admin;
- * `reopen` = who may pull a settled task back. Mirrors `TasksService.update`.
+ * `reopen` = who may pull a settled task back; `technical` = a technical
+ * assistance task (only those offer Resolved); `complete` = who may mark it
+ * Completed — on a technical task only its category's lead (or an Admin).
+ * Mirrors `TasksService.update`.
  */
 export const taskStatusChoices = (
-  status: string, rights: { track: boolean; head: boolean; reopen: boolean },
+  status: string, rights: { track: boolean; head: boolean; reopen: boolean; complete?: boolean; technical?: boolean },
 ) => TASK_STATUSES.filter(({ value }) => {
   if (value === status) return true;
+  if (value === 'DONE' && rights.complete === false) return false;
+  // Resolved is a technical task's consultant saying it is finished — never a reopen target.
+  if (value === RESOLVED_TASK_STATUS) {
+    return !!rights.technical && rights.track && status !== 'DONE' && status !== NOT_COMPLETED_TASK_STATUS;
+  }
   if (value === NOT_COMPLETED_TASK_STATUS) return rights.head;
   if (status === 'DONE' || status === NOT_COMPLETED_TASK_STATUS) {
     return rights.reopen && value !== UNRESOLVED_TASK_STATUS;
@@ -79,6 +90,7 @@ export const hrs = (n: number) => `${Number(Math.max(0, Number(n) || 0).toFixed(
 export const taskStatusPill = (status?: string | null) =>
   status === 'DONE' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
   : status === 'IN_PROGRESS' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
+  : status === 'RESOLVED' ? 'bg-violet-100 text-violet-800 dark:bg-violet-950/40 dark:text-violet-300'
   : status === 'CANCELLED' ? 'bg-muted text-muted-foreground line-through'
   : status === 'UNRESOLVED' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
   : status === 'NOT_COMPLETED' ? 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300'
@@ -94,3 +106,18 @@ export const taskCode = (task: { taskNumber?: number | null; id: string }) =>
   task.taskNumber != null
     ? `T-${String(task.taskNumber).padStart(3, '0')}`
     : `T-${task.id.slice(0, 6)}`;
+
+/**
+ * Why a task was not finished: the `taskNotFinishedReason` option list. The
+ * seeded values (mirroring `backend/src/tasks/task-status.ts`) stand in until
+ * the list has any.
+ */
+export const NOT_FINISHED_REASON_LIST = 'taskNotFinishedReason';
+export const DEFAULT_NOT_FINISHED_REASONS = [
+  'Needs more information from the client',
+  'Outside my skill area',
+  'Waiting on another team',
+  'System access or environment issue',
+  'Not enough time',
+  'Other',
+];

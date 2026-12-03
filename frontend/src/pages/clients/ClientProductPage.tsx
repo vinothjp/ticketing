@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, ShieldCheck, Wrench, Clock, MapPin, RefreshCw, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, ShieldCheck, Wrench, Clock, MapPin, RefreshCw, Trash2, Users, Info } from 'lucide-react';
 import { isServicesOnly, clientTypeLabel } from '@/lib/clientType';
 import api from '../../lib/api';
 import { Button } from '@/components/ui/button';
@@ -48,6 +48,8 @@ interface Purchased {
   // Modules switched off for this client (the switch in the consultant grid);
   // with every one off the product itself is inactive for them.
   inactiveModuleIds: string[]; activeForClient: boolean;
+  /** Technical assistance categories ticked for this client — only these reach its tickets. */
+  techCategories?: string[];
   // The one project manager for this product at this client (stored as productManagerId).
   productManagerId: string | null; productManagerName: string | null;
   // How the client runs the product — offered for S/4HANA only.
@@ -366,6 +368,12 @@ export default function ClientProductPage() {
               <ContractServicesConfig value={services} readOnly={!isAdmin}
                 onChange={(patch) => setServices((s) => ({ ...s, ...patch }))} />
             </div>
+            {/* The same Save as the Terms card (client request) — this card saves with it. */}
+            {isAdmin && (
+              <div className="mt-auto flex justify-end pt-2">
+                <Button size="sm" onClick={saveTerms}>Save terms</Button>
+              </div>
+            )}
           </section>
         </div>
       </div>
@@ -374,38 +382,50 @@ export default function ClientProductPage() {
       {/* Consultants — full-width grid of Module × Technical / Functional / Others */}
       <section className={customerScoped ? 'space-y-3' : 'mt-8 space-y-3'}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground"><Users className="size-4" /> Consultants for this product</h2>
+          <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground">
+            <Users className="size-4" /> Consultants for this product
+            {/* The how-to lives in a hover hint beside the title (client request). */}
+            <span className="cursor-help text-muted-foreground" title="Route this client's tickets per module and track. Type a name to assign. Empty cells fall back to the module's default routing. The switch beside a module makes it active or inactive for this client — an inactive module can't be picked on their new tickets.">
+              <Info className="size-4" />
+            </span>
+          </h2>
           {isAdmin && <ConsultantSaveBar draft={team} />}
         </div>
-        <p className="text-sm text-muted-foreground">Route this client's tickets per module and track. Type a name to assign. Empty cells fall back to the module's default routing. The switch beside a module makes it active or inactive for this client — an inactive module can't be picked on their new tickets.</p>
         {/* Rows follow the product's "Assign consultants" mode: one per module, or a
             single whole-product row (client request — never both). */}
         <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={team.consultants} staff={productAgents} onAdd={team.onAdd} onRemove={team.onRemove} onPrimary={team.onPrimary} readOnly={!isAdmin}
-          inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive} />
+          inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive}
+          // The row's primary Functional consultant takes its tickets — say so on hover.
+          headOf={techOn ? (moduleName) => `Functional head of ${[cat?.name, moduleName].filter(Boolean).join(' ')}` : undefined} />
       </section>
 
       {techOn && (
         <section className="mt-8 space-y-3">
-          <h2 className="text-base font-semibold text-foreground">Technical consultants</h2>
-          <p className="text-sm text-muted-foreground">
-            For the whole product, whatever its modules. A category left empty uses the product’s own technical consultants.
-          </p>
+          <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground">
+            Technical assistance categories
+            <span className="cursor-help text-muted-foreground" title="Tick the categories this client gets — only those are offered on their tickets. For the whole product, whatever its modules. A ticked category left empty uses the product’s own technical consultants.">
+              <Info className="size-4" />
+            </span>
+          </h2>
           <TechConsultantsEditor
+            selectable
+            offLabel="Not offered to this client"
             categories={techCategories.filter((c) => cat?.techCategories?.includes(c.value))}
-            saved={techRows
-              .filter((r) => r.productId === cp.productId)
-              .reduce<TechAssignment[]>((list, r) => {
-                const found = list.find((a) => a.category === r.category);
-                if (found) found.userIds.push(r.userId);
-                else list.push({ category: r.category, userIds: [r.userId] });
-                return list;
-              }, [])}
+            saved={(cp.techCategories ?? [])
+              .filter((category) => cat?.techCategories?.includes(category))
+              .map<TechAssignment>((category) => ({
+                category,
+                userIds: techRows.filter((r) => r.productId === cp.productId && r.category === category).map((r) => r.userId),
+              }))}
             staff={staff}
             readOnly={!isAdmin}
             emptyHint="No technical assistance category applies to this product — set them on the product screen."
             onSave={async (next) => {
               await api.put(`/api/customer-companies/${companyId}/tech-consultants`, { productId: cp.productId, categories: next });
-              await qc.invalidateQueries({ queryKey: ['client-tech-consultants', companyId] });
+              await Promise.all([
+                qc.invalidateQueries({ queryKey: ['client-tech-consultants', companyId] }),
+                qc.invalidateQueries({ queryKey: ['client-products', companyId] }),
+              ]);
             }}
           />
         </section>

@@ -6,6 +6,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChangeRequestDto, UpdateChangeRequestDto } from './dto/change-request.dto';
 import { CHANGE_STAGES, CAB_STAGE, CAB_TYPES, stageIndex } from './change-stage';
 import { assertCrWithinContract } from './cr-limits';
+import { changedCustomerFields, CUSTOMER_SELECT, logCrActivity } from './cr-activity';
 
 type Actor = { id: string; username?: string; roles?: string[] };
 type CustomerActor = { id: string; clientId: string; customerCompanyId: string };
@@ -88,6 +89,10 @@ export class ChangeRequestsService {
       clientId, type: 'CR_APPROVAL', title: 'Change request needs your approval',
       body: `${cr.crNumber} — ${cr.title}`,
     });
+    await logCrActivity(this.prisma, {
+      clientId, changeRequestId: id, actorUserId: actor.id, type: 'SENT_FOR_APPROVAL',
+      summary: cr.approvalStatus === 'REJECTED' ? 'Sent again for customer approval' : 'Sent for customer approval',
+    });
     return updated;
   }
 
@@ -95,6 +100,7 @@ export class ChangeRequestsService {
   listForCustomer(clientId: string, customerCompanyId: string) {
     return this.prisma.changeRequest.findMany({
       where: { clientId, customerCompanyId, approvalStatus: { in: ['PENDING', 'APPROVED', 'REJECTED'] } },
+      select: CUSTOMER_SELECT,
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -108,7 +114,18 @@ export class ChangeRequestsService {
   }
 
   async findOneForCustomer(id: string, actor: CustomerActor) {
-    return this.findOwnedByCustomer(id, actor);
+    await this.findOwnedByCustomer(id, actor);
+    return this.prisma.changeRequest.findUnique({ where: { id }, select: CUSTOMER_SELECT });
+  }
+
+  /** The CR's audit history, oldest first, for the customer it was sent to. */
+  async historyForCustomer(id: string, actor: CustomerActor) {
+    await this.findOwnedByCustomer(id, actor);
+    return this.prisma.changeRequestActivity.findMany({
+      where: { changeRequestId: id },
+      select: { id: true, type: true, summary: true, actorName: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 
   async customerApprove(id: string, actor: CustomerActor) {
@@ -120,6 +137,9 @@ export class ChangeRequestsService {
       where: { id }, data: { approvalStatus: 'APPROVED', status: 'Approved', decidedById: actor.id, decidedAt: new Date() },
     });
     await this.notifyDecision(cr, 'approved');
+    await logCrActivity(this.prisma, {
+      clientId: actor.clientId, changeRequestId: id, actorUserId: actor.id, type: 'CUSTOMER_APPROVED', summary: 'Approved by the customer',
+    });
     return updated;
   }
 
@@ -132,6 +152,10 @@ export class ChangeRequestsService {
       where: { id }, data: { approvalStatus: 'REJECTED', approvalReason: reason, decidedById: actor.id, decidedAt: new Date() },
     });
     await this.notifyDecision(cr, 'rejected', reason);
+    await logCrActivity(this.prisma, {
+      clientId: actor.clientId, changeRequestId: id, actorUserId: actor.id, type: 'CUSTOMER_REJECTED',
+      summary: `Rejected by the customer: ${reason}`,
+    });
     return updated;
   }
 
@@ -187,7 +211,7 @@ export class ChangeRequestsService {
     }, { createdAt: new Date() });
 
     const createdByName = await this.actorName(actor);
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const client = await tx.client.update({
         where: { id: clientId },
         data: { crSequence: { increment: 1 } },
@@ -245,6 +269,10 @@ export class ChangeRequestsService {
         },
       });
     });
+    await logCrActivity(this.prisma, {
+      clientId, changeRequestId: created.id, actorUserId: actor.id, type: 'CREATED', summary: 'Change request created',
+    });
+    return created;
   }
 
   async update(id: string, dto: UpdateChangeRequestDto, clientId: string, actor: Actor) {
@@ -408,7 +436,22 @@ export class ChangeRequestsService {
     if (has('deploymentDate')) data.deploymentDate = toDate(dto.deploymentDate);
     if (has('supportWindow')) data.supportWindow = trimOrNull(dto.supportWindow);
 
-    return this.prisma.changeRequest.update({ where: { id }, data });
+    const updated = await this.prisma.changeRequest.update({ where: { id }, data });
+    // History: a status move, and edits to the fields the customer sees.
+    if (updated.status !== cr.status) {
+      await logCrActivity(this.prisma, {
+        clientId, changeRequestId: id, actorUserId: actor.id, type: 'STATUS_CHANGED',
+        summary: `Status changed from ${cr.status} to ${updated.status}`, meta: { from: cr.status, to: updated.status },
+      });
+    }
+    const edited = changedCustomerFields(cr, updated);
+    if (edited.length) {
+      await logCrActivity(this.prisma, {
+        clientId, changeRequestId: id, actorUserId: actor.id, type: 'UPDATED',
+        summary: `Updated ${edited.join(', ')}`, meta: { fields: edited },
+      });
+    }
+    return updated;
   }
 
   // ---- Stage pipeline (sequential, no jumping) ----------------------------
@@ -435,9 +478,14 @@ export class ChangeRequestsService {
     if (cr.stage === CAB_STAGE && this.cabRequired(cr) && cr.cabApprovalStatus !== 'APPROVED') {
       throw new BadRequestException('CAB approval is required before leaving the CAB Evaluation stage');
     }
-    return this.prisma.changeRequest.update({
+    const updated = await this.prisma.changeRequest.update({
       where: { id }, data: { stage: targetStage, updatedBy: actor.id },
     });
+    await logCrActivity(this.prisma, {
+      clientId, changeRequestId: id, actorUserId: actor.id, type: 'STAGE_CHANGED',
+      summary: `Moved from ${cr.stage} to ${targetStage}`, meta: { from: cr.stage, to: targetStage },
+    });
+    return updated;
   }
 
   // ---- CAB (Change Approval Board) sign-off -------------------------------
@@ -477,6 +525,11 @@ export class ChangeRequestsService {
         body: `${cr.crNumber} — ${cr.title}${reason ? ` · ${reason}` : ''}`,
       });
     }
+    // The board is internal: the history says how it decided, never its reason.
+    await logCrActivity(this.prisma, {
+      clientId, changeRequestId: id, actorUserId: actor.id, type: decision === 'APPROVED' ? 'CAB_APPROVED' : 'CAB_REJECTED',
+      summary: decision === 'APPROVED' ? 'Approved by the Change Approval Board' : 'Rejected by the Change Approval Board',
+    });
     return updated;
   }
 }

@@ -7,9 +7,9 @@ import api from '../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Combobox } from '@/components/ui/combobox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { OptionSelect, EntitySelect } from './OptionSelect';
+import { OptionSelect, EntitySelect, CR_LIST_ROWS } from './OptionSelect';
 
 const emptyDraft = {
   changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '',
@@ -112,18 +112,17 @@ export default function ChangeRequestCreatePage() {
           {!internal && (
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Customer name <Req /></label>
-              <Select
+              <Combobox
                 value={draft.customerCompanyId}
-                onValueChange={(v) => {
+                options={companies.map((c) => ({ value: c.id, label: c.name }))}
+                onChange={(v) => {
                   const co = companies.find((c) => c.id === v);
                   setDraft((d) => ({ ...d, customerCompanyId: v, customer: co?.name ?? '' }));
                 }}
-              >
-                <SelectTrigger><SelectValue placeholder="Select the customer to send this to" /></SelectTrigger>
-                <SelectContent>
-                  {companies.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+                placeholder="Select the customer to send this to"
+                maxRows={CR_LIST_ROWS}
+                className="w-full"
+              />
             </div>
           )}
           <div className="space-y-1.5">

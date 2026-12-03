@@ -35,3 +35,6 @@ coverage/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Android app build — copied in at deploy, never committed (30 MB)
+frontend/public/downloads/*.apk

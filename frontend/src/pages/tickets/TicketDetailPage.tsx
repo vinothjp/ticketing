@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
+import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { ticketSourceLabel } from '@/lib/ticketSource';
@@ -24,6 +24,7 @@ import { useWorklogInvalidate } from './detail/ticketQueries';
 import ReopenControl from './detail/ReopenControl';
 import TasksTab from './detail/TasksTab';
 import ChangeModuleControl, { useOwnership } from './detail/ChangeModuleControl';
+import { TechAssistanceField, useTechAssistance } from './detail/TechAssistancePanel';
 import CommentsTab from './detail/CommentsTab';
 import ApprovalsTab from './detail/ApprovalsTab';
 import ConversationTab from './detail/ConversationTab';
@@ -102,12 +103,16 @@ interface TicketDetail {
   // worklog or task endpoints — still sees the time charged to their contract.
   totalHoursSpent?: number;
   openTaskCount?: number;
+  /** Whether this viewer may move the ticket to Resolved / Rejected / Duplicate / Closed (the client's configured closers). */
+  mayFinish?: boolean;
+  finishMessage?: string | null;
   /** Technical assistance categories not yet marked completed — they block a resolve. */
-  openTechAssistanceCount?: number;
   // Approval bars: who raised a held ticket, and who refused it.
   createdBy?: string | null;
   raisedByName?: string | null;
   raisedByCustomer?: boolean;
+  /** The CR this ticket was registered as in Change Management (staff only). */
+  linkedChangeRequest?: { id: string; crNumber: string } | null;
   rejectedByName?: string | null;
   rejectedAt?: string | null;
   createdAt: string;
@@ -131,6 +136,9 @@ interface SupportHours {
 }
 interface PicklistOption { value: string; label: string; }
 interface UserOption { id: string; username: string; name?: string | null; }
+
+/** Status meanings only the client's configured closers may move a ticket to (backend `FINISHING_STATUS_LABELS`). */
+const FINISHING_MEANINGS = ['resolved', 'rejected', 'duplicate', 'closed'];
 
 const OMIT_FROM_TEMPLATE_FIELDS = new Set([
   'subject', 'description', 'attachments', 'templateName', 'createdDate', 'closedDate', 'ticketStatus', 'sla',
@@ -244,9 +252,10 @@ export default function TicketDetailPage() {
   // task endpoints, so the figures are there for a customer too.
   const loggedHours = ticket?.totalHoursSpent ?? 0;
   const openTasks = ticket?.openTaskCount ?? 0;
-  const openAssistance = ticket?.openTechAssistanceCount ?? 0;
   // Technical assistance categories on: who may reassign, and the module hand-over.
   const { data: ownership } = useOwnership(id, isStaff);
+  // The Details tab's technical assistance categories (staff only, like tasks).
+  const { data: tech } = useTechAssistance(id ?? '', isStaff);
 
   // A refused sign-off doesn't only land the agent on Tasks — it flags the rows
   // that are in the way. A bumped nonce rather than a boolean, so a second
@@ -386,7 +395,9 @@ export default function TicketDetailPage() {
     // A step that failed leaves the earlier ones saved: the refetch below drops
     // those from the draft (they now equal the stored values) and keeps the rest.
     onError: (e: any) => toast.error(e.response?.data?.message || e.message || 'Error saving ticket'),
-    onSettled: () => { invalidateTicket(); invalidateWorklogs(); },
+    onSettled: () => {
+      invalidateTicket(); invalidateWorklogs();
+    },
   });
 
   // The Resolution tab's Resolve: books the round's entry (when given) and
@@ -415,7 +426,12 @@ export default function TicketDetailPage() {
   };
   const approveMutation = useMutation({
     mutationFn: () => api.post(`/api/tickets/${id}/approve`),
-    onSuccess: () => { invalidateTicket(); toast.success('Ticket approved'); },
+    // A Change Request ticket is resolved by its approval — its work goes on in
+    // Change Management (the response's resolvedAt says which kind this was).
+    onSuccess: (res) => {
+      invalidateTicket();
+      toast.success(res.data?.resolvedAt ? 'Change request approved — ticket resolved, work continues in Change Management' : 'Ticket approved');
+    },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error approving ticket'),
   });
   const rejectMutation = useMutation({
@@ -913,12 +929,21 @@ export default function TicketDetailPage() {
                     <div className="flex size-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
                       {requesterLabel.slice(0, 2).toUpperCase()}
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-sm font-medium text-foreground">{requesterLabel}</div>
                       <div className="text-xs text-muted-foreground">
                         {ticket.department ? `${ticket.department} · ` : ''}{fmtDateTime(ticket.createdAt)}
                       </div>
                     </div>
+                    {isStaff && ticket.linkedChangeRequest && (
+                      <Button asChild variant="outline" size="sm" className="ml-auto shrink-0">
+                        <Link to={`/change-requests/${ticket.linkedChangeRequest.id}`} title="Open this ticket's change request in Change Management">
+                          <ExternalLink className="size-3.5" />
+                          Open in Change Management
+                          <span className="text-muted-foreground">· {ticket.linkedChangeRequest.crNumber}</span>
+                        </Link>
+                      </Button>
+                    )}
                   </div>
                   <div className="rounded-lg bg-muted p-3 text-sm whitespace-pre-wrap text-foreground">
                     {ticket.description}
@@ -983,20 +1008,27 @@ export default function TicketDetailPage() {
                         )}
                       </>
                     )}
+                    {/* Beside Module: clicking it opens the categories in a dialog. */}
+                    {isStaff && tech && (
+                      <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} />
+                    )}
 
-                    {/* The template, then the values captured for its own fields. */}
-                    <div className="sm:col-start-1">
-                      <div className="mb-1 text-xs text-muted-foreground">Template</div>
-                      <div className="text-sm text-foreground">{ticket.template.name}</div>
-                    </div>
-                    {templateFieldRows.map(({ field, value }) => (
-                      <div key={field.fieldKey}>
+                    {/* The values captured for the template's own fields, on a row of their own.
+                        The template's name is not repeated here (client request) — the side panel shows it. */}
+                    {templateFieldRows.map(({ field, value }, i) => (
+                      <div key={field.fieldKey} className={i === 0 ? 'sm:col-start-1' : undefined}>
                         <div className="mb-1 text-xs text-muted-foreground">{field.label}</div>
                         <div className="text-sm text-foreground">{value}</div>
                       </div>
                     ))}
 
-                    <div className="sm:col-start-1">
+                    <div
+                      className="sm:col-start-1"
+                      // Hovering the agent says when they are this product and module's functional head.
+                      title={isStaff && ownership?.headId && ownership.headId === (draft.agentId ?? ticket.technicians[0]?.user.id)
+                        ? `Functional head of ${[ticket.productName, ticket.moduleName].filter(Boolean).join(' ')}`
+                        : undefined}
+                    >
                       <div className="mb-1 text-xs text-muted-foreground">Assigned agent</div>
                       {isStaff ? (
                         // A ticket has at most one agent. Selecting a name (re)assigns; "Unassigned" clears it.
@@ -1100,12 +1132,18 @@ export default function TicketDetailPage() {
                 readOnly={!isStaff}
                 loggedHours={loggedHours}
                 openTasks={openTasks}
-                openAssistance={openAssistance}
                 onViewTasks={sendToOpenTasks}
                 closed={statusMeaning === 'closed'}
                 draft={resolveDraft}
                 onDraft={setResolveDraft}
-                onResolve={(resolution, log) => resolveMutation.mutateAsync({ resolution, log })}
+                onResolve={(resolution, log) => {
+                  // Checked before anything is booked — the Resolve button logs the time first.
+                  if (ticket.mayFinish === false) {
+                    toast.error(ticket.finishMessage || 'You are not authorised to resolve this ticket');
+                    return Promise.reject(new Error('not authorised'));
+                  }
+                  return resolveMutation.mutateAsync({ resolution, log });
+                }}
                 resolving={resolveMutation.isPending}
               />
             </TabsContent>
@@ -1207,15 +1245,15 @@ export default function TicketDetailPage() {
                         // recording.
                         const meaning = statusMeaningOf(v);
                         const signingOff = meaning === 'resolved' || meaning === 'closed';
+                        // Who may finish this client's tickets is set on the client screen.
+                        if (FINISHING_MEANINGS.includes(meaning) && ticket.mayFinish === false) {
+                          toast.error(ticket.finishMessage || 'You are not authorised to finish this ticket');
+                          return;
+                        }
                         if (signingOff && openTasks > 0) {
                           toast.error(
                             `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before marking it ${meaning}`,
                           );
-                          sendToOpenTasks();
-                          return;
-                        }
-                        if (signingOff && openAssistance > 0) {
-                          toast.error(`Technical assistance is still open — every category must be marked completed before marking it ${meaning}`);
                           sendToOpenTasks();
                           return;
                         }
@@ -1321,7 +1359,7 @@ export default function TicketDetailPage() {
                 {ticket.dueDate && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Due</span>
-                    <span className="text-foreground">{fmtDate(ticket.dueDate)}</span>
+                    <span className="text-foreground">{fmtDateTime(ticket.dueDate)}</span>
                   </div>
                 )}
               </CardContent>

@@ -482,6 +482,7 @@ export class CustomerProductsService {
       poFileUrl: cp.poFileUrl,
       poFileName: cp.poFileName,
       inactiveModuleIds: cp.inactiveModuleIds,
+      techCategories: cp.techCategories,
       // Every module switched off for this client makes the product itself
       // inactive for them — see module-switch.ts.
       activeForClient: !productOffForClient((cp.product?.modules ?? []).map((m) => m.id), cp.inactiveModuleIds),
@@ -1670,7 +1671,11 @@ export class CustomerProductsService {
     });
   }
 
-  /** Replace one client product's technical consultants; the first of each category is its head. */
+  /**
+   * Replace one client product's technical assistance categories: the ones
+   * sent are the ones ticked for this client (only those reach its tickets),
+   * each with its consultants — the first is its head.
+   */
   async setTechConsultants(
     companyId: string, productId: string,
     categories: { category: string; userIds: string[] }[], clientId: string,
@@ -1684,7 +1689,14 @@ export class CustomerProductsService {
     const userIds = [...new Set(categories.flatMap((c) => c.userIds))];
     const staff = await this.prisma.user.count({ where: { id: { in: userIds }, clientId, customerCompanyId: null } });
     if (staff !== userIds.length) throw new BadRequestException('A technical consultant must be a staff user');
+    const cp = await this.prisma.customerCompanyProduct.findFirst({
+      where: { customerCompanyId: companyId, productId }, select: { id: true },
+    });
+    if (!cp) throw new NotFoundException('This client does not have that product');
     await this.prisma.$transaction([
+      this.prisma.customerCompanyProduct.update({
+        where: { id: cp.id }, data: { techCategories: [...new Set(categories.map((c) => c.category))] },
+      }),
       this.prisma.customerTechConsultant.deleteMany({ where: { customerCompanyId: companyId, productId } }),
       this.prisma.customerTechConsultant.createMany({
         data: categories.flatMap((c) =>

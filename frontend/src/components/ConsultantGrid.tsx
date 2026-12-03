@@ -17,7 +17,7 @@ export interface GridConsultant { id: string; userId: string; username: string |
 interface StaffUser { id: string; username: string; name?: string | null }
 
 
-export default function ConsultantGrid({ modules, consultants, staff, onAdd, onRemove, onPrimary, emptyRowLabel = 'Whole product', readOnly = false, inactiveModuleIds, onToggleModule }: {
+export default function ConsultantGrid({ modules, consultants, staff, onAdd, onRemove, onPrimary, emptyRowLabel = 'Whole product', readOnly = false, inactiveModuleIds, onToggleModule, headOf }: {
   modules: GridModule[];
   consultants: GridConsultant[];
   staff: StaffUser[];
@@ -27,6 +27,13 @@ export default function ConsultantGrid({ modules, consultants, staff, onAdd, onR
   emptyRowLabel?: string;
   /** Consultants read the client screens but may not change routing on them. */
   readOnly?: boolean;
+  /**
+   * With technical assistance categories on, the primary Functional consultant
+   * of a row is the functional head — who that row's tickets go to. Given the
+   * row's module name (null for the whole-product row), returns what hovering
+   * that person says, e.g. "Functional head of SAP S/4 HANA FI (Finance)".
+   */
+  headOf?: (moduleName: string | null) => string;
   /**
    * Per-client module switch. Passed only where a purchased product is being
    * edited; an off module can't be picked on the client's new tickets, but its
@@ -84,7 +91,12 @@ export default function ConsultantGrid({ modules, consultants, staff, onAdd, onR
                             ? <Star className="size-3 shrink-0 fill-amber-500 text-amber-500" />
                             : readOnly ? null
                             : <button title="Make primary" className="shrink-0 text-muted-foreground hover:text-amber-500" onClick={() => onPrimary?.(a.id)}><Star className="size-3" /></button>}
-                          <span className="flex-1 truncate text-foreground" title={staffLabel({ username: a.username ?? '', name: a.name })}>{staffLabel({ username: a.username ?? '', name: a.name })}</span>
+                          <span className="flex-1 truncate text-foreground"
+                            title={headOf && a.isPrimary && c.key === 'FUNCTIONAL'
+                              ? `${staffLabel({ username: a.username ?? '', name: a.name })} — ${headOf(row.moduleId ? row.name : null)}`
+                              : staffLabel({ username: a.username ?? '', name: a.name })}>
+                            {staffLabel({ username: a.username ?? '', name: a.name })}
+                          </span>
                           {!readOnly && <button className="shrink-0 text-muted-foreground hover:text-destructive" onClick={() => onRemove(a.id)}><X className="size-3" /></button>}
                         </div>
                       ))}

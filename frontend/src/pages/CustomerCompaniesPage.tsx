@@ -490,6 +490,12 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
                   <ContactsSection companyId={editing.id} maxContacts={form.maxContacts} />
                 </>
               )}
+              {/* The page's own Save, repeated at the foot of this card (client request). */}
+              <div className="flex justify-end border-t pt-4">
+                <Button onClick={onSave} disabled={saveDisabled}>
+                  {saveMutation.isPending ? 'Saving…' : editing ? 'Save changes' : 'Create client'}
+                </Button>
+              </div>
             </FormSection>
           </div>
         </div>

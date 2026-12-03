@@ -1,16 +1,68 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { Info } from 'lucide-react';
 import api from '../../../lib/api';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
-// Module-scope helpers keep a stable identity so inputs don't remount (focus loss).
-export function Field({ label, children, className = '' }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className={`space-y-1.5 ${className}`}><label className="text-sm font-medium">{label}</label>{children}</div>;
+/**
+ * An ⓘ that explains something on hover. A span, not a button: a locked stage
+ * wraps its fields in `<fieldset disabled>`, which would disable a button and
+ * with it the tooltip — the hint must still read on a stage you can only view.
+ */
+export function InfoTip({ hint, label = 'What this means' }: { hint: string; label?: string }) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span role="img" tabIndex={0} aria-label={label} className="inline-flex shrink-0 cursor-help text-muted-foreground hover:text-foreground">
+            <Info className="size-3.5" />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{hint}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
 }
 
-export function Section({ title, children, cols = 2 }: { title: string; children: React.ReactNode; cols?: 1 | 2 }) {
+// What each person named on a change does — the ⓘ beside the field's label.
+export const ROLE_HINTS: Record<string, string> = {
+  requestedBy: 'The person who asked for the change and speaks for the business need.',
+  changeCoordinator: 'Keeps the change moving — schedules the work, chases each stage and keeps everyone informed.',
+  changeOwner: 'Accountable for the change from start to finish and for the outcome it delivers.',
+  implementor: 'Carries out the change — builds, configures and deploys it.',
+  lineManager: "The implementor's manager, who frees up their time and signs off on the plan.",
+  reviewer: 'Checks the plan and the finished work before the change moves on.',
+  changeApprover: 'The CAB member who approves or rejects the change. Only they or an Admin can record the CAB decision.',
+  developer: 'Builds the change — writes the code or configuration and records the transport.',
+  testingPerson: 'Tests the change against its test cases and records the result and any defects.',
+  uatPerformedBy: 'The business user who runs user acceptance testing and confirms the change works for them.',
+  blueprintPreparedBy: 'Wrote the blueprint — the design of how the change will be built.',
+  blueprintReviewedBy: 'Checked the blueprint for gaps and risks before approval.',
+  blueprintApprovedBy: 'Signed the blueprint off so the build can follow it.',
+};
+
+// Module-scope helpers keep a stable identity so inputs don't remount (focus loss).
+export function Field({ label, hint, children, className = '' }: { label: string; hint?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`space-y-1.5 ${className}`}>
+      <div className="flex items-center gap-1.5">
+        <label className="text-sm font-medium">{label}</label>
+        {hint && <InfoTip hint={hint} label={`What the ${label} does`} />}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// `action` (the section's Save) sits at the right of the heading, so it is
+// reachable without scrolling past every field.
+export function Section({ title, children, cols = 2, action }: { title: string; children: React.ReactNode; cols?: 1 | 2; action?: React.ReactNode }) {
   return (
     <section className="rounded-lg border p-4">
-      <h2 className="mb-3 text-sm font-semibold text-foreground">{title}</h2>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+        {action}
+      </div>
       <div className={cols === 1 ? 'space-y-3' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>{children}</div>
     </section>
   );

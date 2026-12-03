@@ -105,6 +105,20 @@ export interface ChangeRequestSummary {
  */
 export type CrBucket = 'OPEN' | 'AWAITING' | 'COMPLETED' | 'REJECTED';
 
+/**
+ * The summary tiles' colours (client request — like the dashboard's), shared by
+ * the provider's and the customer's Change Management lists: a light tint on the
+ * tile and the count in the same colour.
+ */
+export type CrTileTone = 'indigo' | 'blue' | 'amber' | 'green' | 'red';
+export const CR_TILE_TONE: Record<CrTileTone, { tile: string; value: string }> = {
+  indigo: { tile: 'border-indigo-200 bg-indigo-50 hover:bg-indigo-100 dark:border-indigo-900 dark:bg-indigo-950/30 dark:hover:bg-indigo-950/50', value: 'text-indigo-600 dark:text-indigo-400' },
+  blue: { tile: 'border-blue-200 bg-blue-50 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/30 dark:hover:bg-blue-950/50', value: 'text-blue-600 dark:text-blue-400' },
+  amber: { tile: 'border-amber-200 bg-amber-50 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/30 dark:hover:bg-amber-950/50', value: 'text-amber-600 dark:text-amber-400' },
+  green: { tile: 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/50', value: 'text-emerald-600 dark:text-emerald-400' },
+  red: { tile: 'border-red-200 bg-red-50 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30 dark:hover:bg-red-950/50', value: 'text-red-600 dark:text-red-400' },
+};
+
 export function crBuckets(c: ChangeRequestSummary): CrBucket[] {
   if (c.status === 'Rejected' || c.status === 'Cancelled'
     || c.approvalStatus === 'REJECTED' || c.cabApprovalStatus === 'REJECTED') return ['REJECTED'];

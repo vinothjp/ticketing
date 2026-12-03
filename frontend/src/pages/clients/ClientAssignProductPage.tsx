@@ -284,6 +284,12 @@ export default function ClientAssignProductPage() {
                 <h3 className="text-sm font-semibold text-foreground">Contract services</h3>
                 <ContractServicesConfig value={services} onChange={(patch) => setServices((v) => ({ ...v, ...patch }))} />
               </div>
+              {/* The page's own Assign, repeated here (client request) — it saves this card too. */}
+              <div className="mt-auto flex justify-end pt-2">
+                <Button size="sm" disabled={!assign.productId || saving} onClick={doAssign}>
+                  <Plus className="size-4" /> {saving ? 'Assigning…' : 'Assign product'}
+                </Button>
+              </div>
             </section>
           </div>
         )}

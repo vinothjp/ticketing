@@ -333,6 +333,11 @@ model CustomerCompany {
   // (dead) Product.autoAssign. Off by default (client request): a new client
   // gets auto-routing only once an Admin switches it on for them.
   autoAssignTickets        Boolean  @default(false)
+  // Who may finish this client's tickets — move one to Resolved, Rejected,
+  // Duplicate or Closed (client request). Any of FUNCTIONAL_LEAD | TECH_LEAD |
+  // ADMIN (`tickets/ticket-closers.ts`); empty = not configured, anyone who may
+  // work the ticket can. Ticket status only — task statuses are untouched.
+  ticketClosers            String[] @default([])
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   createdBy    String?
@@ -1819,6 +1824,10 @@ model ChangeRequest {
   // admin's approval) or INTERNAL (our own change — no customer company at all).
   changeSource         String   @default("CUSTOMER")              // CUSTOMER | INTERNAL
   stageNotes           Json?                                     // per-stage status notes, keyed by stage name
+  // The ticket this CR was registered from (a Change Request-template ticket,
+  // tickets/change-request-register.ts) — null for a CR raised in this module.
+  // A plain id, no FK, like the other links here.
+  ticketId             String?                                   @unique
 
   // Roles (per-record people assignments)
   changeCoordinator    String?                                   // listKey: person
@@ -1922,6 +1931,7 @@ model ChangeRequest {
   updatedAt            DateTime @updatedAt
 
   attachments          ChangeRequestAttachment[]
+  activities           ChangeRequestActivity[]
 
   @@unique([clientId, crNumber])
   @@index([clientId, status])
@@ -1930,6 +1940,27 @@ model ChangeRequest {
 // Self-contained attachments for a Change Request (upload OR pasted link).
 // Slots are distinguished by entityType: blueprint | supportive | uat.
 // `title` labels a supportive document; files live in /uploads/change-requests.
+// A change request's audit history, shown to the customer at the foot of their
+// CR screen: created / registered from a ticket, sent for approval, the
+// customer's decision, stage moves, status changes, CAB decisions, and edits to
+// the fields a customer sees. Written best-effort after the change it records.
+// `meta.backfilled = true` marks an entry rebuilt from stored stamps by
+// manual/change_request_activity.sql.
+model ChangeRequestActivity {
+  id              String        @id @default(uuid())
+  clientId        String
+  changeRequestId String
+  changeRequest   ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)
+  actorUserId     String?
+  actorName       String?
+  type            String
+  summary         String
+  meta            Json?
+  createdAt       DateTime      @default(now())
+
+  @@index([changeRequestId, createdAt])
+}
+
 model ChangeRequestAttachment {
   id              String        @id @default(uuid())
   changeRequestId String

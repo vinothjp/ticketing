@@ -28,24 +28,26 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
 
 import { cn } from '@/lib/utils';
 import {
-  crStatusVariant, crPriorityVariant, crApprovalMeta, crOptionsQuery, crBuckets,
-  type ChangeRequestSummary, type CrOption, type CrBucket,
+  crStatusVariant, crPriorityVariant, crApprovalMeta, crOptionsQuery, crBuckets, CR_TILE_TONE,
+  type ChangeRequestSummary, type CrOption, type CrBucket, type CrTileTone,
 } from './changeRequestMeta';
 
 const PAGE_SIZE = 10;
 
 // A clickable summary tile that toggles its bucket filter.
-function StatCard({ label, value, active, onClick }: { label: string; value: number; active: boolean; onClick: () => void }) {
+function StatCard({ label, value, active, onClick, tone }: { label: string; value: number; active: boolean; onClick: () => void; tone: CrTileTone }) {
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
         'min-w-24 rounded-lg border px-4 py-3 text-left transition-colors',
-        active ? 'border-primary bg-primary/5' : 'hover:bg-muted/50',
+        CR_TILE_TONE[tone].tile,
+        // The tile filtering the list keeps a ring, now that every tile is tinted.
+        active && 'ring-2 ring-primary ring-offset-1 ring-offset-background',
       )}
     >
-      <div className="text-2xl font-bold text-foreground">{value}</div>
+      <div className={cn('text-2xl font-bold', CR_TILE_TONE[tone].value)}>{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </button>
   );
@@ -76,11 +78,11 @@ export default function ChangeRequestListPage() {
     for (const c of crs) for (const b of crBuckets(c)) m.set(b, (m.get(b) ?? 0) + 1);
     return m;
   }, [crs]);
-  const TILES: { key: CrBucket; label: string }[] = [
-    { key: 'OPEN', label: 'Open' },
-    { key: 'AWAITING', label: 'Awaiting approval' },
-    { key: 'COMPLETED', label: 'Completed' },
-    { key: 'REJECTED', label: 'Rejected / Cancelled' },
+  const TILES: { key: CrBucket; label: string; tone: CrTileTone }[] = [
+    { key: 'OPEN', label: 'Open', tone: 'blue' },
+    { key: 'AWAITING', label: 'Awaiting approval', tone: 'amber' },
+    { key: 'COMPLETED', label: 'Completed', tone: 'green' },
+    { key: 'REJECTED', label: 'Rejected / Cancelled', tone: 'red' },
   ];
 
   const filtered = useMemo(() => {
@@ -113,11 +115,12 @@ export default function ChangeRequestListPage() {
 
       {crs.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
-          <StatCard label="Total" value={crs.length} active={bucket === 'all'} onClick={() => setBucket('all')} />
+          <StatCard label="Total" value={crs.length} tone="indigo" active={bucket === 'all'} onClick={() => setBucket('all')} />
           {TILES.map((t) => (
             <StatCard
               key={t.key}
               label={t.label}
+              tone={t.tone}
               value={bucketCounts.get(t.key) ?? 0}
               active={bucket === t.key}
               onClick={() => setBucket(bucket === t.key ? 'all' : t.key)}

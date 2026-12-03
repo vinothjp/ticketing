@@ -49,7 +49,7 @@ export const TEMPLATE_CATEGORIES = [
   'Incident',
   'Service Request',
   'Problem',
-  'Change',
+  'Change Request',
   'HR',
   'Access',
   'Facilities',

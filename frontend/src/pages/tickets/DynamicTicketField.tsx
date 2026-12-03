@@ -113,12 +113,14 @@ export default function DynamicTicketField({
       )}
 
       {field.dataType === 'DATE' && (
-        <Input type="date" value={value ?? ''} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+        // Sized to a date, not the whole column (client request).
+        <Input type="date" className="max-w-48" value={value ?? ''} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
       )}
 
       {field.dataType === 'DATETIME' && (
         <Input
           type="datetime-local"
+          className="max-w-64"
           value={value ?? ''}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}

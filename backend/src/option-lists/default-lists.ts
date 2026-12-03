@@ -113,7 +113,7 @@ export const DEFAULT_LISTS: DefaultList[] = [
   },
   {
     code: 'TASK_NOT_FINISHED_REASON', name: 'Task Not Finished Reason', source: 'PICKLIST', listKey: NOT_FINISHED_REASON_LIST,
-    description: 'Why a ticket task was not finished — picked when it is marked Not resolved or Not completed.',
+    description: 'Why a ticket task was not finished — picked when it is marked Not resolved or Unable to complete.',
     defaultValues: DEFAULT_NOT_FINISHED_REASONS,
   },
 

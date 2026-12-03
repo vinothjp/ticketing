@@ -111,7 +111,7 @@ function build(
         .mockImplementation(({ where }: { where: { id: string } }) => (String(where.id).startsWith('contact') ? null : { id: where.id })),
       count: jest.fn().mockResolvedValue(0),
     },
-    customerCompany: { findUnique: jest.fn().mockResolvedValue({ name: 'Acme' }) },
+    customerCompany: { findUnique: jest.fn().mockResolvedValue({ name: 'Acme' }), findFirst: jest.fn().mockResolvedValue({ ticketClosers: [] }) },
     // The client product's project manager — who decides a reopen request.
     customerCompanyProduct: { findFirst: jest.fn().mockResolvedValue(null) },
     product: { findUnique: jest.fn() },

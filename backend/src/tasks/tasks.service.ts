@@ -21,7 +21,8 @@ import {
   NOT_FINISHED_REASON_LIST,
 } from './task-status';
 import {
-  categoryLabels, categoryTeam, functionalPool, techAssistanceEnabled, technicalTaskTeam, TECH_COMPLETED,
+  categoryLabels, categoryTeam, functionalPool, techAssistanceEnabled, technicalTaskTeam, TECH_COMPLETED, TECH_OPEN,
+  isFunctionalOwner, leadsTicketCategory,
 } from '../tickets/tech-assistance';
 import { technicalLeadFor } from '../tickets/technical-lead';
 
@@ -123,17 +124,48 @@ export class TasksService {
     );
   }
 
-  private async holdsTicket(ticketId: string, userId: string): Promise<boolean> {
-    return !!(await this.prisma.ticketTechnician.findFirst({ where: { ticketId, userId }, select: { id: true } }));
+  /**
+   * The ticket's functional authority: whoever holds it now **and** its
+   * functional head (client request) — a reassignment hands the work on without
+   * taking the head's rights away.
+   */
+  private async ownsTicket(ticketId: string, userId: string): Promise<boolean> {
+    const t = await this.prisma.ticket.findUnique({
+      where: { id: ticketId },
+      select: { id: true, clientId: true, customerCompanyId: true, productId: true, moduleId: true },
+    });
+    return !!t && isFunctionalOwner(this.prisma, t.clientId, t, userId);
   }
 
-  /** The technical (secondary) consultant of the category a task sits under. */
-  private async ownsCategory(techAssistanceId: string | null | undefined, userId: string): Promise<boolean> {
-    if (!techAssistanceId) return false;
-    const entry = await this.prisma.ticketTechAssistance.findUnique({
-      where: { id: techAssistanceId }, select: { consultantUserId: true },
+  /**
+   * The technical lead who judges a technical task, or null for a functional one:
+   * the category's lead for a task raised under a category (the Details tab's
+   * box), or — for a Tech-labelled task a category lead raised from the Tasks tab
+   * (client request: separate tasks, not under a category) — whoever raised it.
+   * A legacy technical task (switch off) has neither and is judged as functional.
+   */
+  private async taskLead(task: {
+    ticketId: string; techAssistanceId?: string | null; technicalAssistance?: boolean; createdBy?: string | null;
+  }): Promise<string | null> {
+    if (task.techAssistanceId) {
+      const entry = await this.prisma.ticketTechAssistance.findUnique({
+        where: { id: task.techAssistanceId }, select: { consultantUserId: true },
+      });
+      return entry?.consultantUserId ?? null;
+    }
+    if (task.technicalAssistance && task.createdBy && (await leadsTicketCategory(this.prisma, task.ticketId, task.createdBy))) {
+      return task.createdBy;
+    }
+    return null;
+  }
+
+  /** Who a lead's own Tech task may go to: the lead and the teams of every category they lead on this ticket. */
+  private async leadTeam(clientId: string, ticket: TaskTicket, leadId: string): Promise<string[]> {
+    const entries = await this.prisma.ticketTechAssistance.findMany({
+      where: { ticketId: ticket.id, consultantUserId: leadId }, select: { category: true },
     });
-    return entry?.consultantUserId === userId;
+    const teams = await Promise.all(entries.map((e) => technicalTaskTeam(this.prisma, clientId, ticket, e.category)));
+    return [leadId, ...teams.flat()];
   }
 
   /**
@@ -142,31 +174,15 @@ export class TasksService {
    * technical task, or the ticket's functional consultant for a functional one.
    * The functional consultant does not judge technical work (client request).
    */
-  private async isHead(ticketId: string, task: { techAssistanceId?: string | null }, viewer: TicketViewer) {
+  private async isHead(
+    ticketId: string,
+    task: { ticketId: string; techAssistanceId?: string | null; technicalAssistance?: boolean; createdBy?: string | null },
+    viewer: TicketViewer,
+  ) {
     if (viewer.roles.includes('Admin')) return true;
-    if (task.techAssistanceId) return this.ownsCategory(task.techAssistanceId, viewer.id);
-    return this.holdsTicket(ticketId, viewer.id);
-  }
-
-  /**
-   * One active task per technical assistance category (client request): a new
-   * one — or a settled one pulled back open — waits until the active one is
-   * Completed or Not completed (a follow-up then becomes the active one).
-   */
-  private async assertNoActiveTask(techAssistanceId: string, exceptTaskId?: string) {
-    const active = await this.prisma.ticketTask.findFirst({
-      where: {
-        techAssistanceId,
-        status: { notIn: SETTLED_TASK_STATUSES },
-        ...(exceptTaskId && { id: { not: exceptTaskId } }),
-      },
-      select: { taskNumber: true, title: true },
-    });
-    if (active) {
-      throw new BadRequestException(
-        `${taskCode(active.taskNumber)} "${active.title}" is still active in this category — it has to be Completed or Not completed first`,
-      );
-    }
+    const lead = await this.taskLead(task);
+    if (lead) return lead === viewer.id;
+    return this.ownsTicket(ticketId, viewer.id);
   }
 
   /**
@@ -220,7 +236,12 @@ export class TasksService {
     clientId: string, ticket: TaskTicket,
     entry: { category: string; consultantUserId: string } | null,
     userId: string,
+    techLead: string | null = null,
   ) {
+    if (!entry && techLead) {
+      if ((await this.leadTeam(clientId, ticket, techLead)).includes(userId)) return;
+      throw new BadRequestException('A technical task goes to the technical lead or one of their consultants');
+    }
     if (entry) {
       const team = await technicalTaskTeam(this.prisma, clientId, ticket, entry.category);
       if (userId === entry.consultantUserId || team.includes(userId)) return;
@@ -240,15 +261,15 @@ export class TasksService {
    * The ticket's agent is what keeps an *unassigned* task editable by someone
    * other than an Admin — they can hand it to themselves or a colleague.
    */
-  private async assertMayEdit(ticketId: string, task: { assigneeUserId: string | null; techAssistanceId?: string | null }, viewer: TicketViewer) {
+  private async assertMayEdit(
+    ticketId: string,
+    task: { ticketId: string; assigneeUserId: string | null; techAssistanceId?: string | null; technicalAssistance?: boolean; createdBy?: string | null },
+    viewer: TicketViewer,
+  ) {
     if (viewer.roles.includes('Admin')) return;
     if (task.assigneeUserId && task.assigneeUserId === viewer.id) return;
-    if (await this.ownsCategory(task.techAssistanceId, viewer.id)) return;
-    const holds = await this.prisma.ticketTechnician.findFirst({
-      where: { ticketId, userId: viewer.id },
-      select: { id: true },
-    });
-    if (holds) return;
+    if ((await this.taskLead(task)) === viewer.id) return;
+    if (await this.ownsTicket(ticketId, viewer.id)) return;
     throw new ForbiddenException(
       "Only the ticket's agent, this task's assignee or an admin can edit this task",
     );
@@ -265,18 +286,14 @@ export class TasksService {
    * A ticket holds at most one agent, but the assignment still lives in the
    * `TicketTechnician` join table, so this reads the join rather than a column.
    */
-  private async assertMayReopen(ticketId: string, viewer: TicketViewer, techAssistanceId?: string | null) {
+  private async assertMayReopen(ticketId: string, viewer: TicketViewer, lead: string | null) {
     if (viewer.roles.includes('Admin')) return;
-    // A technical task is reopened by its category's technical lead alone.
-    if (techAssistanceId) {
-      if (await this.ownsCategory(techAssistanceId, viewer.id)) return;
-      throw new ForbiddenException("Only this category's technical lead or an Admin can reopen a technical assistance task");
+    // A technical task is reopened by its technical lead alone.
+    if (lead) {
+      if (lead === viewer.id) return;
+      throw new ForbiddenException('Only the technical lead or an Admin can reopen a technical task');
     }
-    const holds = await this.prisma.ticketTechnician.findFirst({
-      where: { ticketId, userId: viewer.id },
-      select: { id: true },
-    });
-    if (holds) return;
+    if (await this.ownsTicket(ticketId, viewer.id)) return;
     throw new ForbiddenException(
       'Only the agent this ticket is assigned to, or an admin, can reopen a completed task',
     );
@@ -317,14 +334,11 @@ export class TasksService {
    */
   private async taskScope(ticketId: string, viewer: TicketViewer) {
     if (viewer.roles.includes('Admin')) return {};
-    const ownsTicket = await this.prisma.ticketTechnician.findFirst({
-      where: { ticketId, userId: viewer.id },
-      select: { id: true },
-    });
-    return ownsTicket
+    // The functional side — the ticket's agent and its functional lead — sees the whole board.
+    return (await this.ownsTicket(ticketId, viewer.id))
       ? {}
-      // A technical consultant also sees every task of their own category.
-      : { OR: [{ assigneeUserId: viewer.id }, { techAssistance: { consultantUserId: viewer.id } }] };
+      // A technical lead also sees every task of their category and every task they raised.
+      : { OR: [{ assigneeUserId: viewer.id }, { techAssistance: { consultantUserId: viewer.id } }, { createdBy: viewer.id }] };
   }
 
   async list(ticketId: string, clientId: string, viewer: TicketViewer) {
@@ -405,39 +419,48 @@ export class TasksService {
     // A task under a technical assistance category is raised by that category's
     // consultant; a functional one by the ticket's owner (or an Admin).
     let entry: { id: string; category: string; consultantUserId: string; status: string } | null = null;
+    let leadTask = false;
     if (dto.techAssistanceId) {
       entry = await this.prisma.ticketTechAssistance.findFirst({ where: { id: dto.techAssistanceId, ticketId } });
       if (!entry) throw new NotFoundException('Technical assistance category not found on this ticket');
       // The ticket's functional consultant raises the first task as they tick
       // the category (client request); its lead raises the rest.
-      if (!isAdmin && entry.consultantUserId !== viewer.id && !(await this.holdsTicket(ticketId, viewer.id))) {
+      if (!isAdmin && entry.consultantUserId !== viewer.id && !(await this.ownsTicket(ticketId, viewer.id))) {
         throw new ForbiddenException("Only the ticket's consultant, that category's technical consultant or an Admin can add its tasks");
       }
-      await this.assertNoActiveTask(entry.id);
       // A completed category is simply ticked again for new work (client
       // request) — no reopen step. It starts again under the current lead.
       if (entry.status === TECH_COMPLETED) entry = await this.restartCategory(clientId, ticket, entry, actorId);
       assigneeUserId ??= entry.consultantUserId;
     } else if (enforced) {
-      if (dto.technicalAssistance) {
-        throw new BadRequestException('Mark technical assistance needed on the ticket, then add the task under its category');
-      }
-      if (!isAdmin && !(await this.holdsTicket(ticketId, viewer.id))) {
-        throw new ForbiddenException("Only the ticket's consultant or an Admin can add a functional task");
+      const owner = isAdmin || (await this.ownsTicket(ticketId, viewer.id));
+      // A category's technical lead adds more tasks from the Tasks tab (client
+      // request) — separate tasks, not under the category, Tech-labelled
+      // automatically and judged by the lead who raised them (`taskLead`).
+      if (!owner && (await leadsTicketCategory(this.prisma, ticketId, viewer.id))) {
+        leadTask = true;
+        assigneeUserId ??= viewer.id;
+      } else if (dto.technicalAssistance) {
+        throw new BadRequestException('Tick the category under Technical assistance on the Details tab to ask for technical help');
+      } else if (!owner) {
+        throw new ForbiddenException("Only the ticket's functional lead, its agent, a technical lead on it or an Admin can add a task");
       }
     }
-    if (enforced && assigneeUserId) await this.assertMayHold(clientId, ticket, entry, assigneeUserId);
+    if (enforced && assigneeUserId) {
+      await this.assertMayHold(clientId, ticket, entry, assigneeUserId, leadTask ? viewer.id : null);
+    }
     if (dto.followsTaskId) {
       const previous = await this.prisma.ticketTask.findFirst({ where: { id: dto.followsTaskId, ticketId } });
       if (!previous || previous.status !== NOT_COMPLETED_TASK_STATUS) {
-        throw new BadRequestException('A follow-up task takes over from a task marked Not completed');
+        throw new BadRequestException('A follow-up task takes over from a task marked Unable to complete');
       }
       if (assigneeUserId && assigneeUserId === previous.assigneeUserId) {
         throw new BadRequestException('Give the follow-up task to another consultant');
       }
     }
-    const technical = !!entry || !!dto.technicalAssistance;
-    if (technical && !entry) {
+    const technical = !!entry || leadTask || !!dto.technicalAssistance;
+    // The legacy flow (switch off): an Add task tick goes to the Organization's lead.
+    if (technical && !entry && !leadTask) {
       const { lead, reason } = await technicalLeadFor(this.prisma, clientId, ticket);
       if (!lead) throw new BadRequestException(reason ?? 'Assign a technical lead first');
       assigneeUserId ??= lead.id;
@@ -474,7 +497,7 @@ export class TasksService {
       await this.tickets.announceTask(clientId, ticketId, {
         taskTitle: task.title, taskCode: taskCode(task.taskNumber), description: task.description,
         assigneeUserId: assigneeUserId ?? null, actorId, reassigned: false,
-        technicalAssistance: technical && !entry,
+        technicalAssistance: technical && !entry && !leadTask,
       });
     }
     return task;
@@ -503,25 +526,23 @@ export class TasksService {
     const entry = existing.techAssistanceId
       ? await this.prisma.ticketTechAssistance.findUnique({ where: { id: existing.techAssistanceId } })
       : null;
-    if (movingTo && entry?.status === TECH_COMPLETED) {
-      throw new BadRequestException('That technical assistance is completed — reopen it before changing its tasks');
-    }
-    // A technical task's lead — the category's technical consultant — runs it
-    // with every status the assignee has, and alone completes it (client request).
-    const isLead = !!entry && (viewer.roles.includes('Admin') || entry.consultantUserId === viewer.id);
-    if (movingTo === RESOLVED_TASK_STATUS && !entry) {
+    // A technical task's lead — the category's lead, or whoever raised a
+    // Tech-labelled task from the Tasks tab — runs it with every status the
+    // assignee has, and alone completes it (client request).
+    const lead = await this.taskLead(existing);
+    const isLead = !!lead && (viewer.roles.includes('Admin') || lead === viewer.id);
+    if (movingTo === RESOLVED_TASK_STATUS && !lead) {
       throw new BadRequestException('Resolved is for technical assistance tasks — complete this task instead');
     }
-    if (movingTo === COMPLETED_TASK_STATUS && entry && !isLead) {
-      throw new ForbiddenException("Only the category's technical lead can complete a technical assistance task");
+    if (movingTo === COMPLETED_TASK_STATUS && lead && !isLead) {
+      throw new ForbiddenException('Only the technical lead can complete a technical task');
     }
-    // Pulling a settled task back into work makes it the category's active one.
+    // A completed technical task may be reopened (client request). Pulled back
+    // into work under a category someone has since unticked, it ticks it again.
     const settled = (s: string) => (SETTLED_TASK_STATUSES as string[]).includes(s);
-    if (entry && movingTo && settled(existing.status) && !settled(movingTo)) {
-      await this.assertNoActiveTask(entry.id, taskId);
-    }
+    const reticks = !!entry && entry.status === TECH_COMPLETED && !!movingTo && settled(existing.status) && !settled(movingTo);
     if (reopening) {
-      await this.assertMayReopen(ticketId, viewer, existing.techAssistanceId);
+      await this.assertMayReopen(ticketId, viewer, lead);
       if (!reopenNote) {
         throw new BadRequestException('Say why this task is being reopened');
       }
@@ -529,7 +550,7 @@ export class TasksService {
       // The head's verdict, never the assignee's own.
       if (!(await this.isHead(ticketId, existing, viewer))) {
         throw new ForbiddenException(
-          "Only the technical lead (for a technical task), the ticket's consultant (for a functional one) or an Admin can mark a task not completed",
+          "Only the technical lead (for a technical task), the ticket's consultant (for a functional one) or an Admin can mark a task unable to complete",
         );
       }
     } else if (movingTo) {
@@ -548,7 +569,7 @@ export class TasksService {
         throw new BadRequestException('This task stays against the consultant who could not finish it — add a follow-up task instead');
       }
       if (dto.assigneeUserId && (await techAssistanceEnabled(this.prisma, clientId))) {
-        await this.assertMayHold(clientId, ticket, entry, dto.assigneeUserId);
+        await this.assertMayHold(clientId, ticket, entry, dto.assigneeUserId, entry ? null : lead);
       }
     }
     // Editing the task itself, as opposed to moving its status.
@@ -595,7 +616,7 @@ export class TasksService {
     // no time against it.
     // Time is booked once per task before it is completed or given up on.
     if (movingTo === 'DONE' || movingTo === RESOLVED_TASK_STATUS || unfinished) {
-      await this.assertTaskTimeLogged(ticketId, taskId, existing.title, unfinished ? 'not completed' : movingTo === 'DONE' ? 'done' : 'resolved');
+      await this.assertTaskTimeLogged(ticketId, taskId, existing.title, unfinished ? 'unable to complete' : movingTo === 'DONE' ? 'done' : 'resolved');
     }
 
     const hours = movingTo
@@ -619,7 +640,7 @@ export class TasksService {
           hoursSpent: hours || null,
           // Any move unsigns an earlier close. A technical task is completed by
           // its lead only, so that completion is the review.
-          ...(movingTo === COMPLETED_TASK_STATUS && entry
+          ...(movingTo === COMPLETED_TASK_STATUS && lead
             ? { reviewedAt: new Date(), reviewedByName: await this.assigneeName(actorId) }
             : { reviewedAt: null, reviewedByName: null }),
         }),
@@ -657,37 +678,23 @@ export class TasksService {
         meta: { taskId, from: existing.status, to: movingTo, ...(reopening && { reopenNote }) },
       });
     }
-    // Ticking a category is raising its task (client request), so completing
-    // that task completes the category — once nothing else under it is open.
-    // "Mark completed" stays for a category whose tasks ended otherwise.
-    if (movingTo === COMPLETED_TASK_STATUS && entry && entry.status !== TECH_COMPLETED) {
-      const stillOpen = await this.prisma.ticketTask.count({
-        where: { techAssistanceId: entry.id, status: { notIn: SETTLED_TASK_STATUSES } },
+    // The category stays ticked when its tasks complete (client request): the tick
+    // marks that technical help was needed and never has to be cleared to resolve.
+    if (reticks && entry) {
+      await this.prisma.ticketTechAssistance.update({
+        where: { id: entry.id }, data: { status: TECH_OPEN, completedAt: null, completedById: null },
       });
-      if (!stillOpen) {
-        await this.prisma.ticketTechAssistance.update({
-          where: { id: entry.id },
-          data: { status: TECH_COMPLETED, completedById: actorId, completedAt: new Date() },
-        });
-        const label = (await categoryLabels(this.prisma, clientId, true)).get(entry.category) ?? entry.category;
-        await this.activity.log({
-          ticketId, actorUserId: actorId, type: 'TECH_ASSISTANCE_COMPLETED',
-          summary: `Technical assistance completed: ${label} (its task was completed)`,
-        });
-        await this.notifications.notifyMany(
-          (ticket.technicians ?? []).map((t) => t.user.id).filter((uid) => uid !== actorId),
-          {
-            clientId, ticketId, type: 'TECH_ASSISTANCE_COMPLETED', title: 'Technical assistance completed',
-            body: `${label} on ${ticket.ticketNumber} — ${ticket.subject}`, link: `/tickets/${ticketId}?tab=tasks`,
-          },
-        );
-      }
+      const label = (await categoryLabels(this.prisma, clientId, true)).get(entry.category) ?? entry.category;
+      await this.activity.log({
+        ticketId, actorUserId: actorId, type: 'TECH_ASSISTANCE_REQUESTED',
+        summary: `Technical assistance needed again: ${label} (its task "${task.title}" was reopened)`,
+      });
     }
 
     // "Resolved" and "Not resolved" both wait on the head's decision, so tell them.
     if (movingTo === UNRESOLVED_TASK_STATUS || movingTo === RESOLVED_TASK_STATUS) {
       const holders = ticket.technicians?.map((t) => t.user.id) ?? [];
-      const heads = (entry ? [entry.consultantUserId] : holders).filter((id) => id !== actorId);
+      const heads = (lead ? [lead] : holders).filter((id) => id !== actorId);
       const resolved = movingTo === RESOLVED_TASK_STATUS;
       await this.notifications.notifyMany(heads, {
         clientId, ticketId,
@@ -705,10 +712,11 @@ export class TasksService {
     await this.tickets.findOne(ticketId, clientId, viewer);
     const task = await this.prisma.ticketTask.findFirst({ where: { id: taskId, ticketId } });
     if (!task) throw new NotFoundException('Task not found');
-    if (!task.techAssistanceId) throw new BadRequestException('Only a technical assistance task is closed after review');
+    const lead = await this.taskLead(task);
+    if (!lead) throw new BadRequestException('Only a technical assistance task is closed after review');
     if (task.status !== COMPLETED_TASK_STATUS) throw new BadRequestException('Only a completed task can be closed');
-    if (!viewer.roles.includes('Admin') && !(await this.ownsCategory(task.techAssistanceId, viewer.id))) {
-      throw new ForbiddenException("Only the category's technical consultant or an Admin can close this task");
+    if (!viewer.roles.includes('Admin') && lead !== viewer.id) {
+      throw new ForbiddenException('Only the technical lead or an Admin can close this task');
     }
     if (task.reviewedAt) return task;
     const updated = await this.prisma.ticketTask.update({
@@ -733,7 +741,7 @@ export class TasksService {
     ticketId: string,
     taskId: string,
     title: string,
-    outcome: 'done' | 'not completed' | 'resolved' = 'done',
+    outcome: 'done' | 'unable to complete' | 'resolved' = 'done',
   ) {
     const totals = await this.prisma.ticketWorklog.aggregate({
       where: { ticketId, taskId },
@@ -789,7 +797,7 @@ export class TasksService {
     if (!existing) throw new NotFoundException('Task not found');
     // The record of unfinished work is not the assignee's to erase.
     if (existing.status === NOT_COMPLETED_TASK_STATUS && !viewer.roles.includes('Admin')) {
-      throw new ForbiddenException('Only an Admin can delete a task marked Not completed');
+      throw new ForbiddenException('Only an Admin can delete a task marked Unable to complete');
     }
     // A consultant handed a task does not get to erase it — and the support
     // hours that go with it (client request). Deleting is the ticket's owner's,

@@ -368,6 +368,12 @@ export default function ClientProductPage() {
               <ContractServicesConfig value={services} readOnly={!isAdmin}
                 onChange={(patch) => setServices((s) => ({ ...s, ...patch }))} />
             </div>
+            {/* The same Save as the Terms card (client request) — this card saves with it. */}
+            {isAdmin && (
+              <div className="mt-auto flex justify-end pt-2">
+                <Button size="sm" onClick={saveTerms}>Save terms</Button>
+              </div>
+            )}
           </section>
         </div>
       </div>

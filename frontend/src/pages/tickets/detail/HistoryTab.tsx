@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Circle, Flag, UserPlus, CheckCircle2, RefreshCw, ListTodo, Stamp, Mail, Paperclip,
-  Play, Ban, MessageSquare, Pencil, AlarmClock,
+  Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow,
 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -16,6 +16,7 @@ interface Activity {
 
 const ICON: Record<string, typeof Circle> = {
   CREATED: Circle,
+  CR_REGISTERED: GitPullRequestArrow,
   STATUS_CHANGED: Flag,
   PRIORITY_CHANGED: Flag,
   ASSIGNED: UserPlus,

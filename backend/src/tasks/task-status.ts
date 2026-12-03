@@ -45,7 +45,7 @@ export const TASK_STATUS_LABELS: Record<string, string> = {
   DONE: 'Completed',
   CANCELLED: 'Cancelled',
   UNRESOLVED: 'Not resolved',
-  NOT_COMPLETED: 'Not completed',
+  NOT_COMPLETED: 'Unable to complete',
 };
 
 /**

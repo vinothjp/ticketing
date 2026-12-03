@@ -14,7 +14,7 @@ export const TASK_STATUSES = [
   // The assignee could not finish it; the head decides.
   { value: 'UNRESOLVED', label: 'Not resolved' },
   // The head's verdict — settled, and kept against the assignee.
-  { value: 'NOT_COMPLETED', label: 'Not completed' },
+  { value: 'NOT_COMPLETED', label: 'Unable to complete' },
 ] as const;
 
 export const RESOLVED_TASK_STATUS = 'RESOLVED';

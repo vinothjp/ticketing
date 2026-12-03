@@ -35,6 +35,12 @@ export interface TechAssistanceData {
   enabled: boolean;
   /** The viewer is the ticket's consultant (or an Admin). */
   canRequest: boolean;
+  /**
+   * The box is the functional side's: the ticket's functional lead, its agent and
+   * Admins (client request). Not the technical lead or their consultants — they
+   * work from the Tasks tab.
+   */
+  canManage: boolean;
   categories: { value: string; label: string; team: TechPerson[] }[];
   functionalTeam: TechPerson[];
   entries: TechEntry[];
@@ -73,7 +79,7 @@ export function TechAssistanceField({
       qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
     },
   });
-  if (!techShown(data)) return null;
+  if (!techShown(data) || !data.canManage) return null;
   const close = () => {
     if (count && !window.confirm('Discard your unsaved technical assistance changes?')) return;
     setDraft(EMPTY_TECH);
@@ -88,11 +94,11 @@ export function TechAssistanceField({
         type="button"
         onClick={() => setOpen(true)}
         title="Open technical assistance"
-        className="flex w-full items-start gap-2 rounded-md border px-2.5 py-1.5 text-left text-sm hover:bg-accent"
+        className="group flex w-full items-start gap-2 text-left text-sm"
       >
         <Checkbox className="pointer-events-none mt-0.5 border-muted-foreground" checked={on.length > 0} tabIndex={-1} />
         <span className="min-w-0">
-          <span className="block text-foreground">{on.length ? 'Needed' : 'Not needed'}</span>
+          <span className="block text-foreground group-hover:text-primary">Assign to Technical team</span>
           {on.length > 0 && (
             <span className="block truncate text-xs text-muted-foreground"
               title={on.map((e) => e.label).join(', ')}>
@@ -107,7 +113,9 @@ export function TechAssistanceField({
         <DialogContent className="flex flex-col overflow-hidden sm:max-w-2xl" onOpenAutoFocus={(e) => e.preventDefault()}>
           <DialogHeader><DialogTitle>Technical assistance</DialogTitle></DialogHeader>
           <div className="-mx-1 overflow-y-auto px-1">
-            <TechAssistancePanel ticketId={ticketId} data={data} settled={settled} draft={draft} onDraft={setDraft} />
+            <TechAssistancePanel ticketId={ticketId} data={data} settled={settled} draft={draft} onDraft={setDraft}
+              // Nothing else pending → the job is done, close the box too.
+              onAssigned={(rest) => { if (!techChangeCount(techChanges(data, rest))) setOpen(false); }} />
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={close} disabled={save.isPending}>Cancel</Button>
@@ -157,13 +165,15 @@ function AssignedToLead({ lead }: { lead: TechPerson | undefined }) {
  * at once.
  */
 function TechAssistancePanel({
-  ticketId, data, settled, draft, onDraft,
+  ticketId, data, settled, draft, onDraft, onAssigned,
 }: {
   ticketId: string;
   data: TechAssistanceData;
   settled: boolean;
   draft: TechDraft;
   onDraft: (d: TechDraft) => void;
+  /** A task was assigned; `rest` is what is still unsaved in the box. */
+  onAssigned?: (rest: TechDraft) => void;
 }) {
   const qc = useQueryClient();
   // The category whose Add task is open, and what is being typed into it.
@@ -181,6 +191,29 @@ function TechAssistancePanel({
     },
   });
 
+  // Assign raises the task at once (client request) — the category first when it
+  // is not on the ticket yet — rather than staging it for Save & close.
+  const assign = useMutation({
+    mutationFn: (r: TechRow) => saveTechChanges(ticketId, r.entry
+      ? { request: [], withdraw: [], tasks: [{ entryId: r.entry.id, label: r.label, task }] }
+      : { request: [{ category: r.category, label: r.label, task }], withdraw: [], tasks: [] }),
+    onSuccess: (_d, r) => {
+      toast.success(`Task assigned to ${r.lead ? staffLabel(r.lead) : 'the technical lead'}`);
+      // Anything staged for this category is now done.
+      const rest = { ...draft, tasks: { ...draft.tasks } };
+      delete rest.tasks[r.category];
+      onDraft(rest);
+      setAdding(null);
+      onAssigned?.(rest);
+    },
+    onError: (e: { response?: { data?: { message?: string } } }) => toast.error(e.response?.data?.message || 'Error assigning the task'),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
+      qc.invalidateQueries({ queryKey: ['ticket-tasks', ticketId] });
+      qc.invalidateQueries({ queryKey: ['ticket-activity', ticketId] });
+      qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
+    },
+  });
   if (!techShown(data)) return null;
 
   const mayRequest = data.canRequest && !settled;
@@ -207,22 +240,21 @@ function TechAssistancePanel({
     if (r.task) return patch('tasks', r.category, undefined);
     const e = r.entry;
     if (e && e.status === 'OPEN' && e.openTasks > 0) {
-      return toast.error(`${r.label} already has an active task — it has to be Completed or Not completed first`);
+      return toast.error(`${r.label} already has an active task — it has to be Completed or Unable to complete first`);
     }
     if (e && e.status === 'OPEN' && !r.want) return patch('want', r.category, undefined); // undo a withdraw
     openAdd(r);
   };
-  const stage = () => {
+  const submit = () => {
     if (!adding) return;
     if (!task.title.trim()) return toast.error('A task needs a title');
-    patch('tasks', adding.category, task);
-    setAdding(null);
+    assign.mutate(adding);
   };
 
   return (
     <div className="space-y-1">
       <p className="pb-2 text-xs text-muted-foreground">
-        Tick a category to raise its task, then Save &amp; close.
+        Tick a category and Assign its task — it goes to the category’s technical lead at once.
       </p>
 
       {rows.map((r) => {
@@ -331,8 +363,10 @@ function TechAssistancePanel({
             <AssignedToLead lead={adding?.lead} />
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setAdding(null)}>Cancel</Button>
-            <Button onClick={stage} disabled={!task.title.trim()}>Add</Button>
+            <Button variant="ghost" onClick={() => setAdding(null)} disabled={assign.isPending}>Cancel</Button>
+            <Button onClick={submit} disabled={!task.title.trim() || assign.isPending}>
+              {assign.isPending ? 'Assigning…' : 'Assign'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

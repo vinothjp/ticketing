@@ -25,7 +25,9 @@ import {
 } from './auto-assign';
 import { formatTenantStamp, renderTicketEmail, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
 import { technicalLeadFor } from './technical-lead';
-import { functionalHead, functionalTeam, techAssistanceEnabled, TECH_OPEN } from './tech-assistance';
+import { assertChangeAllowed, changeRequestDraft, registersChange } from './change-request-register';
+import { functionalHead, functionalTeam, headedScopes, techAssistanceEnabled } from './tech-assistance';
+import { closersMessage, FINISHING_STATUS_LABELS, mayFinishTicket } from './ticket-closers';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
 import {
@@ -403,6 +405,25 @@ export class TicketsService {
     });
     const ticketStatus = defaultStatusOption?.value ?? 'New';
 
+    // A Change template's ticket is registered in Change Management in the same
+    // transaction (client request). The client's contract must cover CRs —
+    // checked first, so a refusal leaves no ticket behind.
+    let crDraft: Awaited<ReturnType<typeof changeRequestDraft>> | null = null;
+    if (registersChange(template)) {
+      const companyId = dto.customerCompanyId ?? null;
+      await assertChangeAllowed(this.prisma, clientId, companyId);
+      const me = await this.prisma.user.findUnique({ where: { id: actorId }, select: { username: true, name: true } });
+      crDraft = await changeRequestDraft(this.prisma, clientId, template, {
+        subject: dto.subject ?? '',
+        description: dto.description ?? '',
+        customerCompanyId: companyId,
+        moduleId: dto.moduleId ?? null,
+        priority: dto.priority ?? null,
+        requestorName: dto.requestorName ?? requestorDefaults.name ?? null,
+        customFields,
+      }, { id: actorId, name: me ? displayName(me) : null });
+    }
+
     // SLA: auto-fill resolution target + Due Date from the SLA policy for this priority.
     let slaHours: number | undefined;
     let slaDue: Date | undefined;
@@ -423,7 +444,7 @@ export class TicketsService {
       });
       const ticketNumber = `TCK-${String(client.ticketSequence).padStart(6, '0')}`;
 
-      return tx.ticket.create({
+      const created = await tx.ticket.create({
         data: {
           clientId,
           ticketNumber,
@@ -468,6 +489,27 @@ export class TicketsService {
         },
         include: { technicians: true, template: true },
       });
+      // Registered in Change Management, linked back to this ticket, with the
+      // first line of its history.
+      let changeRequest: { id: string; crNumber: string } | null = null;
+      if (crDraft) {
+        const seq = await tx.client.update({ where: { id: clientId }, data: { crSequence: { increment: 1 } } });
+        const crNumber = `CR-${String(seq.crSequence).padStart(6, '0')}`;
+        const draft = crDraft(ticketNumber);
+        changeRequest = await tx.changeRequest.create({
+          data: {
+            ...draft, crNumber, ticketId: created.id,
+            activities: {
+              create: {
+                clientId, actorUserId: actorId, actorName: draft.createdByName ?? null,
+                type: 'CREATED', summary: `Registered from ticket ${ticketNumber}`,
+              },
+            },
+          },
+          select: { id: true, crNumber: true },
+        });
+      }
+      return Object.assign(created, { crNumber: changeRequest?.crNumber ?? null });
     });
 
     await this.activity.log({
@@ -476,6 +518,15 @@ export class TicketsService {
       type: 'CREATED',
       summary: 'Ticket created',
     });
+    if (ticket.crNumber) {
+      await this.activity.log({
+        ticketId: ticket.id,
+        actorUserId: actorId,
+        type: 'CR_REGISTERED',
+        summary: `Registered in Change Management as ${ticket.crNumber}`,
+        meta: { crNumber: ticket.crNumber },
+      });
+    }
 
     // A ticket held for approval is not live yet: its raiser is told it waits
     // for approval (the approval flow, not one of the Email Configuration
@@ -511,7 +562,8 @@ export class TicketsService {
       });
     }
 
-    return this.prisma.ticket.findUnique({ where: { id: ticket.id }, include: { technicians: { include: { user: { select: { id: true, username: true, name: true } } } }, template: true } });
+    const saved = await this.prisma.ticket.findUnique({ where: { id: ticket.id }, include: { technicians: { include: { user: { select: { id: true, username: true, name: true } } } }, template: true } });
+    return saved && { ...saved, crNumber: ticket.crNumber };
   }
 
   /**
@@ -1407,6 +1459,9 @@ export class TicketsService {
     // A project manager also sees every ticket on the client products they
     // manage — they are notified of them (the PROJECT_MANAGER recipient of the Email Configuration).
     const managed = !isCustomerSide(viewer) && !isAdmin(viewer) ? await this.managedProducts(clientId, viewer.id) : [];
+    // The functional head keeps seeing the tickets they head after handing one on
+    // (client request — a reassignment doesn't take the head's rights away).
+    const headed = !isCustomerSide(viewer) && !isAdmin(viewer) ? await headedScopes(this.prisma, clientId, viewer.id) : [];
     return {
       clientId,
       ...(isCustomerAdmin(viewer)
@@ -1441,6 +1496,9 @@ export class TicketsService {
               { reopenApproverUserId: viewer.id },
               ...(managed.length
                 ? [{ approvalStatus: { in: ['NONE', 'APPROVED'] }, OR: managed.map((m) => ({ customerCompanyId: m.customerCompanyId, productId: m.productId })) }]
+                : []),
+              ...(headed.length
+                ? [{ approvalStatus: { in: ['NONE', 'APPROVED'] }, OR: headed }]
                 : []),
             ],
           }),
@@ -1647,9 +1705,21 @@ export class TicketsService {
       const u = uid ? reopenPeople.find((p) => p.id === uid) : null;
       return u ? displayName(u) : null;
     };
-    const openTechAssistance = await this.prisma.ticketTechAssistance.count({ where: { ticketId: id, status: TECH_OPEN } });
+    // Whether this viewer may move the ticket to Resolved / Rejected / Duplicate /
+    // Closed — the screen toasts on the pick with `finishMessage` (same rule as
+    // `assertMayFinish`). Only staff work a ticket's status.
+    const finish = viewer && !viewer.customerCompanyId && ticket.customerCompanyId
+      ? await mayFinishTicket(this.prisma, clientId, ticket, viewer)
+      : { allowed: true, closers: [] };
+    // The CR this ticket was registered as in Change Management — the Details
+    // tab's "Open in Change Management" link. Staff only: that screen is theirs.
+    const linkedChangeRequest = viewer && !isCustomerSide(viewer)
+      ? await this.prisma.changeRequest.findFirst({ where: { ticketId: id, clientId }, select: { id: true, crNumber: true } })
+      : null;
     Object.assign(ticket, {
-      openTechAssistanceCount: openTechAssistance,
+      linkedChangeRequest,
+      mayFinish: finish.allowed,
+      finishMessage: finish.allowed ? null : closersMessage(finish.closers),
       productName: product?.name ?? null,
       productCode: product?.code ?? null,
       moduleName: module?.name ?? null,
@@ -1704,7 +1774,7 @@ export class TicketsService {
     const ownRequest = !!viewer && ticket.createdBy === viewer.id && ticket.approvalStatus !== 'NONE';
     const reopenApprover = !!viewer && ticket.reopenApproverUserId === viewer.id;
     if (viewer && !isAdmin(viewer) && !ownRequest && !reopenApprover && !ticket.technicians.some((t) => t.user.id === viewer.id)) {
-      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant] = await Promise.all([
+      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead] = await Promise.all([
         this.prisma.ticketApproval.findFirst({
           where: { ticketId: id, approverUserId: viewer.id },
           select: { id: true },
@@ -1721,8 +1791,14 @@ export class TicketsService {
             })
           : null,
         this.prisma.ticketTechAssistance.findFirst({ where: { ticketId: id, consultantUserId: viewer.id }, select: { id: true } }),
+        // The ticket's functional head, on a live ticket (same rule as `visibleTicketWhere`).
+        ['NONE', 'APPROVED'].includes(ticket.approvalStatus)
+          ? functionalHead(this.prisma, clientId, ticket).then((h) => h === viewer.id)
+          : false,
       ]);
-      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant) throw new NotFoundException('Ticket not found');
+      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant && !isFunctionalHead) {
+        throw new NotFoundException('Ticket not found');
+      }
     }
     return ticket;
   }
@@ -1814,6 +1890,8 @@ export class TicketsService {
         this.statusDisplay(clientId, dto.ticketStatus),
       ]);
       if (label === 'closed') this.assertStaffMayClose(ticket);
+      // Resolved / Rejected / Duplicate / Closed: only whom the client screen names.
+      if (FINISHING_STATUS_LABELS.includes(label)) await this.assertMayFinish(ticket, clientId, viewer);
       if (label === 'resolved' || label === 'closed') {
         await this.assertTasksComplete(id, label);
         await this.assertTimeLogged(id, label);
@@ -2595,6 +2673,11 @@ export class TicketsService {
     // Editing the notes on an already-resolved ticket is not a new resolution —
     // it must not re-notify the client.
     const wasResolved = !!ticket.resolvedAt;
+    // Resolving (or moving the status) is the client's configured closers' call —
+    // asked first, so the refusal names who may; editing a resolved ticket's notes is not.
+    if (!wasResolved || (dto.ticketStatus || 'Resolved') !== ticket.ticketStatus) {
+      await this.assertMayFinish(ticket, clientId, viewer);
+    }
     // Only on the way in — editing the notes of a ticket resolved before this
     // rule existed must not be blocked by it.
     if (!wasResolved) {
@@ -2821,6 +2904,21 @@ export class TicketsService {
    * staff resolve it, the client signs off (see acknowledge()). Internal tickets —
    * no customer company on them — keep the direct staff close.
    */
+  /**
+   * Who may finish a client's ticket — Resolved, Rejected, Duplicate or Closed —
+   * as configured on the client screen (`CustomerCompany.ticketClosers`). An
+   * unconfigured client and an internal ticket keep the old rule: anyone who
+   * may work the ticket. Ticket status only; task statuses are not gated here.
+   */
+  private async assertMayFinish(
+    ticket: { id: string; customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+    clientId: string,
+    viewer: TicketViewer,
+  ) {
+    const { allowed, closers } = await mayFinishTicket(this.prisma, clientId, ticket, viewer);
+    if (!allowed) throw new ForbiddenException(closersMessage(closers));
+  }
+
   private assertStaffMayClose(ticket: { customerCompanyId: string | null }) {
     if (ticket.customerCompanyId) {
       throw new BadRequestException(
@@ -2853,13 +2951,9 @@ export class TicketsService {
    * or deleting the record. A ticket with no tasks is unaffected.
    */
   private async assertTasksComplete(ticketId: string, action: 'resolved' | 'closed') {
-    // Every technical assistance category must be marked completed first.
-    const assistance = await this.prisma.ticketTechAssistance.count({ where: { ticketId, status: TECH_OPEN } });
-    if (assistance > 0) {
-      throw new BadRequestException(
-        `${assistance} technical assistance categor${assistance === 1 ? 'y is' : 'ies are'} still open — they must be marked completed before this ticket is ${action}`,
-      );
-    }
+    // A ticked technical assistance category does not block (client request): the
+    // tick only raises a technical task and marks that help was needed. Its tasks
+    // are counted below like every other task.
     const open = await this.prisma.ticketTask.count({
       where: { ticketId, status: { notIn: SETTLED_TASK_STATUSES } },
     });

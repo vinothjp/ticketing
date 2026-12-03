@@ -333,6 +333,9 @@ async function main() {
     label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   const opts = (...labels: string[]) =>
     labels.map((label) => ({ value: optSlug(label), label }));
+  // Change Management's own option values (value = label), so a Change Request
+  // ticket's answer is the CR list's value as it stands.
+  const crOpts = (...labels: string[]) => labels.map((label) => ({ value: label, label }));
   const sys = (fieldKey: string, requirement: 'MANDATORY' | 'OPTIONAL' = 'OPTIONAL'): FieldSpec => ({
     fieldKey,
     isCustom: false,
@@ -412,18 +415,22 @@ async function main() {
     },
     {
       name: 'Change Request',
-      category: 'Change',
+      category: 'Change Request',
       icon: 'refresh-cw',
       color: '#7c3aed',
       descriptionGuidance: 'Describe the change, its purpose, and its expected effect.',
       fields: [
+        // Mirrors Change Management's New Change Request form: the ticket
+        // registers a CR there (tickets/change-request-register.ts).
         sys('subject', 'MANDATORY'),
         sys('description', 'MANDATORY'),
-        cf('Change type', 'RADIO', { group: 'ticket_info', requirement: 'MANDATORY', options: opts('Standard', 'Normal', 'Emergency') }),
-        cf('Risk level', 'SELECT', { group: 'ticket_info', requirement: 'MANDATORY', options: opts('High', 'Medium', 'Low') }),
-        cf('Rollback plan', 'TEXTAREA', { requirement: 'MANDATORY' }),
-        cf('Scheduled window', 'DATETIME', { group: 'ticket_info' }),
         sys('priority'),
+        cf('Change type', 'SELECT', { group: 'ticket_info', options: crOpts('Emergency', 'Major', 'Minor', 'Standard') }),
+        cf('Change group', 'SELECT', { group: 'ticket_info', options: crOpts('Infrastructure', 'Software') }),
+        cf('CR type', 'SELECT', { group: 'ticket_info', options: crOpts('New Feature', 'Enhancement', 'Bug Fix', 'Config Change') }),
+        cf('Objective', 'TEXTAREA', { requirement: 'MANDATORY' }),
+        cf('Reason for the change', 'TEXTAREA', { requirement: 'MANDATORY' }),
+        cf('Benefit to the customer', 'TEXTAREA'),
       ],
     },
     {

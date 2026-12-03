@@ -11,6 +11,7 @@ import {
   Mail,
   LogOut,
   Smartphone,
+  Download,
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
@@ -52,6 +53,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import ChangePasswordDialog from './ChangePasswordDialog';
 import MobileLoginDialog from './MobileLoginDialog';
+import MobileAppDialog from './MobileAppDialog';
 import PreferencesMenu from './PreferencesMenu';
 import GlobalSearch from './GlobalSearch';
 
@@ -268,6 +270,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   }, [contentLeft]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [mobileLoginOpen, setMobileLoginOpen] = useState(false);
+  const [mobileAppOpen, setMobileAppOpen] = useState(false);
   const isSuperAdmin = !!user?.roles.includes('SuperAdmin');
   const isAdmin = !!user?.roles.includes('Admin');
   const isCustomerAdmin = !!user?.roles.includes('CustomerAdmin');
@@ -511,6 +514,10 @@ export default function Layout({ children }: { children: ReactNode }) {
                   Sign in on mobile
                 </DropdownMenuItem>
               )}
+              <DropdownMenuItem onSelect={() => setMobileAppOpen(true)}>
+                <Download className="size-4" />
+                Download mobile app
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onClick={handleLogout}>
                 <LogOut className="size-4" />
@@ -533,6 +540,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
       <MobileLoginDialog open={mobileLoginOpen} onOpenChange={setMobileLoginOpen} />
+      <MobileAppDialog open={mobileAppOpen} onOpenChange={setMobileAppOpen} />
     </div>
   );
 }

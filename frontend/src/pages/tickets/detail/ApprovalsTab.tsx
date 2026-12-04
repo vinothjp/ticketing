@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -224,13 +223,15 @@ export default function ApprovalsTab({ ticketId, canManage }: { ticketId: string
             </div>
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Approver</label>
-              {/* Radix resets a controlled value it cannot match while the list loads — ignore the empty emission. */}
-              <Select value={approver || undefined} onValueChange={(v) => { if (v) setApprover(v); }}>
-                <SelectTrigger className="w-full"><SelectValue placeholder="Select approver..." /></SelectTrigger>
-                <SelectContent>
-                  {users.map((u) => <SelectItem key={u.id} value={u.id}>{staffLabel(u)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              {/* Typeable, 5 rows then scroll (client request). */}
+              <Combobox
+                value={approver}
+                options={users.map((u) => ({ value: u.id, label: staffLabel(u) }))}
+                onChange={(v) => { if (v) setApprover(v); }}
+                placeholder="Select or type an approver…"
+                emptyText="No one matches that"
+                maxRows={5}
+              />
             </div>
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Note (optional)</label>

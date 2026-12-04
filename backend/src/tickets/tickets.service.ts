@@ -27,14 +27,18 @@ import { formatTenantStamp, renderTicketEmail, type TicketEmailContent, type Tic
 import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
 import { logCrActivity } from '../change-requests/cr-activity';
-import { functionalHead, functionalTeam, headedScopes, techAssistanceEnabled } from './tech-assistance';
-import { closersMessage, FINISHING_STATUS_LABELS, mayFinishTicket } from './ticket-closers';
+import { functionalHead, functionalTeam, headedScopes, isFunctionalOwner, techAssistanceEnabled } from './tech-assistance';
+import { closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
+
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
 import {
   fallbackBell, fallbackMail, planDelivery, rolesNamed,
   type Audience, type Delivery, type EventBell, type EventMail, type NotifyPerson, type PersonRole,
 } from './ticket-notify';
+
+/** The status label (lower-cased) that marks a ticket a duplicate and closes it. */
+const DUPLICATE_LABEL = 'duplicate';
 
 const FIELD_KEY_TO_DTO_PROP: Record<string, keyof CreateTicketDto> = {
   requestorName: 'requestorName',
@@ -1718,13 +1722,34 @@ export class TicketsService {
       : { allowed: true, closers: [] };
     // The CR this ticket was registered as in Change Management — the Details
     // tab's "Open in Change Management" link. Staff only: that screen is theirs.
+    // Every task and technical assistance request, settled or not — any one bars Duplicate.
+    const [allTasks, techRequests] = await Promise.all([
+      this.prisma.ticketTask.count({ where: { ticketId: id } }),
+      this.prisma.ticketTechAssistance.count({ where: { ticketId: id } }),
+    ]);
     const linkedChangeRequest = viewer && !isCustomerSide(viewer)
       ? await this.prisma.changeRequest.findFirst({ where: { ticketId: id, clientId }, select: { id: true, crNumber: true } })
       : null;
     Object.assign(ticket, {
       linkedChangeRequest,
+      // Whether this viewer may change Status / Priority (same rule as `update`).
+      mayEditPanel: await this.mayEditPanel(ticket, clientId, viewer),
+      // The viewer is on the technical team: every section but Tasks, Conversation,
+      // Approvals and Comments is read-only to them (same rule as `assertNotTechTeam`).
+      techTeamViewer: await this.isTechTeamViewer(ticket, clientId, viewer),
+      // A technical task makes the Resolution tab's time optional (as `assertTimeLogged`).
+      hasTechnicalTask: await this.hasTechnicalTask(id),
       mayFinish: finish.allowed,
       finishMessage: finish.allowed ? null : closersMessage(finish.closers),
+      // A tech lead the client ticked as a closer: may finish the ticket (finishing
+      // statuses and the Resolve box) though the rest of it stays read-only to them.
+      // Rejected / Duplicate are not offered once it has ever been resolved.
+      everResolved: await this.everResolved(ticket),
+      duplicateOf: ticket.duplicateOfId
+        ? await this.prisma.ticket.findFirst({ where: { id: ticket.duplicateOfId, clientId }, select: { id: true, ticketNumber: true, subject: true } })
+        : null,
+      techLeadFinisher: !!viewer && !isCustomerSide(viewer) && !(await this.mayEditPanel(ticket, clientId, viewer))
+        && (await isTickedTechLead(this.prisma, clientId, ticket, viewer.id)),
       productName: product?.name ?? null,
       productCode: product?.code ?? null,
       moduleName: module?.name ?? null,
@@ -1749,6 +1774,7 @@ export class TicketsService {
       // support-hours pool is charged, so every surface quotes one number.
       totalHoursSpent: Number(worklogTotal._sum.hours ?? 0),
       openTaskCount: openTasks,
+      taskCount: allTasks + techRequests,
       raisedByName: raisedBy ? displayName(raisedBy) : null,
       raisedByCustomer: !!raisedBy?.customerCompanyId,
       rejectedByName: rejectedBy ? displayName(rejectedBy) : null,
@@ -1813,6 +1839,81 @@ export class TicketsService {
    * the person who raised it can follow it, but it is not yet (or never) real
    * work. Approving is what opens it; comments stay open throughout.
    */
+  /**
+   * The ticket's technical team — a category's lead or anyone holding or raising
+   * a technical task on it — who is not also its functional side or an Admin.
+   * They work the ticket from Tasks, Conversation, Approvals and Comments only
+   * (client request): every other section is read-only to them.
+   */
+  private async isTechTeamViewer(
+    ticket: { id: string; customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+    clientId: string,
+    viewer: TicketViewer | undefined,
+  ): Promise<boolean> {
+    if (!viewer || isCustomerSide(viewer) || isAdmin(viewer)) return false;
+    // Anyone here only for a task — a functional task's assignee as much as the
+    // technical team (client request: one hierarchy) — works the ticket from its
+    // Tasks, Conversation, Approvals and Comments, never its status or resolution.
+    const [leads, holds] = await Promise.all([
+      this.prisma.ticketTechAssistance.findFirst({ where: { ticketId: ticket.id, consultantUserId: viewer.id }, select: { id: true } }),
+      this.prisma.ticketTask.findFirst({
+        where: {
+          ticketId: ticket.id,
+          OR: [
+            { assigneeUserId: viewer.id },
+            { createdBy: viewer.id, OR: [{ technicalAssistance: true }, { techAssistanceId: { not: null } }] },
+          ],
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (!leads && !holds) return false;
+    if (await isFunctionalOwner(this.prisma, clientId, ticket, viewer.id)) return false;
+    // The client product's project manager keeps the ticket's controls.
+    const managed = ticket.customerCompanyId && ticket.productId
+      ? (await this.managedProducts(clientId, viewer.id))
+        .some((m) => m.customerCompanyId === ticket.customerCompanyId && m.productId === ticket.productId)
+      : false;
+    return !managed;
+  }
+
+  /**
+   * Resolving the ticket — and the resolution box's notes and time that feed it —
+   * belongs to the same three as its status and priority (client request): an
+   * Admin, the ticket's functional lead and the agent it is assigned to.
+   */
+  private async assertMayResolve(
+    ticket: { id: string; customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+    clientId: string,
+    viewer: TicketViewer,
+  ) {
+    if (!(await this.mayEditPanel(ticket, clientId, viewer))
+      && !(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) {
+      throw new ForbiddenException("Only the ticket's agent, its functional lead or an Admin can resolve this ticket");
+    }
+  }
+
+  private async assertNotTechTeam(
+    ticket: { id: string; customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+    clientId: string,
+    viewer: TicketViewer | undefined,
+  ) {
+    if (await this.isTechTeamViewer(ticket, clientId, viewer)) {
+      throw new ForbiddenException('You are on this ticket for a task — work it from its Tasks, Conversation, Approvals and Comments');
+    }
+  }
+
+  /** Admin, the ticket's agent now, or its functional head — who may change status and priority. */
+  private async mayEditPanel(
+    ticket: { id: string; customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+    clientId: string,
+    viewer: TicketViewer | undefined,
+  ): Promise<boolean> {
+    if (!viewer || isCustomerSide(viewer)) return false;
+    if (isAdmin(viewer)) return true;
+    return isFunctionalOwner(this.prisma, clientId, ticket, viewer.id);
+  }
+
   assertNotHeld(ticket: { approvalStatus: string }) {
     if (ticket.approvalStatus === 'PENDING' || ticket.approvalStatus === 'PENDING_CUSTOMER') {
       throw new BadRequestException('This ticket is awaiting approval and cannot be worked on yet');
@@ -1833,6 +1934,9 @@ export class TicketsService {
     if (label === 'resolved' || label === 'closed') {
       throw new BadRequestException(`This ticket is ${label} — reopen it before ${action}`);
     }
+    if (label === DUPLICATE_LABEL || label === 'rejected') {
+      throw new BadRequestException(`This ticket is ${label === 'rejected' ? 'Rejected' : 'marked Duplicate'} — it takes no further work`);
+    }
   }
 
   /**
@@ -1845,7 +1949,13 @@ export class TicketsService {
   private async assertNotClosed(
     ticket: { ticketStatus: string; customerCompanyId: string | null }, clientId: string, viewer: TicketViewer,
   ) {
-    if ((await this.statusLabel(clientId, ticket.ticketStatus)) !== 'closed') return;
+    const current = await this.statusLabel(clientId, ticket.ticketStatus);
+    // A Duplicate is closed too; only an Admin may take it back out (a mistaken mark).
+    if (current === DUPLICATE_LABEL) {
+      if (isAdmin(viewer)) return;
+      throw new BadRequestException('This ticket is marked Duplicate and closed — only an Admin can change its status');
+    }
+    if (current !== 'closed') return;
     throw new BadRequestException(
       ticket.customerCompanyId
         ? 'This ticket is closed — its status can only change through a reopen request from the client, approved by the project manager or an Admin'
@@ -1864,6 +1974,20 @@ export class TicketsService {
   ) {
     const ticket = await this.findOne(id, clientId, viewer);
     this.assertNotHeld(ticket);
+    // A tech lead the client ticked as a closer may make a finishing move — the
+    // status alone, to Resolved / Rejected / Duplicate / Closed — and nothing else.
+    const statusOnly = Object.entries(dto).every(([k, v]) => v === undefined || k === 'ticketStatus');
+    const techLeadFinish = statusOnly && dto.ticketStatus !== undefined && dto.ticketStatus !== ticket.ticketStatus
+      && FINISHING_STATUS_LABELS.includes(await this.statusLabel(clientId, dto.ticketStatus))
+      && (await isTickedTechLead(this.prisma, clientId, ticket, viewer.id));
+    if (!techLeadFinish) await this.assertNotTechTeam(ticket, clientId, viewer);
+    // The status / priority panel belongs to the ticket's functional head, its
+    // agent now and the Admins (client request); everyone else reads it.
+    const panelChange = (dto.ticketStatus !== undefined && dto.ticketStatus !== ticket.ticketStatus)
+      || (dto.priority !== undefined && dto.priority !== ticket.priority);
+    if (panelChange && !techLeadFinish && !(await this.mayEditPanel(ticket, clientId, viewer))) {
+      throw new ForbiddenException("Only the ticket's agent, its functional head or an Admin can change its status or priority");
+    }
 
     // A status change can carry two lifecycle events: closing the ticket (stamps
     // closedDate) or resolving it (stamps resolvedAt and notifies the client).
@@ -1880,6 +2004,34 @@ export class TicketsService {
     let toLabel = dto.ticketStatus ?? ticket.ticketStatus;
     // The new status's meaning, for the status emails after the write.
     let movedTo: string | null = null;
+    // The original a Duplicate points to (client request).
+    let duplicateOf: { id: string; ticketNumber: string } | null = null;
+    if (dto.ticketStatus && dto.ticketStatus !== ticket.ticketStatus) {
+      const current = await this.statusLabel(clientId, ticket.ticketStatus);
+      // Rejected and Duplicate are final (client request) — for Admins too; the
+      // client raises a new ticket instead.
+      if (current === 'rejected' || current === DUPLICATE_LABEL) {
+        throw new BadRequestException(
+          `This ticket is ${await this.statusDisplay(clientId, ticket.ticketStatus)} — that is final. Raise a new ticket instead.`,
+        );
+      }
+      // Resolved back to work is a reopen by the ticket's side (client request):
+      // a reason, the client's reopen limit, the Reopened status and a fresh
+      // resolution (date cleared, so re-resolving runs every check and notifies
+      // the client again). The earlier resolution stays in the audit history.
+      if (current === 'resolved'
+        && !FINISHING_STATUS_LABELS.includes(await this.statusLabel(clientId, dto.ticketStatus))) {
+        const reason = dto.reopenReason?.trim();
+        if (!reason) throw new BadRequestException('Say why this ticket is being reopened');
+        this.assertReopensLeft(await this.reopenWindow(clientId, ticket.resolvedAt, ticket.reopenedCount));
+        await this.applyReopen(ticket, clientId, reason, actorId, actorId);
+        closedDate = null;
+        resolvedAt = null;
+        resolvedById = null;
+        statusChangedAt = new Date();
+        dto = { ...dto, ticketStatus: undefined };
+      }
+    }
     if (dto.ticketStatus && dto.ticketStatus !== ticket.ticketStatus) {
       await this.assertNotClosed(ticket, clientId, viewer);
       const label = await this.statusLabel(clientId, dto.ticketStatus);
@@ -1897,6 +2049,28 @@ export class TicketsService {
       if (label === 'closed') this.assertStaffMayClose(ticket);
       // Resolved / Rejected / Duplicate / Closed: only whom the client screen names.
       if (FINISHING_STATUS_LABELS.includes(label)) await this.assertMayFinish(ticket, clientId, viewer);
+      // Rejecting waits on outstanding work too (technical-assistance tasks
+      // included), but needs no time or resolution notes — nothing was resolved.
+      // Rejecting needs a reason, and — like Duplicate — only a ticket nobody has
+      // started work on may be rejected (client request).
+      // Once resolved — even once, since reopened — a ticket is never rejected or
+      // marked Duplicate (client request): it was worked to an answer.
+      if ((label === 'rejected' || label === DUPLICATE_LABEL) && (await this.everResolved(ticket))) {
+        throw new BadRequestException(
+          `This ticket has been resolved before — it cannot be marked ${label === 'rejected' ? 'Rejected' : 'Duplicate'}`,
+        );
+      }
+      if (label === 'rejected') {
+        if (!dto.rejectionReason?.trim()) throw new BadRequestException('Say why this ticket is being rejected');
+        await this.assertNoTasks(id, 'Rejected');
+      }
+      // Duplicate closes the ticket under its own status (client request), and
+      // only a ticket nobody has started work on may be marked so.
+      if (label === DUPLICATE_LABEL) {
+        await this.assertNoTasks(id, 'Duplicate');
+        duplicateOf = await this.duplicateTarget(ticket, clientId, dto.duplicateOfId);
+        if (!closedDate) closedDate = new Date();
+      }
       if (label === 'resolved' || label === 'closed') {
         await this.assertTasksComplete(id, label);
         await this.assertTimeLogged(id, label);
@@ -1966,6 +2140,8 @@ export class TicketsService {
         closedDate,
         resolvedAt,
         resolvedById,
+        ...(movedTo === 'rejected' && { rejectionReason: dto.rejectionReason!.trim() }),
+        ...(duplicateOf && { duplicateOfId: duplicateOf.id }),
         ...slaPause,
         ...(mergedCustomFields !== undefined && {
           customFields: mergedCustomFields as Prisma.InputJsonValue,
@@ -1985,7 +2161,9 @@ export class TicketsService {
         ticketId: id,
         actorUserId: actorId,
         type: 'STATUS_CHANGED',
-        summary: `Status changed from ${fromLabel} to ${toLabel}`,
+        summary: `Status changed from ${fromLabel} to ${toLabel}`
+          + (movedTo === 'rejected' ? ` — ${dto.rejectionReason!.trim()}` : '')
+          + (duplicateOf ? ` — duplicate of ${duplicateOf.ticketNumber}` : ''),
         meta: { from: ticket.ticketStatus, to: dto.ticketStatus },
       });
       if (closedDate && !ticket.closedDate) {
@@ -2321,6 +2499,7 @@ export class TicketsService {
       throw new BadRequestException('Only one agent can be assigned to a ticket');
     }
     const ticket = await this.findOne(id, clientId, viewer);
+    await this.assertNotTechTeam(ticket, clientId, viewer);
     // Can't assign an agent to a ticket that hasn't cleared approval yet.
     if (ticket.approvalStatus !== 'NONE' && ticket.approvalStatus !== 'APPROVED') {
       throw new BadRequestException('This ticket is awaiting approval and cannot be assigned yet');
@@ -2328,7 +2507,11 @@ export class TicketsService {
     // A Closed ticket keeps the agent who worked it (client request): the agent
     // changes again only once it is reopened. Read off the live status label,
     // like the status freeze, so it holds again after every reopen → close round.
-    if ((await this.statusLabel(clientId, ticket.ticketStatus)) === 'closed') {
+    const agentLabel = await this.statusLabel(clientId, ticket.ticketStatus);
+    if (agentLabel === 'rejected' || agentLabel === DUPLICATE_LABEL) {
+      throw new BadRequestException('This ticket is finished — its assigned agent can no longer change');
+    }
+    if (agentLabel === 'closed') {
       throw new BadRequestException('This ticket is closed — its assigned agent can only change once the ticket is reopened');
     }
 
@@ -2672,8 +2855,16 @@ export class TicketsService {
     viewer: TicketViewer,
   ) {
     const ticket = await this.findOne(id, clientId, viewer);
+    await this.assertMayResolve(ticket, clientId, viewer);
+    if (!(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) await this.assertNotTechTeam(ticket, clientId, viewer);
     // It writes the status too, so on a Closed ticket it would pull it back to
     // Resolved — the same freeze as the status dropdown.
+    {
+      const now = await this.statusLabel(clientId, ticket.ticketStatus);
+      if (now === 'rejected' || now === DUPLICATE_LABEL) {
+        throw new BadRequestException('This ticket is finished — it cannot be resolved');
+      }
+    }
     await this.assertNotClosed(ticket, clientId, viewer);
     // Editing the notes on an already-resolved ticket is not a new resolution —
     // it must not re-notify the client.
@@ -2942,11 +3133,22 @@ export class TicketsService {
       where: { ticketId },
       _sum: { hours: true },
     });
-    if (!(Number(totals._sum.hours ?? 0) > 0)) {
+    // Time on the ticket is required only while it has none at all: hours booked
+    // anywhere on it (its tasks included), or a technical task raised on it, make
+    // the Resolution tab's own time optional (client request).
+    if (!(Number(totals._sum.hours ?? 0) > 0) && !(await this.hasTechnicalTask(ticketId))) {
       throw new BadRequestException(
         `Log the time spent on this ticket before marking it ${action}`,
       );
     }
+  }
+
+  /** Whether any technical task (category or Tech-labelled) has been raised on the ticket. */
+  private async hasTechnicalTask(ticketId: string): Promise<boolean> {
+    return !!(await this.prisma.ticketTask.findFirst({
+      where: { ticketId, OR: [{ technicalAssistance: true }, { techAssistanceId: { not: null } }] },
+      select: { id: true },
+    }));
   }
 
   /**
@@ -2955,7 +3157,7 @@ export class TicketsService {
    * to clear a task that turned out not to be needed, rather than ticking it done
    * or deleting the record. A ticket with no tasks is unaffected.
    */
-  private async assertTasksComplete(ticketId: string, action: 'resolved' | 'closed') {
+  private async assertTasksComplete(ticketId: string, action: 'resolved' | 'closed' | 'rejected') {
     // A ticked technical assistance category does not block (client request): the
     // tick only raises a technical task and marks that help was needed. Its tasks
     // are counted below like every other task.
@@ -2965,6 +3167,69 @@ export class TicketsService {
     if (open > 0) {
       throw new BadRequestException(
         `${open} task${open === 1 ? ' is' : 's are'} still open on this ticket — complete or cancel ${open === 1 ? 'it' : 'them'} before marking it ${action}`,
+      );
+    }
+  }
+
+  /** Duplicate is refused once any task — technical assistance included — exists on the ticket. */
+  /**
+   * Whether the ticket has ever been resolved: resolved now, reopened since (a
+   * reopen only follows a resolve), or a resolve in its History — the last covers
+   * a ticket moved back out of Resolved before that move became a reopen.
+   */
+  private async everResolved(ticket: { id: string; resolvedAt: Date | null; reopenedCount: number }) {
+    if (ticket.resolvedAt || ticket.reopenedCount > 0) return true;
+    return !!(await this.prisma.ticketActivity.findFirst({
+      where: { ticketId: ticket.id, type: 'RESOLVED' }, select: { id: true },
+    }));
+  }
+
+  /** The tickets a Duplicate may point to: the same client's (or other internal ones), not itself, not a Duplicate. */
+  private async duplicateCandidateWhere(ticket: { id: string; customerCompanyId: string | null }, clientId: string) {
+    const dupValues = (await this.prisma.picklistOption.findMany({
+      where: { clientId, listKey: 'ticketStatus' }, select: { value: true, label: true },
+    })).filter((o) => (o.label ?? o.value).trim().toLowerCase() === DUPLICATE_LABEL).map((o) => o.value);
+    return {
+      clientId,
+      customerCompanyId: ticket.customerCompanyId,
+      id: { not: ticket.id },
+      ticketStatus: { notIn: dupValues },
+    } satisfies Prisma.TicketWhereInput;
+  }
+
+  /** Validates the original a Duplicate names (client request): required, same client. */
+  private async duplicateTarget(ticket: { id: string; customerCompanyId: string | null }, clientId: string, duplicateOfId?: string) {
+    if (!duplicateOfId) throw new BadRequestException('Pick the ticket this one duplicates');
+    const original = await this.prisma.ticket.findFirst({
+      // AND, not a spread: the candidate rule's own `id: { not: … }` must survive.
+      where: { AND: [await this.duplicateCandidateWhere(ticket, clientId), { id: duplicateOfId }] },
+      select: { id: true, ticketNumber: true },
+    });
+    if (!original) {
+      throw new BadRequestException("The original must be another of this client's tickets, not itself marked Duplicate");
+    }
+    return original;
+  }
+
+  /** The Duplicate picker's options: the same client's tickets, newest first. */
+  async duplicateCandidates(id: string, clientId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    return this.prisma.ticket.findMany({
+      where: await this.duplicateCandidateWhere(ticket, clientId),
+      select: { id: true, ticketNumber: true, subject: true },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+  }
+
+  private async assertNoTasks(ticketId: string, as: 'Duplicate' | 'Rejected') {
+    const [tasks, tech] = await Promise.all([
+      this.prisma.ticketTask.count({ where: { ticketId } }),
+      this.prisma.ticketTechAssistance.count({ where: { ticketId } }),
+    ]);
+    if (tasks > 0 || tech > 0) {
+      throw new BadRequestException(
+        `This ticket already has tasks or technical assistance — it cannot be marked ${as}`,
       );
     }
   }
@@ -3067,6 +3332,7 @@ export class TicketsService {
       ...byLabel('resolved', 'Resolved'),
       ...byLabel('closed', 'Closed'),
       ...byLabel('rejected', 'Rejected'),
+      ...byLabel('duplicate', 'Duplicate'),
       'Rejected',
     ])];
   }
@@ -4278,6 +4544,12 @@ export class TicketsService {
 
   async addWorklog(id: string, dto: CreateWorklogDto, clientId: string, actorId: string, viewer: TicketViewer) {
     const ticket = await this.findOne(id, clientId, viewer);
+    // Resolution-tab time is the functional side's; task hours (booked on a
+    // task's completion) stay open to the technical team.
+    if (!dto.taskId) {
+      await this.assertMayResolve(ticket, clientId, viewer);
+      if (!(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) await this.assertNotTechTeam(ticket, clientId, viewer);
+    }
     const hours = Number(dto.hours);
     if (!(hours > 0)) throw new BadRequestException('Hours must be greater than zero');
 
@@ -4360,8 +4632,10 @@ export class TicketsService {
     id: string, worklogId: string, dto: UpdateWorklogDto, clientId: string, actorId: string, viewer: TicketViewer,
   ) {
     const ticket = await this.findOne(id, clientId, viewer);
-    if ((await this.statusLabel(clientId, ticket.ticketStatus)) === 'closed') {
-      throw new BadRequestException('This ticket is closed — its entries can no longer be edited');
+    await this.assertMayResolve(ticket, clientId, viewer);
+    if (!(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) await this.assertNotTechTeam(ticket, clientId, viewer);
+    if (['closed', 'rejected', DUPLICATE_LABEL].includes(await this.statusLabel(clientId, ticket.ticketStatus))) {
+      throw new BadRequestException('This ticket is finished — its entries can no longer be edited');
     }
     const wl = await this.prisma.ticketWorklog.findFirst({ where: { id: worklogId, ticketId: id } });
     if (!wl) throw new NotFoundException('Worklog not found');

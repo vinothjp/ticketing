@@ -77,6 +77,13 @@ export class TicketsController {
 
   // The Assigned agent field's options: the ticket's product/module agents plus
   // the client's own consultants (all staff when it names no product).
+  // The tickets a Duplicate may point to (same client) — the Duplicate picker.
+  @Get(':id/duplicate-candidates')
+  @UseGuards(StaffGuard)
+  getDuplicateCandidates(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.ticketsService.duplicateCandidates(id, req.user.clientId, req.user);
+  }
+
   @Get(':id/assignable-agents')
   @UseGuards(StaffGuard)
   getAssignableAgents(@Param('id') id: string, @Request() req: AuthedRequest) {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { ticketSourceLabel } from '@/lib/ticketSource';
@@ -103,6 +103,20 @@ interface TicketDetail {
   // worklog or task endpoints — still sees the time charged to their contract.
   totalHoursSpent?: number;
   openTaskCount?: number;
+  /** The viewer is on the technical team — only Tasks, Conversation, Approvals and Comments are theirs. */
+  techTeamViewer?: boolean;
+  /** A technical task was raised — the Resolution tab's time becomes optional. */
+  hasTechnicalTask?: boolean;
+  /** Every task and technical assistance request on the ticket — any one bars Duplicate. */
+  taskCount?: number;
+  /** Whether this viewer may change Status / Priority: an Admin, the ticket's agent or its functional head. */
+  mayEditPanel?: boolean;
+  /** A tech lead the client ticked as a closer: finishing statuses and Resolve only. */
+  techLeadFinisher?: boolean;
+  /** Resolved at least once (even if reopened since): Rejected / Duplicate are not offered. */
+  everResolved?: boolean;
+  /** The original ticket a Duplicate points to. */
+  duplicateOf?: { id: string; ticketNumber: string; subject: string } | null;
   /** Whether this viewer may move the ticket to Resolved / Rejected / Duplicate / Closed (the client's configured closers). */
   mayFinish?: boolean;
   finishMessage?: string | null;
@@ -301,10 +315,22 @@ export default function TicketDetailPage() {
   // What a client ticket moved to "Awaiting End-user Response" asks the client
   // for — typed in the box under Status, sent with Save, required by the server.
   const [infoRequest, setInfoRequest] = useState('');
+  // Why a Resolved ticket is being taken back to work, or why it is rejected —
+  // asked under the Status dropdown, sent with Save (client request).
+  const [statusReason, setStatusReason] = useState('');
+  // The original ticket picked when marking this one Duplicate (client request).
+  const [duplicateOfId, setDuplicateOfId] = useState('');
+  const pickingDuplicate = !!draft.ticketStatus
+    && (statusOptions.find((o) => o.value === draft.ticketStatus)?.label ?? draft.ticketStatus).trim().toLowerCase() === 'duplicate';
+  const { data: duplicateCandidates = [] } = useQuery<{ id: string; ticketNumber: string; subject: string }[]>({
+    queryKey: ['ticket-duplicate-candidates', id],
+    queryFn: async () => (await api.get(`/api/tickets/${id}/duplicate-candidates`)).data,
+    enabled: !!id && pickingDuplicate,
+  });
   const isAwaitingClient = (v?: string) =>
     !!v && (statusOptions.find((o) => o.value === v)?.label ?? v).trim().toLowerCase() === 'awaiting end-user response';
   const [draftFor, setDraftFor] = useState(id);
-  if (draftFor !== id) { setDraftFor(id); setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); }
+  if (draftFor !== id) { setDraftFor(id); setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); setStatusReason(''); setDuplicateOfId(''); }
   const invalidateWorklogs = useWorklogInvalidate(id ?? '');
   const savedValues = (t: TicketDetail): Required<TicketDraft> => ({
     ticketStatus: t.ticketStatus,
@@ -317,7 +343,7 @@ export default function TicketDetailPage() {
     : [];
   const changeCount = changes.length;
   const dirty = changeCount > 0;
-  const discardAll = () => { setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); };
+  const discardAll = () => { setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); setStatusReason(''); setDuplicateOfId(''); };
   const setField = <K extends keyof TicketDraft>(k: K, v: TicketDraft[K]) =>
     setDraft((d) => {
       const next = { ...d, [k]: v };
@@ -367,6 +393,15 @@ export default function TicketDetailPage() {
       if (askingClient && !infoRequest.trim()) {
         throw new Error('Say what information you need from the client — it is emailed to them');
       }
+      // Resolved back to work is a reopen, and Rejected says why (client request).
+      const toMeaning = has('ticketStatus') ? statusMeaningOf(draft.ticketStatus!) : null;
+      const reopening = toMeaning !== null && statusMeaningOf(t.ticketStatus) === 'resolved' && !FINISHING_MEANINGS.includes(toMeaning);
+      const rejecting = toMeaning === 'rejected';
+      if ((reopening || rejecting) && !statusReason.trim()) {
+        throw new Error(reopening ? 'Say why this ticket is being reopened' : 'Say why this ticket is being rejected');
+      }
+      const duplicating = toMeaning === 'duplicate';
+      if (duplicating && !duplicateOfId) throw new Error('Pick the ticket this one duplicates');
       if (has('agentId')) {
         await api.put(`/api/tickets/${id}/technicians`, { userIds: draft.agentId === 'none' ? [] : [draft.agentId] });
       }
@@ -378,6 +413,9 @@ export default function TicketDetailPage() {
       if (has('priority')) body.priority = draft.priority;
       if (has('ticketStatus')) body.ticketStatus = draft.ticketStatus;
       if (askingClient) body.requestedInformation = infoRequest.trim();
+      if (reopening) body.reopenReason = statusReason.trim();
+      if (rejecting) body.rejectionReason = statusReason.trim();
+      if (duplicating) body.duplicateOfId = duplicateOfId;
       if (Object.keys(body).length) await api.put(`/api/tickets/${id}`, body);
       return body.ticketStatus && statusMeaningOf(body.ticketStatus as string) === 'resolved' ? 'resolved' as const : undefined;
     },
@@ -526,7 +564,21 @@ export default function TicketDetailPage() {
   // ticket back out of Closed from the status dropdown leaves those in place, and
   // a ticket that is Open again needs its clock back. (A reopen clears them too,
   // so either route brings the card back.)
-  const slaClockRunning = statusMeaning !== 'resolved' && statusMeaning !== 'closed';
+  const slaClockRunning = statusMeaning !== 'resolved' && statusMeaning !== 'closed' && statusMeaning !== 'duplicate' && statusMeaning !== 'rejected';
+  // Rejected and Duplicate are final (client request): nothing on the ticket moves again.
+  const finished = statusMeaning === 'rejected' || statusMeaning === 'duplicate';
+  // Duplicate closes the ticket; only an Admin may take back a mistaken mark.
+  const statusFrozen = statusMeaning === 'closed' || finished;
+  // The technical team works from Tasks, Conversation, Approvals and Comments only
+  // (client request; the server refuses the rest).
+  const mayEditTicket = isStaff && !ticket.techTeamViewer;
+  const mayEditPanel = mayEditTicket && ticket.mayEditPanel !== false;
+  // A tech lead the client ticked as a closer (client screen) may finish the ticket
+  // — the finishing statuses and the Resolve box — and nothing else on it.
+  const finishOnly = !mayEditPanel && ticket.techLeadFinisher === true;
+  const mayChangeStatus = mayEditPanel || finishOnly;
+  // The Client Visits tab: Admins, plus the ticket's agent and functional head read-only.
+  const visitsVisible = isTenantAdmin || (isStaff && ticket.mayEditPanel === true);
   // Resolved and waiting on the client's sign-off.
   const awaitingSignOff =
     statusMeaning === 'resolved' && !ticket.acknowledgedAt && !ticket.closedDate;
@@ -634,12 +686,12 @@ export default function TicketDetailPage() {
                 <span className="text-muted-foreground">· {hrs(supportHours!.used)} spent</span>
               </div>
             )}
-            {isStaff && dirty && (
+            {(mayEditTicket || finishOnly) && dirty && (
               <Button variant="ghost" className="shrink-0" onClick={discardAll} disabled={saveMutation.isPending}>
                 Discard
               </Button>
             )}
-            {isStaff && (
+            {(mayEditTicket || finishOnly) && (
               <Button
                 variant={dirty ? 'default' : 'outline'}
                 className="shrink-0"
@@ -910,7 +962,8 @@ export default function TicketDetailPage() {
           {isStaff && <TabsTrigger className="flex-1" value="tasks">Tasks</TabsTrigger>}
           {isStaff && <TabsTrigger className="flex-1" value="approvals">Approvals</TabsTrigger>}
           {/* Client logs are Admin-only on the API — don't offer the tab to anyone else. */}
-          {isTenantAdmin && <TabsTrigger className="flex-1" value="client-visits">Client Visits</TabsTrigger>}
+          {/* Admins schedule visits; the ticket's agent and functional head read them (client request). */}
+          {visitsVisible && <TabsTrigger className="flex-1" value="client-visits">Client Visits</TabsTrigger>}
           <TabsTrigger className="flex-1" value="comments">Comments</TabsTrigger>
           <TabsTrigger className="flex-1" value="history">History</TabsTrigger>
         </TabsList>
@@ -1029,8 +1082,17 @@ export default function TicketDetailPage() {
                         ? `Functional head of ${[ticket.productName, ticket.moduleName].filter(Boolean).join(' ')}`
                         : undefined}
                     >
-                      <div className="mb-1 text-xs text-muted-foreground">Assigned agent</div>
-                      {isStaff ? (
+                      <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
+                        Assigned agent
+                        {/* Hover-only hint (client request) — no line under the name. */}
+                        {isStaff && ownership && !ownership.canReassign && statusMeaning !== 'closed'
+                          && ticket.approvalStatus !== 'PENDING' && ticket.approvalStatus !== 'REJECTED' && (
+                          <span className="cursor-help" title="Changes with the module.">
+                            <Info className="size-3.5" />
+                          </span>
+                        )}
+                      </div>
+                      {mayEditTicket ? (
                         // A ticket has at most one agent. Selecting a name (re)assigns; "Unassigned" clears it.
                         (() => {
                           const assignedId = draft.agentId ?? ticket.technicians[0]?.user.id ?? 'none';
@@ -1040,12 +1102,12 @@ export default function TicketDetailPage() {
                           }
                           // A Closed ticket keeps its agent until it is reopened
                           // (client request; the server refuses it too).
-                          if (statusMeaning === 'closed') {
+                          if (statusMeaning === 'closed' || finished) {
                             const holder = ticket.technicians[0]?.user;
                             return (
                               <div>
                                 <div className="text-sm text-foreground">{holder ? staffLabel(holder) : 'Unassigned'}</div>
-                                <p className="text-xs text-muted-foreground">Can be changed once the ticket is reopened.</p>
+                                <p className="text-xs text-muted-foreground">{finished ? 'This ticket is finished.' : 'Can be changed once the ticket is reopened.'}</p>
                               </div>
                             );
                           }
@@ -1053,12 +1115,7 @@ export default function TicketDetailPage() {
                           // the project manager picks the agent directly.
                           if (ownership && !ownership.canReassign) {
                             const holder = ticket.technicians[0]?.user;
-                            return (
-                              <div>
-                                <div className="text-sm text-foreground">{holder ? staffLabel(holder) : 'Unassigned'}</div>
-                                <p className="text-xs text-muted-foreground">Changes with the module.</p>
-                              </div>
-                            );
+                            return <div className="text-sm text-foreground">{holder ? staffLabel(holder) : 'Unassigned'}</div>;
                           }
                           return (
                             // Typeable, 5 rows then scroll (client request). Still a
@@ -1093,7 +1150,7 @@ export default function TicketDetailPage() {
                   </div>
 
                   {/* Its own full-width row beneath the grid. */}
-                  {isStaff && (
+                  {isStaff && (shownProject || mayEditTicket) && (
                     <div>
                       <div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                         <FolderKanban className="size-3.5" /> Project
@@ -1104,10 +1161,12 @@ export default function TicketDetailPage() {
                             <div className="truncate text-sm font-medium text-foreground hover:underline">{shownProject.name}</div>
                             <div className="text-xs text-muted-foreground">{shownProject.projectNumber}</div>
                           </Link>
-                          <Button size="icon" variant="ghost" className="size-7 shrink-0"
-                            onClick={() => setField('projectId', null)} title="Unlink (saved with Save)">
-                            <X className="size-4" />
-                          </Button>
+                          {mayEditTicket && (
+                            <Button size="icon" variant="ghost" className="size-7 shrink-0"
+                              onClick={() => setField('projectId', null)} title="Unlink (saved with Save)">
+                              <X className="size-4" />
+                            </Button>
+                          )}
                         </div>
                       ) : (
                         <Select value="" onValueChange={(v) => { if (v) setField('projectId', v); }}>
@@ -1129,7 +1188,9 @@ export default function TicketDetailPage() {
             <TabsContent value="resolution">
               <ResolutionTab
                 ticket={ticket}
-                readOnly={!isStaff}
+                // Resolving is the status panel's right: Admin, functional lead, ticket agent.
+                readOnly={!mayChangeStatus || finished}
+                timeOptional={loggedHours > 0 || !!ticket.hasTechnicalTask}
                 loggedHours={loggedHours}
                 openTasks={openTasks}
                 onViewTasks={sendToOpenTasks}
@@ -1169,6 +1230,7 @@ export default function TicketDetailPage() {
             </TabsContent>
             <TabsContent value="client-visits">
               <ClientVisitsPanel
+                readOnly={!isTenantAdmin}
                 filter={{ ticketId: ticket.id }}
                 title="Visits logged against this ticket"
                 prefill={{
@@ -1229,12 +1291,13 @@ export default function TicketDetailPage() {
 
             <Card>
               <CardContent className="space-y-3 py-4 text-sm">
-                {/* Customers see status/priority read-only — only staff may change them. */}
+                {/* Status and priority are read-only except for an Admin, the ticket's
+                    agent and its functional head (client request; the server agrees). */}
                 <div>
                   <div className="mb-1 text-xs text-muted-foreground">Status</div>
                   {/* A Closed ticket's status is frozen (the server refuses too):
                       only a reopen brings it back, which moves the status itself. */}
-                  {isStaff && statusMeaning !== 'closed' ? (
+                  {mayChangeStatus && !statusFrozen ? (
                     <Select
                       value={draft.ticketStatus ?? ticket.ticketStatus}
                       onValueChange={(v) => {
@@ -1250,14 +1313,20 @@ export default function TicketDetailPage() {
                           toast.error(ticket.finishMessage || 'You are not authorised to finish this ticket');
                           return;
                         }
-                        if (signingOff && openTasks > 0) {
+                        // Duplicate only on a ticket nobody has started work on.
+                        if ((meaning === 'duplicate' || meaning === 'rejected') && (ticket.taskCount ?? 0) > 0) {
+                          toast.error(`This ticket already has tasks or technical assistance — it cannot be marked ${meaning === 'rejected' ? 'Rejected' : 'Duplicate'}`);
+                          return;
+                        }
+                        // Rejecting waits on open tasks too, but not on time or notes.
+                        if ((signingOff || meaning === 'rejected') && openTasks > 0) {
                           toast.error(
                             `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before marking it ${meaning}`,
                           );
                           sendToOpenTasks();
                           return;
                         }
-                        if (signingOff && loggedHours <= 0) {
+                        if (signingOff && loggedHours <= 0 && !ticket.hasTechnicalTask) {
                           toast.error(`Log the time spent on this ticket before marking it ${meaning} — use Log time on the Resolution tab`);
                           setTab('resolution');
                           return;
@@ -1276,7 +1345,15 @@ export default function TicketDetailPage() {
                     >
                       <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {statusOptions.map((o) => (
+                        {statusOptions
+                          .filter((o) => !finishOnly || o.value === ticket.ticketStatus || FINISHING_MEANINGS.includes(statusMeaningOf(o.value)))
+                          // Never Rejected / Duplicate once resolved, even if reopened since (client request).
+                          .filter((o) => !ticket.everResolved || o.value === ticket.ticketStatus
+                            || !['rejected', 'duplicate'].includes(statusMeaningOf(o.value)))
+                          // Back to work from Resolved is a reopen: offered as Reopened alone.
+                          .filter((o) => statusMeaning !== 'resolved' || o.value === ticket.ticketStatus
+                            || FINISHING_MEANINGS.includes(statusMeaningOf(o.value)) || statusMeaningOf(o.value) === 'reopened')
+                          .map((o) => (
                           <SelectItem
                             key={o.value}
                             value={o.value}
@@ -1295,7 +1372,7 @@ export default function TicketDetailPage() {
                   {/* Picking "Awaiting End-user Response" on a client ticket asks
                       what is needed, right here under the dropdown; it goes out
                       with Save. */}
-                  {isStaff && ticket.customerCompany && draft.ticketStatus !== undefined && isAwaitingClient(draft.ticketStatus) && (
+                  {mayEditPanel && ticket.customerCompany && draft.ticketStatus !== undefined && isAwaitingClient(draft.ticketStatus) && (
                     <div className="mt-2 space-y-1">
                       <label htmlFor="info-request" className="text-xs font-medium text-foreground">
                         Information required from the client
@@ -1311,6 +1388,47 @@ export default function TicketDetailPage() {
                         Emailed to the client and posted in the chat on Save. The SLA clock pauses until they respond.
                       </p>
                     </div>
+                  )}
+                  {mayChangeStatus && draft.ticketStatus !== undefined && draft.ticketStatus !== ticket.ticketStatus
+                    && ((statusMeaning === 'resolved' && !FINISHING_MEANINGS.includes(statusMeaningOf(draft.ticketStatus)))
+                      || statusMeaningOf(draft.ticketStatus) === 'rejected') && (
+                    <div className="mt-2 space-y-1">
+                      <label htmlFor="status-reason" className="text-xs font-medium text-foreground">
+                        {statusMeaningOf(draft.ticketStatus) === 'rejected' ? 'Why is this ticket being rejected?' : 'Why is this ticket being reopened?'}
+                        <span className="text-destructive"> *</span>
+                      </label>
+                      {/* Glows for a second as it appears, so the required reason isn't missed. */}
+                      <Textarea id="status-reason" rows={3} autoFocus className="prompt-glow"
+                        value={statusReason} onChange={(e) => setStatusReason(e.target.value)} />
+                    </div>
+                  )}
+                  {mayChangeStatus && pickingDuplicate && draft.ticketStatus !== ticket.ticketStatus && (
+                    <div className="mt-2 space-y-1">
+                      <label className="text-xs font-medium text-foreground">
+                        Duplicate of which ticket?<span className="text-destructive"> *</span>
+                      </label>
+                      <div className="prompt-glow rounded-md">
+                        <Combobox
+                          value={duplicateOfId}
+                          options={duplicateCandidates.map((c) => ({ value: c.id, label: `${c.ticketNumber} — ${c.subject}` }))}
+                          onChange={(v) => setDuplicateOfId(v)}
+                          placeholder="Type a ticket number or subject"
+                          emptyText="No ticket of this client matches"
+                          maxRows={6}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {statusMeaning === 'duplicate' && ticket.duplicateOf && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Duplicate of{' '}
+                      <Link to={`/tickets/${ticket.duplicateOf.id}`} className="font-medium text-primary hover:underline">
+                        {ticket.duplicateOf.ticketNumber}
+                      </Link>{' '}— {ticket.duplicateOf.subject}
+                    </p>
+                  )}
+                  {isStaff && finished && (
+                    <p className="mt-1 text-xs text-muted-foreground">Final — raise a new ticket instead.</p>
                   )}
                   {isStaff && statusMeaning === 'closed' && (
                     <p className="mt-1 text-xs text-muted-foreground">
@@ -1330,7 +1448,7 @@ export default function TicketDetailPage() {
                 </div>
                 <div>
                   <div className="mb-1 text-xs text-muted-foreground">Priority</div>
-                  {isStaff ? (
+                  {mayEditPanel ? (
                     <Select
                       value={(draft.priority ?? ticket.priority) || undefined}
                       onValueChange={(v) => { if (v) setField('priority', v); }}

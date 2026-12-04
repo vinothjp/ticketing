@@ -48,6 +48,8 @@ export interface Task {
   techAssistanceId?: string | null;
   /** Why it was not resolved / not completed. */
   outcomeNote?: string | null;
+  /** How a technical task was resolved — the technical side's, apart from the description. */
+  resolutionNotes?: string | null;
   followsTaskId?: string | null;
   /** When a technical task's head reviewed and closed it. */
   reviewedAt?: string | null;
@@ -115,8 +117,8 @@ export default function TasksTab({
   // correct one. Same rule the backend enforces, mirrored here so the control is
   // simply disabled rather than bouncing off a 403.
   const isAdmin = !!user?.roles.includes('Admin');
-  // A technical task's lead runs it too.
-  const mayTrack = (t: Task) => isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id) || ownsCategory(t);
+  // A task's judge runs it too (see `judges` below).
+  const mayTrack = (t: Task) => isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id) || judges(t);
 
   // The ticket's functional authority: its agent now **and** its functional lead
   // (client request — a reassignment doesn't take the lead's rights away), or an
@@ -145,15 +147,28 @@ export default function TasksTab({
   const mayDelete = (t: Task) =>
     isAdmin || (t.status !== NOT_COMPLETED_TASK_STATUS
       && !(!!t.assigneeUserId && t.assigneeUserId === user?.id && !mayReopen && !ownsCategory(t)));
+  // One hierarchy for every task (client request; mirrors `TasksService.update`).
+  // Its judge — a technical task's lead, a functional task's ticket side (agent
+  // or functional head), an Admin always — runs it with every status, alone
+  // completes, cancels, reopens, reassigns and re-dates it, and books its own time
+  // optionally. The assignee works it to Resolved / Unable to complete.
+  const judges = (t: Task) => (leadOf(t) ? isAdmin || ownsCategory(t) : mayReopen);
+  const isAssignee = (t: Task) => !!t.assigneeUserId && t.assigneeUserId === user?.id;
+  const mayReassign = judges;
+  // On a technical task the functional side that raised it may still set the
+  // date; on one the lead raised themselves, they have no say either.
+  const mayEditDue = (t: Task) => judges(t) || (!!leadOf(t) && t.createdBy !== leadOf(t) && mayReopen);
+  // A task's two texts belong to opposite sides (client request): the description
+  // to whoever asked for the work, the resolution notes to whoever did it.
+  const mayEditDescription = (t: Task) => isAdmin || mayReopen || (!!t.createdBy && t.createdBy === user?.id);
+  const mayEditResolution = (t: Task) => judges(t) || isAssignee(t);
   const rightsFor = (t: Task) => ({
-    // A technical task is judged by its category's lead (or an Admin) alone —
-    // not the ticket's functional consultant (client request).
     track: mayTrack(t),
-    head: leadOf(t) ? isAdmin || ownsCategory(t) : mayReopen,
-    reopen: leadOf(t) ? isAdmin || ownsCategory(t) : mayReopen,
-    // Only the lead completes a technical task (client request).
-    complete: !leadOf(t) || isAdmin || ownsCategory(t),
+    head: judges(t),
+    reopen: judges(t),
+    complete: judges(t),
     technical: !!leadOf(t),
+    timeOptional: judges(t),
   });
   // Who may raise what, and who it may go to. Technical help is asked for on the
   // Details tab; here the functional side adds functional tasks, and a category's
@@ -506,7 +521,10 @@ export default function TasksTab({
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="outline" disabled={bulkBusy}>Assign</Button>
+                  <Button size="sm" variant="outline" disabled={bulkBusy || !chosen.every(mayReassign)}
+                    title={chosen.every(mayReassign) ? undefined : 'Only the technical lead or an admin can reassign a technical task'}>
+                    Assign
+                  </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
                   <DropdownMenuItem onSelect={() => bulkAssign('')}>Unassigned</DropdownMenuItem>
@@ -751,6 +769,10 @@ export default function TasksTab({
         usersFor={(t) => teamFor(t.techAssistanceId, entryOf(t) ? null : leadOf(t))}
         canTrack={(t) => mayTrack(t)}
         canEdit={(t) => mayEdit(t) || ownsCategory(t)}
+        canReassign={mayReassign}
+        canEditDue={mayEditDue}
+        canEditDescription={mayEditDescription}
+        canEditResolution={mayEditResolution}
         canDelete={mayDelete}
         rightsFor={rightsFor}
         pendingStatus={pendingStatus}

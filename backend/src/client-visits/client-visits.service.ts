@@ -2,6 +2,7 @@ import {
   BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isFunctionalOwner } from '../tickets/tech-assistance';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateClientVisitDto, UpdateClientVisitDto, VISIT_STATUS_LABELS } from './dto/client-visit.dto';
 import { exportSheet, tenantDateFormat } from '../lib/spreadsheet';
@@ -378,6 +379,17 @@ export class ClientVisitsService {
 
   async findAll(clientId: string, filters: VisitFilters, actor: VisitActor) {
     const where = this.listWhere(clientId, filters, actor);
+    // A ticket's agent and functional head read every visit logged against it —
+    // read-only, on the ticket's Client Visits tab (client request).
+    if (!isAdmin(actor) && filters.ticketId) {
+      const ticket = await this.prisma.ticket.findFirst({
+        where: { id: filters.ticketId, clientId },
+        select: { id: true, customerCompanyId: true, productId: true, moduleId: true },
+      });
+      if (ticket && (await isFunctionalOwner(this.prisma, clientId, ticket, actor.id))) {
+        delete where.consultantId;
+      }
+    }
 
     return this.prisma.clientVisit.findMany({
       where,

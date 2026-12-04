@@ -90,6 +90,9 @@ const ACTIVITY_TYPE: Record<string, string> = {
 /** A task the assignee did not finish stays against their name — a follow-up takes over. */
 const UNFINISHED = [UNRESOLVED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS];
 
+/** "1.5", "2" — hours to two decimals at most, for History text. */
+const hoursText = (h: number) => String(Math.round(h * 100) / 100);
+
 type TaskTicket = {
   id: string; customerCompanyId: string | null; productId: string | null; moduleId: string | null;
   technicians?: { user: { id: string } }[];
@@ -103,6 +106,46 @@ export class TasksService {
     private activity: ActivityService,
     private notifications: NotificationsService,
   ) {}
+
+  /** A person's full name for History text (username only as a fallback). */
+  private async personName(userId?: string | null) {
+    if (!userId) return null;
+    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { username: true, name: true } });
+    return u ? u.name?.trim() || u.username : null;
+  }
+
+  /** "<actor> assigned "<task>" to <assignee>" — the History line for every assignment (client request). */
+  private async logAssignment(
+    ticketId: string, actorId: string, title: string, toUserId: string | null, fromUserId: string | null,
+  ) {
+    const [actor, to, from] = await Promise.all([
+      this.personName(actorId), this.personName(toUserId), this.personName(fromUserId),
+    ]);
+    const who = actor ?? 'Someone';
+    const summary = to
+      ? from
+        ? `${who} reassigned "${title}" from ${from} to ${to}`
+        : `${who} assigned "${title}" to ${to}`
+      : `${who} unassigned "${title}"${from ? ` from ${from}` : ''}`;
+    await this.activity.log({
+      ticketId, actorUserId: actorId, type: 'TASK_ASSIGNED', summary,
+      meta: { to: toUserId, from: fromUserId },
+    });
+  }
+
+  /** Σ hours booked against one task — what its completion line quotes. */
+  private async taskHours(ticketId: string, taskId: string): Promise<number> {
+    const r = await this.prisma.ticketWorklog.aggregate({ where: { ticketId, taskId }, _sum: { hours: true } });
+    return Number(r._sum.hours ?? 0);
+  }
+
+  /** Full name (else username) per user id, for text a person reads. */
+  private async fullNames(ids: (string | null)[]): Promise<Map<string, string>> {
+    const wanted = [...new Set(ids.filter((id): id is string => !!id))];
+    if (!wanted.length) return new Map();
+    const users = await this.prisma.user.findMany({ where: { id: { in: wanted } }, select: { id: true, name: true, username: true } });
+    return new Map(users.map((u) => [u.id, u.name?.trim() || u.username]));
+  }
 
   private async assigneeName(userId?: string | null) {
     if (!userId) return null;
@@ -373,8 +416,19 @@ export class TasksService {
       },
     });
     if (!task) throw new NotFoundException('Task not found');
-    const booked = await this.bookedHours(ticketId);
-    return { ...task, hoursSpent: round4(booked.get(task.id) ?? 0) };
+    const [booked, round, logs] = await Promise.all([
+      this.bookedHours(ticketId),
+      this.reopenRound(task.id),
+      this.prisma.ticketWorklog.findMany({ where: { ticketId, taskId }, select: { hours: true, createdAt: true } }),
+    ]);
+    return {
+      ...task,
+      hoursSpent: round4(booked.get(task.id) ?? 0),
+      reopenCount: round.count,
+      // Start of the current time round — hours booked before it belong to earlier rounds.
+      roundStartedAt: round.since,
+      rounds: taskRounds(task, logs, await this.fullNames(task.statusEvents.map((e) => e.actorUserId))),
+    };
   }
 
   /**
@@ -490,6 +544,7 @@ export class TasksService {
       ticketId, actorUserId: actorId, type: 'TASK_ADDED',
       summary: `${technical ? 'Technical assistance task' : 'Task'} added: ${dto.title}`,
     });
+    if (assigneeUserId) await this.logAssignment(ticketId, actorId, task.title, assigneeUserId, null);
     // A task is often raised unassigned and picked up later; only an assignment
     // made here — or a call for technical assistance — is news to anyone. Who
     // hears of it is the Email Configuration's task events.
@@ -518,45 +573,52 @@ export class TasksService {
     // without saying why. Every other move stays with the consultant doing the
     // work. Both doors — the timer's Reopen button and the status dropdown —
     // come through here, so neither can slip past the note.
-    const reopening = !!movingTo && movingTo !== NOT_COMPLETED_TASK_STATUS
-      && (existing.status === COMPLETED_TASK_STATUS || existing.status === NOT_COMPLETED_TASK_STATUS);
+    const reopening = isReopenMove(existing.status, movingTo);
     const reopenNote = dto.reopenNote?.trim() ?? '';
     const unfinished = !!movingTo && UNFINISHED.includes(movingTo);
     let outcomeNote = dto.outcomeNote?.trim() ?? '';
     const entry = existing.techAssistanceId
       ? await this.prisma.ticketTechAssistance.findUnique({ where: { id: existing.techAssistanceId } })
       : null;
-    // A technical task's lead — the category's lead, or whoever raised a
-    // Tech-labelled task from the Tasks tab — runs it with every status the
-    // assignee has, and alone completes it (client request).
+    // One hierarchy for every task (client request). Its **judge** — a technical
+    // task's lead (the category's lead, or whoever raised a Tech-labelled task from
+    // the Tasks tab), a functional task's ticket side (its agent or functional
+    // head), an Admin always — runs it with every status, alone completes, cancels,
+    // reopens, reassigns and re-dates it, and books its own time optionally. The
+    // assignee works it to Resolved (or Unable to complete) with their time booked.
+    // A judge assigning the task to themselves is both.
     const lead = await this.taskLead(existing);
-    const isLead = !!lead && (viewer.roles.includes('Admin') || lead === viewer.id);
-    if (movingTo === RESOLVED_TASK_STATUS && !lead) {
-      throw new BadRequestException('Resolved is for technical assistance tasks — complete this task instead');
-    }
-    if (movingTo === COMPLETED_TASK_STATUS && lead && !isLead) {
-      throw new ForbiddenException('Only the technical lead can complete a technical task');
+    const isAdmin = viewer.roles.includes('Admin');
+    const technical = !!existing.techAssistanceId || existing.technicalAssistance;
+    const isLead = isAdmin || (lead ? lead === viewer.id : await this.ownsTicket(ticketId, viewer.id));
+    const isAssignee = !!existing.assigneeUserId && existing.assigneeUserId === viewer.id;
+    const judgeName = lead ? 'the technical lead' : "the ticket's functional lead or agent";
+    if (movingTo === COMPLETED_TASK_STATUS && !isLead) {
+      throw new ForbiddenException(`Only ${judgeName} or an Admin can complete this task — resolve it instead`);
     }
     // A completed technical task may be reopened (client request). Pulled back
     // into work under a category someone has since unticked, it ticks it again.
     const settled = (s: string) => (SETTLED_TASK_STATUSES as string[]).includes(s);
     const reticks = !!entry && entry.status === TECH_COMPLETED && !!movingTo && settled(existing.status) && !settled(movingTo);
     if (reopening) {
-      await this.assertMayReopen(ticketId, viewer, lead);
+      // Out of Resolved the task's own assignee may take it back to work too —
+      // nobody has judged it yet — but it still counts as a reopen, with a reason.
+      const ownResolved = existing.status === RESOLVED_TASK_STATUS && isAssignee;
+      if (!ownResolved) await this.assertMayReopen(ticketId, viewer, lead);
       if (!reopenNote) {
         throw new BadRequestException('Say why this task is being reopened');
       }
+    } else if (movingTo === UNRESOLVED_TASK_STATUS) {
+      // Retired (client request): Unable to complete alone records work not
+      // finished. A task already standing at Not resolved keeps it until moved on.
+      throw new BadRequestException('Not resolved is no longer used — mark the task Unable to complete instead');
     } else if (movingTo === NOT_COMPLETED_TASK_STATUS) {
-      // The head's verdict, never the assignee's own.
-      if (!(await this.isHead(ticketId, existing, viewer))) {
-        throw new ForbiddenException(
-          "Only the technical lead (for a technical task), the ticket's consultant (for a functional one) or an Admin can mark a task unable to complete",
-        );
+      // The judge's verdict, or the assignee reporting it — never out of Completed.
+      if (!isLead && !(isAssignee && existing.status !== COMPLETED_TASK_STATUS)) {
+        throw new ForbiddenException(`Only the task's assignee, ${judgeName} or an Admin can mark a task unable to complete`);
       }
     } else if (movingTo) {
-      // A head may also send a "Not resolved" task back to work.
-      const headResumes = existing.status === UNRESOLVED_TASK_STATUS && (await this.isHead(ticketId, existing, viewer));
-      if (!headResumes && !isLead) this.assertMayTrack(existing, viewer);
+      if (!isLead) this.assertMayTrack(existing, viewer);
     }
     if (unfinished) {
       if (!outcomeNote) throw new BadRequestException('Say why the work was not finished');
@@ -568,12 +630,61 @@ export class TasksService {
       if (UNFINISHED.includes(movingTo ?? existing.status)) {
         throw new BadRequestException('This task stays against the consultant who could not finish it — add a follow-up task instead');
       }
+      // Handed on by its judge alone — never by its own assignee (client request).
+      if (!isLead) throw new ForbiddenException(`Only ${judgeName} or an Admin can reassign this task`);
       if (dto.assigneeUserId && (await techAssistanceEnabled(this.prisma, clientId))) {
         await this.assertMayHold(clientId, ticket, entry, dto.assigneeUserId, entry ? null : lead);
       }
     }
+    // The due date is the judge's — never the assignee's (client request). On a
+    // technical task the functional side that raised it may still set it; on one
+    // the lead raised themselves, they have no say either.
+    const dueChanges = dto.dueDate !== undefined
+      && (dto.dueDate ? new Date(dto.dueDate).getTime() : null) !== (existing.dueDate?.getTime() ?? null);
+    if (dueChanges && !isLead
+      && !(lead && existing.createdBy !== lead && (await this.ownsTicket(ticketId, viewer.id)))) {
+      throw new ForbiddenException(`Only ${judgeName} can change this task's due date`);
+    }
+    // A task's two texts belong to opposite sides (client request): the description
+    // to whoever asked for the work — the ticket's functional side, or whoever
+    // raised it — and the resolution notes to whoever did it — its assignee or
+    // judge. Each side reads the other's.
+    const descriptionChanges = dto.description !== undefined && dto.description !== (existing.description ?? '');
+    if (descriptionChanges && !isAdmin && existing.createdBy !== viewer.id
+      && !(await this.ownsTicket(ticketId, viewer.id))) {
+      throw new ForbiddenException("Only the ticket's functional side or whoever raised this task can change its description");
+    }
+    const notesChange = dto.resolutionNotes !== undefined
+      && dto.resolutionNotes.trim() !== (existing.resolutionNotes ?? '');
+    // Locked once judged (client request): Completed signs them off and Unable to
+    // complete closes the task — a reopen (with its reason) is how they change,
+    // and the old notes stay in the audit history.
+    if (notesChange && (existing.status === COMPLETED_TASK_STATUS || existing.status === NOT_COMPLETED_TASK_STATUS)) {
+      throw new BadRequestException('This task is settled — reopen it to change its resolution notes');
+    }
+    if (notesChange && !isLead && !isAssignee) {
+      throw new ForbiddenException(`Only the task's assignee or ${judgeName} can write its resolution notes`);
+    }
+    // Required on Resolved / Completed: on the move there, and on any later edit
+    // of the notes while the task stands there.
+    const standsAt = movingTo ?? existing.status;
+    if ((standsAt === RESOLVED_TASK_STATUS || standsAt === COMPLETED_TASK_STATUS)
+      && (movingTo || notesChange)
+      && !(dto.resolutionNotes ?? existing.resolutionNotes ?? '').trim()) {
+      throw new BadRequestException(`Write how "${existing.title}" was resolved before ${movingTo === RESOLVED_TASK_STATUS ? 'resolving' : movingTo ? 'completing' : 'saving'} it`);
+    }
+    // Cancelling is the judge's call alone, and has to say why (client request).
+    // The reason is kept in `outcomeNote` — the task's "why it ended unfinished" —
+    // and on the trail.
+    const cancelling = movingTo === 'CANCELLED';
+    if (cancelling && !isLead) {
+      throw new ForbiddenException(`Only ${judgeName} or an Admin can cancel this task`);
+    }
+    if (cancelling) {
+      if (!outcomeNote) throw new BadRequestException(`Say why "${existing.title}" is being cancelled`);
+    }
     // Editing the task itself, as opposed to moving its status.
-    if (dto.title !== undefined || dto.description !== undefined || dto.assigneeUserId !== undefined || dto.dueDate !== undefined) {
+    if (dto.title !== undefined || dto.assigneeUserId !== undefined || dto.dueDate !== undefined) {
       await this.assertMayEdit(ticketId, existing, viewer);
     }
 
@@ -615,12 +726,22 @@ export class TasksService {
     // exempt — a task that turned out not to be needed is settled honestly with
     // no time against it.
     // Time is booked once per task before it is completed or given up on.
-    if (movingTo === 'DONE' || movingTo === RESOLVED_TASK_STATUS || unfinished) {
+    // The technical lead's (or an Admin's) own time on a technical task is
+    // optional; its consultants must book theirs (client request).
+    if ((movingTo === 'DONE' || movingTo === RESOLVED_TASK_STATUS || unfinished) && !isLead) {
       await this.assertTaskTimeLogged(ticketId, taskId, existing.title, unfinished ? 'unable to complete' : movingTo === 'DONE' ? 'done' : 'resolved');
     }
 
     const hours = movingTo
-      ? await this.recordStatusChange(existing, movingTo, actorId, reopening ? reopenNote : unfinished ? outcomeNote : null)
+      ? await this.recordStatusChange(
+        existing, movingTo, actorId, reopening ? reopenNote : unfinished || cancelling ? outcomeNote : null,
+        // The notes as they stand: on a reopen, the round being closed; on a
+        // resolve / complete, the ones that settled it.
+        reopening ? existing.resolutionNotes
+          : movingTo === RESOLVED_TASK_STATUS || movingTo === COMPLETED_TASK_STATUS
+            ? (notesChange ? dto.resolutionNotes!.trim() || null : existing.resolutionNotes)
+            : null,
+      )
       : undefined;
 
     const task = await this.prisma.ticketTask.update({
@@ -628,11 +749,12 @@ export class TasksService {
       data: {
         ...(dto.title !== undefined && { title: dto.title }),
         ...(dto.description !== undefined && { description: dto.description }),
+        ...(notesChange && { resolutionNotes: dto.resolutionNotes!.trim() || null }),
         ...(dto.assigneeUserId !== undefined && {
           assigneeUserId: dto.assigneeUserId || null,
           assigneeName: await this.assigneeName(dto.assigneeUserId),
         }),
-        ...(dto.dueDate !== undefined && { dueDate: dto.dueDate ? new Date(dto.dueDate) : null }),
+        ...(dueChanges && { dueDate: dto.dueDate ? new Date(dto.dueDate) : null }),
         ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
         ...(movingTo && {
           status: movingTo,
@@ -644,7 +766,7 @@ export class TasksService {
             ? { reviewedAt: new Date(), reviewedByName: await this.assigneeName(actorId) }
             : { reviewedAt: null, reviewedByName: null }),
         }),
-        ...(unfinished && { outcomeNote }),
+        ...((unfinished || cancelling) && { outcomeNote }),
       },
     });
 
@@ -664,6 +786,10 @@ export class TasksService {
         assigneeUserId: handedTo, actorId, reassigned: !!existing.assigneeUserId, technicalAssistance: false,
       });
     }
+    // Every change of hands goes into History: who gave the task to whom.
+    if (handingOver) {
+      await this.logAssignment(ticketId, actorId, task.title, dto.assigneeUserId || null, existing.assigneeUserId);
+    }
 
     if (movingTo) {
       const label = (s: string) => TASK_STATUS_LABELS[s] ?? s;
@@ -671,10 +797,14 @@ export class TasksService {
         ticketId,
         actorUserId: actorId,
         type: ACTIVITY_TYPE[movingTo] ?? 'TASK_STATUS_CHANGED',
-        summary: `Task "${task.title}": ${label(existing.status)} → ${label(movingTo)}`
+        summary: movingTo === COMPLETED_TASK_STATUS
+          // Completion names what the task cost (client request).
+          ? `"${task.title}" completed — ${hoursText(await this.taskHours(ticketId, taskId))} support hours spent`
+          : `Task "${task.title}": ${label(existing.status)} → ${label(movingTo)}`
           + (reopening ? ` — reopened: ${reopenNote}` : '')
           // Names who could not finish it, so the record reads on its own.
-          + (unfinished ? ` — ${existing.assigneeName ?? 'unassigned'}: ${outcomeNote}` : ''),
+          + (unfinished ? ` — ${existing.assigneeName ?? 'unassigned'}: ${outcomeNote}` : '')
+          + (cancelling ? ` — ${outcomeNote}` : ''),
         meta: { taskId, from: existing.status, to: movingTo, ...(reopening && { reopenNote }) },
       });
     }
@@ -691,15 +821,17 @@ export class TasksService {
       });
     }
 
-    // "Resolved" and "Not resolved" both wait on the head's decision, so tell them.
-    if (movingTo === UNRESOLVED_TASK_STATUS || movingTo === RESOLVED_TASK_STATUS) {
+    // Resolved waits on the head's decision, and Unable to complete is news to them,
+    // so tell them (the head acting themselves is filtered out below).
+    if (movingTo === UNRESOLVED_TASK_STATUS || movingTo === NOT_COMPLETED_TASK_STATUS || movingTo === RESOLVED_TASK_STATUS) {
       const holders = ticket.technicians?.map((t) => t.user.id) ?? [];
       const heads = (lead ? [lead] : holders).filter((id) => id !== actorId);
       const resolved = movingTo === RESOLVED_TASK_STATUS;
       await this.notifications.notifyMany(heads, {
         clientId, ticketId,
         type: resolved ? 'TASK_RESOLVED' : 'TASK_UNRESOLVED',
-        title: resolved ? 'Task resolved — mark it completed' : 'Task not resolved',
+        title: resolved ? 'Task resolved — mark it completed'
+          : movingTo === NOT_COMPLETED_TASK_STATUS ? 'Task unable to complete' : 'Task not resolved',
         body: resolved ? `"${task.title}" — ${existing.assigneeName ?? 'the consultant'} has finished it` : `"${task.title}" — ${outcomeNote}`,
         link: `/tickets/${ticketId}?tab=tasks`,
       });
@@ -731,6 +863,25 @@ export class TasksService {
   }
 
   /**
+   * How often a task has been reopened (pulled out of Completed / Unable to
+   * complete) and when the latest reopen started the current time round.
+   */
+  private async reopenRound(taskId: string): Promise<{ count: number; since: Date | null }> {
+    const events = await this.prisma.ticketTaskStatusEvent.findMany({
+      where: {
+        taskId,
+        OR: [
+          { fromStatus: { in: [COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS] }, toStatus: { not: NOT_COMPLETED_TASK_STATUS } },
+          { fromStatus: RESOLVED_TASK_STATUS, toStatus: { in: RESOLVED_REOPEN_TARGETS } },
+        ],
+      },
+      orderBy: { at: 'desc' },
+      select: { at: true },
+    });
+    return { count: events.length, since: events[0]?.at ?? null };
+  }
+
+  /**
    * A task is only done once the work on it has been booked. `TicketWorklog` is
    * the billable record, written by the log-time prompt the edit screen raises on
    * a status change — so a task ticked done against an empty timesheet is one
@@ -743,8 +894,11 @@ export class TasksService {
     title: string,
     outcome: 'done' | 'unable to complete' | 'resolved' = 'done',
   ) {
+    // A reopened task starts a fresh round (client request): its new finish needs
+    // time booked since the reopen. The task's total stays the sum of every round.
+    const { since } = await this.reopenRound(taskId);
     const totals = await this.prisma.ticketWorklog.aggregate({
-      where: { ticketId, taskId },
+      where: { ticketId, taskId, ...(since && { createdAt: { gte: since } }) },
       _sum: { hours: true },
     });
     if (!(Number(totals._sum.hours ?? 0) > 0)) {
@@ -768,6 +922,7 @@ export class TasksService {
     toStatus: string,
     actorId: string,
     note: string | null = null,
+    resolutionNotes: string | null = null,
   ): Promise<number> {
     await this.prisma.ticketTaskStatusEvent.create({
       data: {
@@ -776,6 +931,7 @@ export class TasksService {
         fromStatus: existing.status,
         toStatus,
         note,
+        resolutionNotes,
         actorUserId: actorId,
         // Denormalised, like TicketMessage.authorName — the trail then renders
         // without a join, and keeps naming whoever acted even if they leave.
@@ -831,4 +987,60 @@ export class TasksService {
     }
     return { message: 'Task deleted', worklogsRemoved: removed.count, hoursRemoved: removed.hours, categoryWithdrawn };
   }
+}
+
+/**
+ * A task's history, one entry per round (client request): a reopen ends a round
+ * and starts the next. Each carries the hours booked in it (`TicketWorklog`, by
+ * when they were booked — the same split `reopenRound` makes), the move that
+ * settled it, its resolution notes (an ended round's from the reopen's snapshot,
+ * the current one's from the task) and, when it was reopened, by whom and why.
+ */
+function taskRounds(
+  task: {
+    createdAt: Date; status: string; resolutionNotes: string | null;
+    statusEvents: { fromStatus: string | null; toStatus: string; at: Date; actorUserId: string | null; actorName: string | null; note: string | null; resolutionNotes: string | null }[];
+  },
+  logs: { hours: unknown; createdAt: Date }[],
+  names: Map<string, string>,
+) {
+  // Live full name; the stored name only for someone since deleted.
+  const who = (e: { actorUserId: string | null; actorName: string | null }) =>
+    (e.actorUserId && names.get(e.actorUserId)) || e.actorName;
+  const isReopen = (e: { fromStatus: string | null; toStatus: string }) => isReopenMove(e.fromStatus, e.toStatus);
+  const finishing = [RESOLVED_TASK_STATUS, COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, 'CANCELLED'] as string[];
+  const reopens = task.statusEvents.filter(isReopen);
+  const starts = [task.createdAt, ...reopens.map((e) => e.at)];
+  return starts.map((start, i) => {
+    const ended = reopens[i] ?? null;
+    const within = (d: Date) => d >= start && (!ended || d < ended.at);
+    const hours = logs.filter((l) => within(l.createdAt)).reduce((sum, l) => sum + Number(l.hours), 0);
+    const settled = [...task.statusEvents].reverse().find((e) => within(e.at) && finishing.includes(e.toStatus));
+    const current = !ended && [RESOLVED_TASK_STATUS, COMPLETED_TASK_STATUS].includes(task.status);
+    return {
+      round: i + 1,
+      hours: round4(hours),
+      // Why it was cancelled / not completed, when that is how it was settled.
+      settled: settled ? { status: settled.toStatus, at: settled.at, by: who(settled), reason: settled.note } : null,
+      // An ended round: as it stood when reopened, else as it was settled with.
+      resolutionNotes: ended
+        ? ended.resolutionNotes ?? settled?.resolutionNotes ?? null
+        : current ? task.resolutionNotes : null,
+      reopened: ended ? { at: ended.at, by: who(ended), reason: ended.note } : null,
+    };
+  });
+}
+
+/** Resolved back to these is a reopen too (client request): the work was not done. */
+const RESOLVED_REOPEN_TARGETS = ['OPEN', RUNNING_TASK_STATUS];
+
+/**
+ * A reopen: out of Completed / Unable to complete to anything but the latter, or
+ * out of Resolved back to work. It needs the reopen right and a reason, and starts
+ * a new round (time, history). One rule for the move, `reopenRound` and the history.
+ */
+function isReopenMove(from: string | null, to: string | null): boolean {
+  if (!from || !to || from === to) return false;
+  if (from === COMPLETED_TASK_STATUS || from === NOT_COMPLETED_TASK_STATUS) return to !== NOT_COMPLETED_TASK_STATUS;
+  return from === RESOLVED_TASK_STATUS && RESOLVED_REOPEN_TARGETS.includes(to);
 }

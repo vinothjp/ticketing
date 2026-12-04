@@ -54,6 +54,7 @@ export const FREE_STATUS_LABELS = [
   'resolved',
   'closed',
   'rejected',
+  'duplicate',
 ];
 
 /**

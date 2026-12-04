@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Info, Save, Trash2 } from 'lucide-react';
+import { Info, Save, Trash2 } from 'lucide-react';
 import api from '../../../lib/api';
+import { taskStatusLabel, taskStatusPill } from './taskMeta';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -30,6 +31,8 @@ export interface TechEntry {
   taskCount: number;
   openTasks: number;
   unclosedTasks: number;
+  /** The newest open task (else the newest) — named on the category's row. */
+  currentTask?: { title: string; status: string } | null;
 }
 export interface TechAssistanceData {
   enabled: boolean;
@@ -75,6 +78,7 @@ export function TechAssistanceField({
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error saving technical assistance'),
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
+      qc.invalidateQueries({ queryKey: ['ticket-tasks', ticketId] });
       qc.invalidateQueries({ queryKey: ['ticket-activity', ticketId] });
       qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
     },
@@ -113,9 +117,8 @@ export function TechAssistanceField({
         <DialogContent className="flex flex-col overflow-hidden sm:max-w-2xl" onOpenAutoFocus={(e) => e.preventDefault()}>
           <DialogHeader><DialogTitle>Technical assistance</DialogTitle></DialogHeader>
           <div className="-mx-1 overflow-y-auto px-1">
-            <TechAssistancePanel ticketId={ticketId} data={data} settled={settled} draft={draft} onDraft={setDraft}
-              // Nothing else pending → the job is done, close the box too.
-              onAssigned={(rest) => { if (!techChangeCount(techChanges(data, rest))) setOpen(false); }} />
+            <TechAssistancePanel data={data} settled={settled} draft={draft} onDraft={setDraft}
+              />
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={close} disabled={save.isPending}>Cancel</Button>
@@ -161,59 +164,23 @@ function AssignedToLead({ lead }: { lead: TechPerson | undefined }) {
  * it is not on the ticket yet, go out on Save & close, as do consultant
  * withdrawals. A category is ticked while it has live work: completing its
  * task unticks it, and ticking it again raises a new task (no reopen step).
- * Only "Not completed" keeps it ticked, for the follow-up. Mark completed acts
- * at once.
+ * Only "Not completed" keeps it ticked, for the follow-up. There is no Mark
+ * completed button (client request): the category is a marker, and its tasks'
+ * own statuses say whether the work is done.
  */
 function TechAssistancePanel({
-  ticketId, data, settled, draft, onDraft, onAssigned,
+  data, settled, draft, onDraft,
 }: {
-  ticketId: string;
   data: TechAssistanceData;
   settled: boolean;
   draft: TechDraft;
   onDraft: (d: TechDraft) => void;
-  /** A task was assigned; `rest` is what is still unsaved in the box. */
-  onAssigned?: (rest: TechDraft) => void;
 }) {
-  const qc = useQueryClient();
   // The category whose Add task is open, and what is being typed into it.
   const [adding, setAdding] = useState<TechRow | null>(null);
   const [task, setTask] = useState<NewTechTask>({ title: '', description: '', estimate: '', dueDate: '' });
 
-  const base = `/api/tickets/${ticketId}/tech-assistance`;
-  const act = useMutation({
-    mutationFn: (fn: () => Promise<unknown>) => fn(),
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Error updating technical assistance'),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
-      qc.invalidateQueries({ queryKey: ['ticket-activity', ticketId] });
-      qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
-    },
-  });
 
-  // Assign raises the task at once (client request) — the category first when it
-  // is not on the ticket yet — rather than staging it for Save & close.
-  const assign = useMutation({
-    mutationFn: (r: TechRow) => saveTechChanges(ticketId, r.entry
-      ? { request: [], withdraw: [], tasks: [{ entryId: r.entry.id, label: r.label, task }] }
-      : { request: [{ category: r.category, label: r.label, task }], withdraw: [], tasks: [] }),
-    onSuccess: (_d, r) => {
-      toast.success(`Task assigned to ${r.lead ? staffLabel(r.lead) : 'the technical lead'}`);
-      // Anything staged for this category is now done.
-      const rest = { ...draft, tasks: { ...draft.tasks } };
-      delete rest.tasks[r.category];
-      onDraft(rest);
-      setAdding(null);
-      onAssigned?.(rest);
-    },
-    onError: (e: { response?: { data?: { message?: string } } }) => toast.error(e.response?.data?.message || 'Error assigning the task'),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
-      qc.invalidateQueries({ queryKey: ['ticket-tasks', ticketId] });
-      qc.invalidateQueries({ queryKey: ['ticket-activity', ticketId] });
-      qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
-    },
-  });
   if (!techShown(data)) return null;
 
   const mayRequest = data.canRequest && !settled;
@@ -248,13 +215,16 @@ function TechAssistancePanel({
   const submit = () => {
     if (!adding) return;
     if (!task.title.trim()) return toast.error('A task needs a title');
-    assign.mutate(adding);
+    // Assign only stages the task (client request): back to the categories, and
+    // Save & close is what raises it.
+    patch('tasks', adding.category, task);
+    setAdding(null);
   };
 
   return (
     <div className="space-y-1">
       <p className="pb-2 text-xs text-muted-foreground">
-        Tick a category and Assign its task — it goes to the category’s technical lead at once.
+        Tick a category and Assign its task — Save &amp; close sends it to the category’s technical lead.
       </p>
 
       {rows.map((r) => {
@@ -291,21 +261,20 @@ function TechAssistancePanel({
             </span>
             {/* One line: state, count, what Save will do, then the action. */}
             <div className="ml-auto flex min-w-0 items-center gap-2 whitespace-nowrap">
-              {live && (
-                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800 uppercase dark:bg-amber-950/40 dark:text-amber-300">
-                  Open
-                </span>
-              )}
               {/* Finished work stays listed, unticked — ticking again raises a new task. */}
               {done && !r.task && (
                 <span className="text-xs text-muted-foreground">
                   Completed · {done.taskCount} task{done.taskCount === 1 ? '' : 's'}
                 </span>
               )}
-              {live && !r.task && (
-                <span className="text-xs text-muted-foreground" title={live.reopenNote ?? undefined}>
-                  {live.taskCount} task{live.taskCount === 1 ? '' : 's'}
-                  {live.openTasks > 0 && ` · ${live.openTasks} open`}
+              {/* The current task by name and status (client request) — not counts. */}
+              {live && !r.task && live.currentTask && (
+                <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+                  title={[live.currentTask.title, live.reopenNote].filter(Boolean).join(' — ')}>
+                  <span className="max-w-[14rem] truncate">~current task: {live.currentTask.title}</span>
+                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${taskStatusPill(live.currentTask.status)}`}>
+                    {taskStatusLabel(live.currentTask.status)}
+                  </span>
                 </span>
               )}
               {r.task && pending(`New task “${r.task.title}” — added when you save`)}
@@ -313,12 +282,6 @@ function TechAssistancePanel({
               <span className="ml-auto flex items-center gap-1">
                 {r.task && (
                   <Button size="sm" variant="ghost" onClick={() => openAdd(r)}>Edit</Button>
-                )}
-                {live && !settled && live.status === 'OPEN' && live.canWork && !r.task && (
-                  <Button size="sm" variant="outline" disabled={act.isPending}
-                    onClick={() => act.mutate(() => api.post(`${base}/${live.id}/complete`))}>
-                    <CheckCircle2 className="size-4" /> Mark completed
-                  </Button>
                 )}
                 {live && mayRequest && live.taskCount === 0 && !r.task && (
                   <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Withdraw"
@@ -363,9 +326,9 @@ function TechAssistancePanel({
             <AssignedToLead lead={adding?.lead} />
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setAdding(null)} disabled={assign.isPending}>Cancel</Button>
-            <Button onClick={submit} disabled={!task.title.trim() || assign.isPending}>
-              {assign.isPending ? 'Assigning…' : 'Assign'}
+            <Button variant="ghost" onClick={() => setAdding(null)}>Cancel</Button>
+            <Button onClick={submit} disabled={!task.title.trim()}>
+              Assign
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1057,6 +1057,9 @@ model Ticket {
   // APPROVED = active (assignable); REJECTED = declined (reason required, emailed).
   approvalStatus        String       @default("NONE")
   rejectionReason       String?
+  // The ticket this one duplicates — picked when it is marked Duplicate (client
+  // request), same client only. Plain id, no FK: tickets are never deleted.
+  duplicateOfId         String?
   approvedById          String?
   approvedAt            DateTime?
   rejectedById          String?
@@ -1135,7 +1138,13 @@ model TicketTask {
   // the rows that predate the column (backfilled by the manual migration).
   taskNumber     Int?
   title          String
+  // What the task asks for — written by whoever raised it (on a technical task,
+  // the functional side). Shown while the task is being worked.
   description    String?
+  // How a technical task was resolved — written by its consultant (or lead) when
+  // it moves to Resolved / Completed; the functional side reads it. Separate from
+  // `description` (client request).
+  resolutionNotes String?
   assigneeUserId String?
   assigneeName   String?
   status         String    @default("OPEN")
@@ -1191,6 +1200,9 @@ model TicketTaskStatusEvent {
   // Why a completed task was reopened. Mandatory on that one transition and
   // empty on every other, so the trail says what pulled the task back open.
   note        String?
+  // On a reopen: the resolution notes as they stood when the round ended, so each
+  // round keeps its own after the next resolve rewrites the task's (client request).
+  resolutionNotes String?
 
   @@index([taskId, at])
   @@index([ticketId, at])

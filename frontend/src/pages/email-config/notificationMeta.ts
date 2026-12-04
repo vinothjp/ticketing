@@ -15,7 +15,7 @@ export const NOTIFICATION_EVENTS: { value: string; label: string }[] = [
   { value: 'TICKET_CLOSED', label: 'Ticket closed' },
   { value: 'SLA_BREACHED', label: 'SLA breached' },
   { value: 'TICKET_ESCALATED', label: 'Ticket escalated' },
-  { value: 'TASK_ASSIGNED', label: 'Task assigned' },
+  { value: 'TASK_ASSIGNED', label: 'Task assigned (Functional)' },
   { value: 'TECHNICAL_ASSISTANCE_REQUESTED', label: 'Technical assistance requested' },
 ];
 

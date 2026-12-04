@@ -37,15 +37,31 @@ export const taskStatusChoices = (
 ) => TASK_STATUSES.filter(({ value }) => {
   if (value === status) return true;
   if (value === 'DONE' && rights.complete === false) return false;
-  // Resolved is a technical task's consultant saying it is finished — never a reopen target.
+  // Whoever completes a task may, whether or not they run it (a functional task's lead).
+  if (value === 'DONE' && rights.complete && status !== NOT_COMPLETED_TASK_STATUS) return true;
+  // Resolved is the assignee saying it is finished, for the judge to check — on
+  // functional tasks too (client request). Never a reopen target.
   if (value === RESOLVED_TASK_STATUS) {
-    return !!rights.technical && rights.track && status !== 'DONE' && status !== NOT_COMPLETED_TASK_STATUS;
+    return rights.track && status !== 'DONE' && status !== NOT_COMPLETED_TASK_STATUS;
   }
-  if (value === NOT_COMPLETED_TASK_STATUS) return rights.head;
+  // Not resolved is retired (client request): Unable to complete alone records
+  // unfinished work, and the assignee may report it too — but never out of
+  // Completed. A task already standing at Not resolved still shows it (above).
+  // `head` is the task's judge — its technical lead, or the ticket's functional
+  // side for a functional task. Mirrors `TasksService.update`.
+  if (value === UNRESOLVED_TASK_STATUS) return false;
+  if (value === NOT_COMPLETED_TASK_STATUS) {
+    return rights.head || (rights.track && status !== 'DONE');
+  }
+  // Cancelled by the judge (or an Admin), never the assignee (client request).
+  if (value === 'CANCELLED') return rights.head;
+  // Resolved back to work is a reopen too (client request), with a reason — open to
+  // whoever may reopen and to the task's own consultant. Mirrors `TasksService.update`.
+  if (status === RESOLVED_TASK_STATUS && (value === 'OPEN' || value === 'IN_PROGRESS')) return rights.reopen || rights.track;
   if (status === 'DONE' || status === NOT_COMPLETED_TASK_STATUS) {
-    return rights.reopen && value !== UNRESOLVED_TASK_STATUS;
+    return rights.reopen;
   }
-  if (value === UNRESOLVED_TASK_STATUS) return rights.track;
+  // A judge may still move on a task left at Not resolved from before.
   return rights.track || (status === UNRESOLVED_TASK_STATUS && rights.head);
 });
 

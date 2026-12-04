@@ -140,3 +140,12 @@
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 }
+
+/* A one-second glow on a field that has just appeared and must be filled in
+   (e.g. the reopen / reject reason under the ticket's Status). Runs once on mount. */
+@keyframes prompt-glow {
+  0%, 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--primary) 45%, transparent); border-color: var(--primary); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.prompt-glow { animation: prompt-glow 1s ease-out; }
+@media (prefers-reduced-motion: reduce) { .prompt-glow { animation: none; } }

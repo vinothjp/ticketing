@@ -26,6 +26,9 @@ export class CreateTaskDto {
 export class UpdateTaskDto {
   @IsOptional() @IsString() title?: string;
   @IsOptional() @IsString() description?: string;
+  // A technical task's resolution notes — the technical side's, required on its
+  // move to Resolved / Completed (`TasksService.update`).
+  @IsOptional() @IsString() resolutionNotes?: string;
   @IsOptional() @IsString() assigneeUserId?: string;
   @IsOptional() @IsIn(TASK_STATUSES as unknown as string[]) status?: string;
   @IsOptional() @IsDateString() dueDate?: string;
@@ -43,6 +46,7 @@ export class UpdateTaskDto {
   // transition (`TasksService.update` rejects a blank one) and ignored on every
   // other, so it is optional here.
   @IsOptional() @IsString() reopenNote?: string;
-  // Why the work was not finished — required to mark a task Not resolved or Not completed.
+  // Why the work was not finished — required to mark a task Not resolved or Not
+  // completed (a listed reason), and to cancel a technical task (free text).
   @IsOptional() @IsString() outcomeNote?: string;
 }

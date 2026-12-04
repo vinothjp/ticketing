@@ -72,6 +72,22 @@ export async function mayFinishTicket(
   return { allowed: false, closers };
 }
 
+/**
+ * The client ticks Tech lead and `viewerId` is this ticket's tech lead. Such a
+ * lead may finish the ticket — resolve it (with its notes and time), reject,
+ * duplicate or close it — though the rest of the ticket stays the functional
+ * side's (client request: "that is why we have given that option").
+ */
+export async function isTickedTechLead(
+  prisma: PrismaService,
+  clientId: string,
+  t: TicketScope & { id: string },
+  viewerId: string,
+): Promise<boolean> {
+  const closers = await closersFor(prisma, clientId, t);
+  return closers.includes('TECH_LEAD') && (await techLeads(prisma, clientId, t)).includes(viewerId);
+}
+
 /** "Only the functional lead or an Admin can resolve, reject or close this client's tickets". */
 export function closersMessage(closers: TicketCloser[]): string {
   const names = closers.map((c) => CLOSER_LABEL[c]);

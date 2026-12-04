@@ -31,7 +31,7 @@ async function openTicketsRaised(prisma: PrismaService, userId: string): Promise
   });
   const finished = new Set(
     options
-      .filter((o) => ['closed', 'rejected'].includes((o.label ?? o.value).trim().toLowerCase()))
+      .filter((o) => ['closed', 'rejected', 'duplicate'].includes((o.label ?? o.value).trim().toLowerCase()))
       .map((o) => `${o.clientId}|${o.value}`),
   );
   // The literals always count too: reject() writes 'Rejected' directly rather

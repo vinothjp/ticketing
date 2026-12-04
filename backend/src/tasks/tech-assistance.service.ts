@@ -34,7 +34,7 @@ export class TechAssistanceService {
       this.prisma.ticketTechAssistance.findMany({
         where: { ticketId },
         orderBy: { requestedAt: 'asc' },
-        include: { tasks: { select: { status: true, reviewedAt: true } } },
+        include: { tasks: { select: { status: true, reviewedAt: true, title: true }, orderBy: { createdAt: 'asc' } } },
       }),
       categoryLabels(this.prisma, clientId),
       categoryLabels(this.prisma, clientId, true),
@@ -84,6 +84,13 @@ export class TechAssistanceService {
           taskCount: tasks.length,
           openTasks: tasks.filter((t) => !SETTLED_TASK_STATUSES.includes(t.status as never)).length,
           unclosedTasks: tasks.filter((t) => t.status === COMPLETED_TASK_STATUS && !t.reviewedAt).length,
+          // The dialog names the current task on the row (client request): the
+          // newest still-open one, else the newest of all.
+          currentTask: (() => {
+            const open = tasks.filter((t) => !SETTLED_TASK_STATUSES.includes(t.status as never));
+            const t = (open.length ? open : tasks).at(-1);
+            return t ? { title: t.title, status: t.status } : null;
+          })(),
         };
       }),
     };

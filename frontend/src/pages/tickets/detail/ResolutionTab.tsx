@@ -53,6 +53,7 @@ export default function ResolutionTab({
   onDraft = () => {},
   onResolve = async () => {},
   resolving = false,
+  timeOptional = false,
 }: {
   ticket: ResolutionTicket;
   /** The resolution being typed — see `ResolveDraft`. */
@@ -70,6 +71,8 @@ export default function ResolutionTab({
   openTasks?: number;
   /** Technical assistance categories still open — they block a resolution too. */
   onViewTasks?: () => void;
+  /** Hours already on the ticket or a technical task raised: this box's time is optional. */
+  timeOptional?: boolean;
 }) {
   const { fmtDateTime } = useDateFormat();
   const resolved = !!ticket.resolvedAt;
@@ -148,6 +151,7 @@ export default function ResolutionTab({
       onDraft={onDraft}
       onResolve={onResolve}
       resolving={resolving}
+      timeOptional={timeOptional}
     />
   );
 }
@@ -165,9 +169,10 @@ export default function ResolutionTab({
  */
 function ResolutionEditor({
   ticketId, resolved, closed, notice, reopenedAt, loggedHours, openTasks, onViewTasks, draft, onDraft,
-  onResolve, resolving,
+  onResolve, resolving, timeOptional,
 }: {
   ticketId: string;
+  timeOptional: boolean;
   resolved: boolean;
   /** Entries are editable in every state but Closed; the Actions column goes with it. */
   closed: boolean;
@@ -230,6 +235,11 @@ function ResolutionEditor({
     const text = notes.trim();
     const h = Number(hours);
     if (!text) { toast.error('Write the resolution notes'); return; }
+    // Optional once the ticket has hours (its tasks') or a technical task (client request).
+    if (hours.trim() === '' && timeOptional) {
+      try { await onResolve(text); } catch { /* toast already shown */ }
+      return;
+    }
     if (hours.trim() === '') { toast.error('Enter the hours spent before resolving'); return; }
     if (!(h > 0)) { toast.error('Enter hours greater than 0'); return; }
     try { await onResolve(text, { hours: h, note: text }); } catch { /* toast already shown */ }
@@ -256,14 +266,14 @@ function ResolutionEditor({
         <div className="space-y-3 rounded-lg border bg-muted/40 p-3">
           <div className="space-y-1">
             <label className="text-sm font-medium text-foreground">
-              Resolution notes
+              Resolution notes<span className="text-destructive"> *</span>
             </label>
             <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)}
               placeholder="Describe how the issue was resolved — the client sees this" />
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1">
-              <label className="text-sm font-medium text-foreground">Hours</label>
+              <label className="text-sm font-medium text-foreground">Hours{!timeOptional && <span className="text-destructive"> *</span>}</label>
               <Input
                 type="number" min={0} step="0.25" inputMode="decimal"
                 className="h-8 w-28" value={hours}

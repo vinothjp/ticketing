@@ -484,8 +484,11 @@ export default function TicketListPage() {
                   <div className="min-w-0 flex-1">
                     {/* Title + hover preview */}
                     <div className="group/tt relative inline-block max-w-full align-top">
-                      <span className="text-sm font-medium text-primary hover:underline">
-                        <span className="text-muted-foreground">#{t.ticketNumber}</span> {t.subject}
+                      {/* The description heads the row beside the number (client
+                          request), on one line; the subject only when there is none. */}
+                      <span className="line-clamp-1 text-sm font-medium text-primary hover:underline">
+                        <span className="text-muted-foreground">#{t.ticketNumber}</span>{' '}
+                        {(t.description ?? '').replace(/\s+/g, ' ').trim() || t.subject}
                       </span>
                       {[getApprovalMeta(t.approvalStatus), getReopenMeta(t.reopenRequestStatus)].map((m) => m && (
                         <span key={m.label} className={`ml-2 rounded-full border px-2 py-0.5 text-[11px] font-medium ${m.className}`}>

@@ -94,13 +94,15 @@ export function isTerminalStatus(statusLabel?: string | null) {
 }
 
 /**
- * Nobody will work it any more: Resolved, Closed — or Rejected, which
+ * Nobody will work it any more: Resolved, Closed, Duplicate — or Rejected, which
  * `reject()` writes literally and which is finished without being resolved.
  * Every "is this still open work?" question asks this, never `isTerminalStatus`
  * (Rejected used to count as open on the dashboard and the list).
  */
 export function isSettledStatus(statusLabel?: string | null) {
-  return isTerminalStatus(statusLabel) || (statusLabel ?? '').toLowerCase() === 'rejected';
+  const s = (statusLabel ?? '').toLowerCase();
+  // Duplicate closes the ticket under its own status (client request).
+  return isTerminalStatus(statusLabel) || s === 'rejected' || s === 'duplicate';
 }
 
 /** Overdue = past its due date and not yet settled (a condition, not a status). */

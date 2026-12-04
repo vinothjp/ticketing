@@ -15,14 +15,17 @@ interface Props {
   /** Values pre-filled on the "Log a visit" form. Defaults to `filter`. */
   prefill?: Record<string, string | null | undefined>;
   limit?: number;
+  /** Read only (the ticket's agent / functional head): only an Admin schedules a visit. */
+  readOnly?: boolean;
 }
 
 /**
  * Client visits for one thing — a client, a purchased product, a ticket.
  * Dropped into those screens so a logged visit shows up where the work it
- * belongs to lives. Admin-only API, so only render it for admins.
+ * belongs to lives. Admins work it; a ticket's agent and functional head get it
+ * `readOnly` on the ticket (the server returns them that ticket's visits).
  */
-export function ClientVisitsPanel({ filter, title = 'Client visits', prefill, limit = 5 }: Props) {
+export function ClientVisitsPanel({ filter, title = 'Client visits', prefill, limit = 5, readOnly = false }: Props) {
   const { fmtDate } = useDateFormat();
   const navigate = useNavigate();
   const params = new URLSearchParams();
@@ -45,12 +48,17 @@ export function ClientVisitsPanel({ filter, title = 'Client visits', prefill, li
           <ClipboardList className="size-4" /> {title}
         </h2>
         <div className="flex items-center gap-2">
-          {visits.length > 0 && (
+          {visits.length > 0 && !readOnly && (
             <Button variant="ghost" size="sm" onClick={() => navigate(`/client-visits?${qs}`)}>View all</Button>
           )}
-          <Button size="sm" onClick={() => navigate(`/client-visits/new?${newParams.toString()}`)}>
-            <Plus className="size-3.5" /> Log a visit
-          </Button>
+          {/* A disabled button shows no tooltip, so the hint sits on a wrapper. */}
+          <span title={readOnly ? 'Only an Admin can schedule a client visit' : undefined}
+            className={readOnly ? 'cursor-not-allowed' : undefined}>
+            <Button size="sm" disabled={readOnly}
+              onClick={() => navigate(`/client-visits/new?${newParams.toString()}`)}>
+              <Plus className="size-3.5" /> Log a visit
+            </Button>
+          </span>
         </div>
       </div>
 
@@ -76,8 +84,8 @@ export function ClientVisitsPanel({ filter, title = 'Client visits', prefill, li
               {visits.slice(0, limit).map((visit) => (
                 <tr
                   key={visit.id}
-                  onClick={() => navigate(`/client-visits/${visit.id}/edit`)}
-                  className="cursor-pointer border-b last:border-0 hover:bg-muted/30"
+                  onClick={readOnly ? undefined : () => navigate(`/client-visits/${visit.id}/edit`)}
+                  className={`border-b last:border-0 ${readOnly ? '' : 'cursor-pointer hover:bg-muted/30'}`}
                 >
                   <td className="px-3 py-2">{visit.visitNumber || '-'}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{fmtDate(visit.visitDate)}</td>
@@ -96,7 +104,7 @@ export function ClientVisitsPanel({ filter, title = 'Client visits', prefill, li
           </table>
           {visits.length > limit && (
             <div className="border-t px-3 py-2 text-xs text-muted-foreground">
-              Showing {limit} of {visits.length} — use “View all” for the rest.
+              Showing {limit} of {visits.length}{readOnly ? '' : ' — use “View all” for the rest'}.
             </div>
           )}
         </div>

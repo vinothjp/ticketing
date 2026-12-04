@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Trash2, Timer, Gauge } from 'lucide-react';
+import { Trash2, Timer, Gauge, Info, RotateCcw, CheckCircle2, FileText, Clock, type LucideIcon } from 'lucide-react';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,19 +12,40 @@ import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import {
   COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, RESOLVED_TASK_STATUS, UNRESOLVED_TASK_STATUS, hrs, isUnfinishedTask, taskCode,
-  taskStatusChoices, DEFAULT_NOT_FINISHED_REASONS, NOT_FINISHED_REASON_LIST,
+  taskStatusChoices, taskStatusLabel, DEFAULT_NOT_FINISHED_REASONS, NOT_FINISHED_REASON_LIST,
 } from './taskMeta';
 import type { Task, UserOption } from './TasksTab';
 import TaskComments from './TaskComments';
 import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
 import { staffLabel } from '@/lib/staffLabel';
 import { optionListQuery } from '@/lib/optionLists';
+import { useDateFormat } from '@/lib/dateFormat';
 
 const UNASSIGNED = '__none__';
 
 interface TaskDetail extends Task {
   description?: string | null;
+  /** Times pulled back out of Completed / Unable to complete. */
+  reopenCount?: number;
+  /** Start of the current time round (the latest reopen), else null. */
+  roundStartedAt?: string | null;
+  /** One entry per round — a reopen ends one and starts the next (`taskRounds`). */
+  rounds?: TaskRound[];
 }
+interface TaskRound {
+  round: number;
+  hours: number;
+  settled: { status: string; at: string; by: string | null; reason?: string | null } | null;
+  resolutionNotes: string | null;
+  reopened: { at: string; by: string | null; reason: string | null } | null;
+}
+
+/** A hover-only hint beside a label — no line of text taking up space. */
+const Hint = ({ text }: { text: string }) => (
+  <span className="ml-1 inline-flex cursor-help align-middle text-muted-foreground" title={text}>
+    <Info className="size-3.5" />
+  </span>
+);
 
 const toDateInput = (v?: string | null) => (v ? new Date(v).toISOString().slice(0, 10) : '');
 
@@ -46,6 +68,10 @@ export default function TicketTaskDialog({
   usersFor,
   canTrack,
   canEdit,
+  canReassign = () => true,
+  canEditDue = () => true,
+  canEditDescription,
+  canEditResolution = () => false,
   rightsFor,
   pendingStatus,
   onPendingHandled,
@@ -60,8 +86,16 @@ export default function TicketTaskDialog({
   canTrack: (task: Task) => boolean;
   /** Title, description, assignee and due date: the ticket's agent, the task's assignee, or an admin. */
   canEdit: (task: Task) => boolean;
+  /** Changing the assignee — on a technical task, its lead, the ticket's functional side or an Admin only. */
+  canReassign?: (task: Task) => boolean;
+  /** The due date — on a technical task, the lead's (not its consultant's) to change. */
+  canEditDue?: (task: Task) => boolean;
+  /** The description — on a technical task, the functional side's (or whoever raised it). Defaults to `canEdit`. */
+  canEditDescription?: (task: Task) => boolean;
+  /** A technical task's resolution notes — its consultant's, its lead's or an Admin's. */
+  canEditResolution?: (task: Task) => boolean;
   /** Which status moves the viewer may make on this task. */
-  rightsFor: (task: Task) => { track: boolean; head: boolean; reopen: boolean; complete?: boolean; technical?: boolean };
+  rightsFor: (task: Task) => { track: boolean; head: boolean; reopen: boolean; complete?: boolean; technical?: boolean; timeOptional?: boolean };
   /** A move picked in the grid, queued for the panel below rather than written there. */
   pendingStatus?: string | null;
   /** Clears that queued move once it has been confirmed or dropped. */
@@ -74,6 +108,7 @@ export default function TicketTaskDialog({
   const qc = useQueryClient();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [resolution, setResolution] = useState('');
   // A status picked *here*. The move queued by the grid arrives as a prop, so the
   // panel is derived from the two rather than copied into state by an effect —
   // an effect would re-prefill a box the consultant had already corrected on
@@ -87,6 +122,8 @@ export default function TicketTaskDialog({
   // null = untouched, so a lead taking a Not resolved task to Not completed starts
   // from the consultant's own reason (below) rather than a blank box.
   const [outcomeDraft, setOutcomeDraft] = useState<string | null>(null);
+  // Why a technical task is being cancelled (client request) — free text.
+  const [cancelDraft, setCancelDraft] = useState('');
   // Assignee and due date drafts; null = untouched (the stored value shows).
   // '' for the assignee means Unassigned.
   const [assigneeDraft, setAssigneeDraft] = useState<string | null>(null);
@@ -104,19 +141,28 @@ export default function TicketTaskDialog({
   // Hydrate the free-text drafts from the saved content, not from the query's
   // object identity — a refetch on window focus hands back a new object every
   // time and would wipe whatever is half-typed.
-  const savedText = `${task?.title ?? ''} ${task?.description ?? ''}`;
+  const savedText = JSON.stringify([task?.title, task?.description, task?.resolutionNotes]);
   useEffect(() => {
     setTitle(task?.title ?? '');
     setDescription(task?.description ?? '');
+    setResolution(task?.resolutionNotes ?? '');
   }, [savedText]);
 
   // Hours booked against this task. Read from the one shared worklog cache the
   // Tasks tab already fills, so the dialog costs no request of its own and can
   // never disagree with the row behind it.
   const { data: logs = [] } = useWorklogs(ticketId);
-  const logged = logs
-    .filter((l) => l.taskId === taskId)
-    .reduce((sum, l) => sum + Number(l.hours), 0);
+  const taskLogs = logs.filter((l) => l.taskId === taskId);
+  const logged = taskLogs.reduce((sum, l) => sum + Number(l.hours), 0);
+  // A reopen starts a fresh time round (client request): what this round has
+  // booked is what the next finish is judged on; the total is every round's sum.
+  const roundStart = task?.roundStartedAt ? new Date(task.roundStartedAt).getTime() : null;
+  const roundLogged = roundStart === null
+    ? logged
+    : taskLogs
+      .filter((l) => l.createdAt && new Date(l.createdAt).getTime() >= roundStart)
+      .reduce((sum, l) => sum + Number(l.hours), 0);
+  const reopenCount = task?.reopenCount ?? 0;
 
   const completed = task?.status === COMPLETED_TASK_STATUS;
   // The move handed over by the grid, ignored once the task already stands there.
@@ -125,8 +171,10 @@ export default function TicketTaskDialog({
   // Leaving Completed is a reopen: it answers to a wider right and demands a
   // reason instead of an hours figure — the work was already booked when the task
   // was closed, so pulling it back open charges nothing.
-  const reopening = !!pending && pending !== NOT_COMPLETED_TASK_STATUS
-    && (completed || task?.status === NOT_COMPLETED_TASK_STATUS);
+  const reopening = (!!pending && pending !== NOT_COMPLETED_TASK_STATUS
+    && (completed || task?.status === NOT_COMPLETED_TASK_STATUS))
+    // Resolved back to work counts as a reopen too (client request).
+    || (task?.status === RESOLVED_TASK_STATUS && (pending === 'OPEN' || pending === 'IN_PROGRESS'));
   const unfinished = isUnfinishedTask(pending);
   // The reason is picked from the `taskNotFinishedReason` option list (client request).
   const { data: reasonRows = [] } = useQuery(optionListQuery(NOT_FINISHED_REASON_LIST));
@@ -143,10 +191,10 @@ export default function TicketTaskDialog({
   // Resolved books the consultant's own hours; the lead's Completed after it
   // asks only when nothing has been booked yet.
   const fromResolved = task?.status === RESOLVED_TASK_STATUS;
-  const asksForTime = !reopening && ((pending === COMPLETED_TASK_STATUS && !(fromResolved && logged > 0))
+  const asksForTime = !reopening && ((pending === COMPLETED_TASK_STATUS && !(fromResolved && roundLogged > 0))
     || pending === RESOLVED_TASK_STATUS || pending === UNRESOLVED_TASK_STATUS
-    // The head's "Not completed" asks only when nobody has booked the time yet.
-    || (pending === NOT_COMPLETED_TASK_STATUS && logged <= 0));
+    // The head's "Not completed" asks only when nobody has booked this round's time yet.
+    || (pending === NOT_COMPLETED_TASK_STATUS && roundLogged <= 0));
   // Work in progress is somebody's work, so starting an unassigned task waits on
   // one. There is no second picker for it: the hint points at the Assignee field
   // the form already has, and both go out together on Save. Mirrors the same refusal
@@ -160,6 +208,7 @@ export default function TicketTaskDialog({
     const c: Record<string, unknown> = {};
     if (title.trim() !== (task.title ?? '').trim()) c.title = title.trim();
     if (description.trim() !== (task.description ?? '').trim()) c.description = description.trim();
+    if (resolution.trim() !== (task.resolutionNotes ?? '').trim()) c.resolutionNotes = resolution.trim();
     if (assigneeNow !== (task.assigneeUserId ?? '')) c.assigneeUserId = assigneeNow;
     if (dueNow !== toDateInput(task.dueDate)) c.dueDate = dueNow || null;
     return c;
@@ -185,6 +234,8 @@ export default function TicketTaskDialog({
    */
   const suggested = () => {
     const est = Number(task?.estimatedHours ?? 0);
+    // A reopened round starts blank — the estimate was spent on the first one.
+    if (reopenCount > 0) return '';
     const left = Math.round(Math.max(0, est - logged) * 100) / 100;
     return left > 0 ? String(left) : '';
   };
@@ -237,6 +288,7 @@ export default function TicketTaskDialog({
     setLogDraft(null);
     setNoteDraft('');
     setOutcomeDraft(null);
+    setCancelDraft('');
     onPendingHandled();
   };
   // Throws away every unsaved change: the status move and the field drafts.
@@ -246,6 +298,7 @@ export default function TicketTaskDialog({
     setDueDraft(null);
     setTitle(task?.title ?? '');
     setDescription(task?.description ?? '');
+    setResolution(task?.resolutionNotes ?? '');
   };
   // Any way out but Save: ask before losing changes.
   const requestClose = () => {
@@ -260,6 +313,18 @@ export default function TicketTaskDialog({
   // unassigned task editable by Admins alone, so nobody could even assign it.
   // The *status* — the timesheet — belongs to the task's assignee or an admin.
   const editable = !!task && canEdit(task);
+  const timeOptional = !!task && !!rightsFor(task).timeOptional;
+  // A technical task shows one text at a time (client request): its description
+  // while it is being worked, its resolution notes once it is (being) resolved or
+  // completed. Each side writes its own and reads the other's as plain text.
+  const shownStatus = pending ?? task?.status;
+  const showsResolution = !!task
+    && (shownStatus === RESOLVED_TASK_STATUS || shownStatus === COMPLETED_TASK_STATUS);
+  const cancelling = pending === 'CANCELLED';
+  const descriptionEditable = !!task && (canEditDescription ? canEditDescription(task) : editable);
+  // Locked once Completed / Unable to complete (client request) — a reopen changes them.
+  const resolutionEditable = !!task && canEditResolution(task)
+    && task.status !== COMPLETED_TASK_STATUS && task.status !== NOT_COMPLETED_TASK_STATUS;
   const choices = task
     ? taskStatusChoices(task.status, { ...rightsFor(task), track: canTrack(task) })
     : [];
@@ -270,6 +335,11 @@ export default function TicketTaskDialog({
   const save = () => {
     if (!task || !dirty) return;
     if (!title.trim()) return toast.error('A task needs a title');
+    // Resolution notes are required on a technical task's Resolved / Completed —
+    // on the move there, and on any later edit of them (mirrors the API).
+    if (showsResolution && !resolution.trim() && (pending || fieldChanges().resolutionNotes !== undefined)) {
+      return toast.error(`Write how "${task.title}" was resolved before ${pending === RESOLVED_TASK_STATUS ? 'resolving' : pending ? 'completing' : 'saving'} it`);
+    }
     if (!pending) return applyStatus.mutate(fieldChanges());
     const hours = asksForTime && logValue.trim() ? Number(logValue) : 0;
     if (asksForTime && logValue.trim() && !(hours >= 0)) {
@@ -280,16 +350,18 @@ export default function TicketTaskDialog({
     // Same gate as the API: completed means the work is booked. Checked here so
     // the consultant is told to fill the box in front of them rather than
     // bouncing off a 400.
-    if (asksForTime && logged + hours <= 0) {
+    if (asksForTime && roundLogged + hours <= 0 && !timeOptional) {
       return toast.error(`Log the time spent on "${task.title}" before ${unfinished ? 'giving it up' : pending === RESOLVED_TASK_STATUS ? 'resolving it' : 'completing it'}`);
     }
     if (unfinished && !outcomeText.trim()) return toast.error('Pick why the work was not finished');
+    if (cancelling && !cancelDraft.trim()) return toast.error(`Say why "${task.title}" is being cancelled`);
     applyStatus.mutate({
       ...fieldChanges(),
       status: pending,
       ...(hours > 0 && { logHours: hours }),
       ...(reopening && { reopenNote: noteDraft.trim() }),
       ...(unfinished && { outcomeNote: outcomeText.trim() }),
+      ...(cancelling && { outcomeNote: cancelDraft.trim() }),
     });
   };
 
@@ -346,6 +418,7 @@ export default function TicketTaskDialog({
               <div className="space-y-1.5" ref={assigneeRef}>
                 <label className={`text-sm font-medium ${asksForAssignee ? 'text-amber-700 dark:text-amber-400' : ''}`}>
                   Assignee
+                  {asksForAssignee && <Hint text="Pick someone to start this task." />}
                 </label>
                 {/* A combobox rather than a plain select: a tenant's agent list
                     runs long enough that scrolling it to find one name is the
@@ -353,7 +426,7 @@ export default function TicketTaskDialog({
                     so the panel's line below has something to point at. */}
                 <Combobox
                   value={assigneeNow || UNASSIGNED}
-                  disabled={!editable || lockedAssignee}
+                  disabled={!editable || lockedAssignee || !canReassign(task)}
                   options={assigneeOptions}
                   placeholder="Unassigned"
                   emptyText="No agent matches that"
@@ -364,24 +437,22 @@ export default function TicketTaskDialog({
                     setAssigneeDraft(v === UNASSIGNED ? '' : v);
                   }}
                 />
-                {asksForAssignee && (
-                  <p className="text-xs text-amber-700 dark:text-amber-400">
-                    Pick someone to start this task.
-                  </p>
-                )}
               </div>
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">Due date</label>
+                <label className="flex items-center gap-1 text-sm font-medium">
+                  Due date
+                  {editable && !canEditDue(task) && <Hint text="Only the technical lead can change this task's due date." />}
+                </label>
                 <Input
                   type="date"
-                  disabled={!editable}
+                  disabled={!editable || !canEditDue(task)}
                   value={dueNow}
                   onChange={(e) => setDueDraft(e.target.value)}
                 />
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               {/* Read-only, and deliberately so: the estimate is what the task
                   was raised against, typed once on Add task. One that could be
                   revised afterwards to match the hours actually spent would not
@@ -403,7 +474,11 @@ export default function TicketTaskDialog({
                   pausing or cancelling a task books nothing. */}
               {asksForTime ? (
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium">Time spent (hours)</label>
+                  {/* One line, like the neighbouring labels, so the box lines up with theirs. */}
+                  <label className="flex items-center gap-1 whitespace-nowrap text-sm font-medium">
+                    Time spent (hrs)
+                    <Hint text={`Charged to the customer's support hours.${reopenCount > 0 ? ` Added to the ${hrs(logged)} logged before the reopen.` : ''}`} />
+                  </label>
                   <Input
                     type="number" min="0" step="0.25" inputMode="decimal"
                     autoFocus
@@ -411,40 +486,45 @@ export default function TicketTaskDialog({
                     onChange={(e) => setLogDraft(e.target.value)}
                     placeholder="0"
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Charged to the customer&rsquo;s support hours.
-                  </p>
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium">Time logged</label>
+                  <label className="text-sm font-medium">
+                    {reopenCount > 0 ? 'New time logged' : 'Time logged'}
+                    {reopenCount > 0 && <Hint text={`Since the last reopen. Total: ${hrs(logged)}`} />}
+                  </label>
                   <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm tabular-nums">
                     <Timer className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className={logged > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
-                      {logged > 0 ? hrs(logged) : 'Nothing logged yet'}
-                    </span>
+                    {/* A reopen being made starts the round afresh. */}
+                    {(() => {
+                      const shown = reopening ? 0 : roundLogged;
+                      return (
+                        <span className={shown > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
+                          {shown > 0 ? hrs(shown) : 'Nothing logged yet'}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Reopened</label>
+                <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm tabular-nums">
+                  <RotateCcw className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className={reopenCount > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
+                    {reopenCount === 0 ? 'Never' : `${reopenCount} time${reopenCount === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">Description</label>
-              <Textarea
-                rows={3}
-                disabled={!editable}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="What does this task involve?"
-              />
-            </div>
-
-            {/* A reopen is the one move that has to say why. Just another field
-                while it is pending — there is no confirm panel: the status the
-                dropdown shows is the move, and the footer's Save applies it. */}
+            {/* What the picked status move asks for comes first, above the task's
+                own texts (client request). A reopen has to say why — there is no
+                confirm panel: the status the dropdown shows is the move, and the
+                footer's Save applies it. */}
             {reopening && (
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">Why is this being reopened?</label>
+                <label className="text-sm font-medium">Why is this being reopened?<span className="text-destructive"> *</span></label>
                 <Textarea
                   rows={3}
                   autoFocus
@@ -452,15 +532,25 @@ export default function TicketTaskDialog({
                   onChange={(e) => setNoteDraft(e.target.value)}
                   placeholder="e.g. The fix did not hold — the customer reported it again"
                 />
-                <p className="text-xs text-muted-foreground">
-                  Recorded on the task&rsquo;s status trail and in the ticket history.
-                </p>
+              </div>
+            )}
+
+            {cancelling && (
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Why is this being cancelled?<span className="text-destructive"> *</span></label>
+                <Textarea
+                  rows={3}
+                  autoFocus
+                  value={cancelDraft}
+                  onChange={(e) => setCancelDraft(e.target.value)}
+                  placeholder="e.g. Not needed any more — the customer fixed it on their side"
+                />
               </div>
             )}
 
             {unfinished && (
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">Why was it not finished?</label>
+                <label className="text-sm font-medium">Why was it not finished?<span className="text-destructive"> *</span></label>
                 <Combobox
                   value={outcomeText}
                   options={reasons.map((r) => ({ value: r, label: r }))}
@@ -469,10 +559,43 @@ export default function TicketTaskDialog({
                   emptyText="No reason matches that"
                   maxRows={7}
                 />
-                <p className="text-xs text-muted-foreground">
-                  Recorded against {task.assigneeName ?? 'the assignee'} in the task’s trail and the ticket history.
-                </p>
               </div>
+            )}
+
+            {showsResolution ? (
+              <TaskText
+                label="Resolution notes"
+                required
+                value={resolution}
+                onChange={setResolution}
+                editable={resolutionEditable}
+                placeholder="How was this resolved?"
+              />
+            ) : (
+              <TaskText
+                label="Description"
+                value={description}
+                onChange={setDescription}
+                // A functional task keeps its one editable box; a technical one is
+                // read as plain text by the side that did not write it.
+                editable={descriptionEditable}
+                placeholder="What does this task involve?"
+              />
+            )}
+            {/* Reopened: the last resolution stays in view under the description
+                (client request), read-only — the next resolve writes it afresh. */}
+            {!showsResolution && !!task.resolutionNotes?.trim() && (
+              <TaskText
+                label="Previous resolution notes"
+                value={task.resolutionNotes}
+                onChange={() => {}}
+                editable={false}
+                placeholder=""
+              />
+            )}
+
+            {!pending && task.status === 'CANCELLED' && task.outcomeNote && (
+              <TaskText label="Why it was cancelled" value={task.outcomeNote} onChange={() => {}} editable={false} placeholder="" />
             )}
             {!pending && isUnfinishedTask(task.status) && task.outcomeNote && (
               // Laid out like the Description field above — a bold label over a
@@ -481,6 +604,16 @@ export default function TicketTaskDialog({
                 <label className="text-sm font-medium">Why it was not finished</label>
                 <Textarea rows={2} readOnly value={task.outcomeNote} />
               </div>
+            )}
+
+            {/* Once reopened: every settled resolution, the latest included (client
+                request); a round still being worked is the form above. The total is
+                every round's, so it matches the grid's Time spent. */}
+            {task.rounds?.some((r) => r.reopened) && (
+              <RoundHistory
+                rounds={task.rounds.filter((r) => r.reopened || r.settled)}
+                total={task.rounds.reduce((sum, r) => sum + r.hours, 0)}
+              />
             )}
 
             {/* The task's own thread, on the screen the task is worked from. Reads
@@ -511,5 +644,101 @@ export default function TicketTaskDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** A task's text: a box for the side that writes it, plain text for the side that reads it. */
+function TaskText({ label, value, onChange, editable, placeholder, required }: {
+  label: string; value: string; onChange: (v: string) => void; editable: boolean; placeholder: string; required?: boolean;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium">
+        {label}{required && editable && <span className="text-destructive"> *</span>}
+      </label>
+      {editable ? (
+        <Textarea rows={3} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+      ) : (
+        <p className="whitespace-pre-wrap break-words rounded-md border bg-muted/40 px-3 py-2 text-sm">
+          {value.trim() || <span className="text-muted-foreground">None written yet</span>}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The standard list-table heading cell: a small icon and a muted label. */
+function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+      <Icon className="size-3.5 shrink-0" />
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The task's audit history (client request): one row per time it was worked to
+ * a finish — who settled it, its resolution notes, the hours booked and, if it
+ * was reopened, by whom and why — so "Time logged" (the current stretch) and
+ * the grid's Time spent (all of them) visibly add up. Laid out like the
+ * Resolution tab's Audit history.
+ */
+function RoundHistory({ rounds, total }: { rounds: TaskRound[]; total: number }) {
+  const { fmtDateTime } = useDateFormat();
+  return (
+    <div className="space-y-2 border-t pt-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium">Audit history</h3>
+        <span className="text-xs text-muted-foreground">
+          Total <span className="font-medium text-foreground">{hrs(total)}</span>
+        </span>
+      </div>
+      <div className="overflow-hidden rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/50 hover:bg-muted/50">
+              <TableHead className="w-px border-r"><HeadLabel icon={CheckCircle2}>Settled</HeadLabel></TableHead>
+              <TableHead className="border-r"><HeadLabel icon={FileText}>Resolution notes</HeadLabel></TableHead>
+              <TableHead className="w-px border-r"><HeadLabel icon={Clock}>Time spent</HeadLabel></TableHead>
+              <TableHead><HeadLabel icon={RotateCcw}>Reopened</HeadLabel></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {[...rounds].reverse().map((r) => (
+              <TableRow key={r.round} className="align-top hover:bg-transparent">
+                <TableCell className="whitespace-nowrap border-r text-xs">
+                  {r.settled ? (
+                    <>
+                      <div className="font-medium text-foreground">{taskStatusLabel(r.settled.status)}</div>
+                      <div className="text-muted-foreground">{r.settled.by ?? '—'}</div>
+                      <div className="text-muted-foreground">{fmtDateTime(r.settled.at)}</div>
+                    </>
+                  ) : <span className="text-muted-foreground">In progress</span>}
+                </TableCell>
+                <TableCell className="whitespace-pre-wrap break-words border-r text-sm">
+                  {/* A cancelled / not-completed row has no resolution — its reason reads here. */}
+                  {r.resolutionNotes?.trim()
+                    || (r.settled?.reason && r.settled.status !== 'DONE' && r.settled.status !== 'RESOLVED'
+                      ? <span className="text-muted-foreground">Reason: <span className="text-foreground">{r.settled.reason}</span></span>
+                      : <span className="text-muted-foreground">—</span>)}
+                </TableCell>
+                <TableCell className="whitespace-nowrap border-r text-sm font-semibold tabular-nums">
+                  {r.hours > 0 ? hrs(r.hours) : <span className="font-normal text-muted-foreground">—</span>}
+                </TableCell>
+                <TableCell className="text-xs">
+                  {r.reopened ? (
+                    <>
+                      <div className="text-muted-foreground">{r.reopened.by ?? '—'} · {fmtDateTime(r.reopened.at)}</div>
+                      {r.reopened.reason && <div className="whitespace-pre-wrap break-words text-foreground">{r.reopened.reason}</div>}
+                    </>
+                  ) : <span className="text-muted-foreground">Not reopened</span>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
   );
 }

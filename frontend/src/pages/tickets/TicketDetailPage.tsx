@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass, Lock } from 'lucide-react';
+import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { ticketSourceLabel } from '@/lib/ticketSource';
@@ -240,8 +240,6 @@ export default function TicketDetailPage() {
   // The reopen-request Reject dialog is its own — different audience, different words.
   const [reopenRejectOpen, setReopenRejectOpen] = useState(false);
   const [reopenRejectReason, setReopenRejectReason] = useState('');
-  // Estimated hours can never be changed once saved, so saving one asks first.
-  const [estimateConfirmOpen, setEstimateConfirmOpen] = useState(false);
 
   const { data: ticket, isLoading } = useQuery<TicketDetail>({
     queryKey: ['tickets', id],
@@ -676,10 +674,8 @@ export default function TicketDetailPage() {
   const mayEstimate = takesEstimate && !estimateSet && mayEditPanel && slaClockRunning
     && ticket.approvalStatus !== 'PENDING' && ticket.approvalStatus !== 'PENDING_CUSTOMER';
   const priorityLocked = estimateSet;
-  const save = () => {
-    if (draftEstimate) setEstimateConfirmOpen(true);
-    else saveMutation.mutate();
-  };
+  // Saves straight away, the estimate included — no confirm step (client request).
+  const save = () => saveMutation.mutate();
 
   return (
     <div>
@@ -912,25 +908,6 @@ export default function TicketDetailPage() {
           )}
         </div>
       )}
-      <Dialog open={estimateConfirmOpen} onOpenChange={setEstimateConfirmOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Fix estimated hours at {draftEstimate ? hrs(Number(draftEstimate)) : ''}?</DialogTitle></DialogHeader>
-          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-            <li>{draftEstimate ? hrs(Number(draftEstimate)) : ''} come off {ticket.customerCompany?.name ?? 'the client'}'s support hours now.</li>
-            <li>They can't be changed afterwards — not by anyone, and not on a reopen.</li>
-            <li>The ticket's priority is fixed from then on.</li>
-          </ul>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEstimateConfirmOpen(false)}>Cancel</Button>
-            <Button
-              disabled={saveMutation.isPending}
-              onClick={() => { setEstimateConfirmOpen(false); saveMutation.mutate(); }}
-            >
-              Save
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <Dialog open={reopenRejectOpen} onOpenChange={setReopenRejectOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Reject reopen request</DialogTitle></DialogHeader>
@@ -1085,7 +1062,6 @@ export default function TicketDetailPage() {
                             className="flex items-center justify-end gap-1.5 text-sm font-semibold text-foreground"
                             title={[ticket.estimatedByName && `Set by ${ticket.estimatedByName}`, ticket.estimatedAt && fmtDateTime(ticket.estimatedAt)].filter(Boolean).join(' · ')}
                           >
-                            <Lock className="size-3.5 text-muted-foreground" />
                             {hrs(ticket.estimatedHours!)}
                           </div>
                         ) : mayEstimate ? (
@@ -1591,11 +1567,6 @@ export default function TicketDetailPage() {
                 <div>
                   <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
                     Priority
-                    {priorityLocked && (
-                      <span className="cursor-help" title="Fixed once the estimated hours are set">
-                        <Lock className="size-3" />
-                      </span>
-                    )}
                   </div>
                   {mayEditPanel && !priorityLocked ? (
                     <Select

@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, ChevronDown, Download, X, ArrowRight, ArrowUpDown, CalendarDays } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
+import { taskStatusLabel } from './detail/taskMeta';
 import { ticketSourceLabel, useProviderName } from '@/lib/ticketSource';
 import { downloadFilePost, blobErrorMessage } from '../../lib/download';
 import { useAuth } from '../../context/AuthContext';
@@ -30,6 +31,7 @@ interface MyTask {
   status: string;
   dueDate?: string | null;
   assigneeName?: string | null;
+  createdAt?: string;
   ticket: { id: string; ticketNumber: string; subject: string; ticketStatus: string; priority?: string | null };
 }
 
@@ -150,11 +152,34 @@ export default function TicketListPage() {
     queryFn: async () => (await api.get('/api/my-tasks')).data,
     enabled: !isCustomer,
   });
+  // The dashboard's Resolved / Completed tasks tiles land here with
+  // `taskStatus` (and the admin's picked agent as `assignee`); picking another
+  // view drops it. Completed tasks are settled, so they need their own fetch.
+  const [taskStatus, setTaskStatus] = useState(() => {
+    const v = searchParams.get('taskStatus') ?? '';
+    return v === 'RESOLVED' || v === 'DONE' ? v : '';
+  });
+  const taskAssignee = isAdmin ? searchParams.get('assignee') ?? '' : '';
+  const { data: statusTasks = [] } = useQuery<MyTask[]>({
+    queryKey: ['my-tasks', taskAssignee || 'me', taskStatus],
+    queryFn: async () => (await api.get('/api/my-tasks', {
+      params: { status: taskStatus, ...(taskAssignee ? { assignee: taskAssignee } : {}) },
+    })).data,
+    enabled: !isCustomer && !!taskStatus,
+  });
   const { data: companies = [] } = useQuery<CompanyOption[]>({
     queryKey: ['customer-companies'],
     queryFn: async () => (await api.get('/api/customer-companies')).data,
     enabled: !isCustomer,
   });
+
+  // What the Assigned tasks view lists: the open queue, or a tile's status —
+  // narrowed to the tile's month by the task's created date, as the tile counts.
+  const listedTasks = (taskStatus ? statusTasks : myTasks).filter((t) => {
+    const day = t.createdAt?.slice(0, 10) ?? '';
+    return (!taskStatus || !linkedFrom || day >= linkedFrom) && (!taskStatus || !linkedTo || day <= linkedTo);
+  });
+  const taskHeading = taskStatus === 'RESOLVED' ? 'Resolved tasks' : taskStatus === 'DONE' ? 'Completed tasks' : 'Assigned tasks';
 
   const categories = useMemo(
     () => Array.from(new Set(tickets.map((t) => t.ticketCategory).filter((c): c is string => !!c))),
@@ -285,10 +310,12 @@ export default function TicketListPage() {
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground">
-            {view === 'tasks' ? 'Assigned tasks' : (typeFilter || 'All tickets')}
+            {view === 'tasks' ? taskHeading : (typeFilter || 'All tickets')}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {view === 'tasks' ? `${myTasks.length} open task(s)` : `${sorted.length} of ${scoped.length}`}
+            {view === 'tasks'
+              ? `${listedTasks.length} ${taskStatus ? 'task(s)' : 'open task(s)'}`
+              : `${sorted.length} of ${scoped.length}`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -359,7 +386,7 @@ export default function TicketListPage() {
           <button
             key={v.key}
             type="button"
-            onClick={() => setView(v.key)}
+            onClick={() => { setView(v.key); setTaskStatus(''); }}
             className={cn(
               'flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm transition-colors hover:bg-accent',
               view === v.key ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground',
@@ -441,8 +468,12 @@ export default function TicketListPage() {
 
       {view === 'tasks' ? (
         <div className="divide-y border-y">
-          {myTasks.length === 0 && <p className="p-6 text-center text-muted-foreground">No open tasks assigned to you.</p>}
-          {myTasks.map((task) => {
+          {listedTasks.length === 0 && (
+            <p className="p-6 text-center text-muted-foreground">
+              {taskStatus ? `No ${taskHeading.toLowerCase()} in this period.` : 'No open tasks assigned to you.'}
+            </p>
+          )}
+          {listedTasks.map((task) => {
             const priority = getPriorityMeta(task.ticket.priority);
             const due = task.dueDate ? fmtDateTime(task.dueDate) : '—';
             return (
@@ -461,7 +492,7 @@ export default function TicketListPage() {
                     <span className="text-border">|</span>
                     <span>Due : <span className="text-foreground">{due}</span></span>
                     <span className="text-border">|</span>
-                    <span>Status : <span className="text-foreground">{task.status}</span></span>
+                    <span>Status : <span className="text-foreground">{taskStatusLabel(task.status)}</span></span>
                   </div>
                 </div>
               </div>

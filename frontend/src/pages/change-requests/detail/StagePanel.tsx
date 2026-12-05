@@ -167,7 +167,7 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
   }, [relation]);
 
   return (
-    <div className="overflow-hidden rounded-xl border lg:sticky lg:top-4">
+    <div className="overflow-hidden rounded-xl border">
       {/* The stage's one action sits in the header, beside its name: on the
           current stage it saves and advances, and on a stage that cannot advance
           (an earlier one, or Close) it just saves. */}
@@ -185,7 +185,7 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
           <Button size="sm" variant="outline" disabled={busy} onClick={() => save.mutate()}>Save</Button>
         ))}
       </div>
-      <div className="max-h-[calc(100vh-8rem)] space-y-4 overflow-y-auto p-4">
+      <div className="space-y-4 p-4">
         {readOnly && (
           <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
             This stage becomes active once the previous stage is completed. You can view it, but not edit or complete it yet.

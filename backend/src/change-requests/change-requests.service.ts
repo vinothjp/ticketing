@@ -582,11 +582,14 @@ export class ChangeRequestsService {
     // accepted the charge, and leaves Planning only with the FSD and the quote
     // both approved by the customer.
     if (current === 0) {
-      if (!cr.reviewedAt || !cr.billing || !cr.functionalAgentUserId) {
-        throw new BadRequestException('Review the change first: choose Commercial or Free and the functional agent');
+      if (!cr.reviewedAt || !cr.billing) {
+        throw new BadRequestException('Review the change first: choose Commercial or Free');
       }
       if (cr.billing === 'COMMERCIAL' && (await this.latestApproval(id, 'CHARGE'))?.status !== 'APPROVED') {
         throw new BadRequestException('The customer has not accepted the charge yet');
+      }
+      if (!cr.functionalAgentUserId) {
+        throw new BadRequestException('Pick the functional agent first');
       }
     }
     if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning') {

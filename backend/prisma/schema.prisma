@@ -2018,7 +2018,8 @@ model ChangeRequestApproval {
   kind            String                                         // CHARGE | FSD | QUOTE
   status          String        @default("PENDING")              // PENDING | APPROVED | REJECTED | WITHDRAWN
   amount          Decimal?                                       // QUOTE: the amount asked
-  reason          String?                                        // the customer's rejection reason
+  requestComment  String?                                        // the provider's comment sent with it (optional)
+  reason          String?                                        // the customer's comment on their decision, approve or reject (optional)
   requestedById   String?
   requestedAt     DateTime      @default(now())
   decidedById     String?

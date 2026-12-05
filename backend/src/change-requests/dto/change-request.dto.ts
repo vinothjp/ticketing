@@ -278,7 +278,10 @@ export class UpdateCrOptionDto {
 /** The Admin's review at Submission: Commercial or Free, and the functional agent. */
 export class ReviewCrDto {
   @IsIn(BILLING as unknown as string[]) billing!: string;
-  @IsString() @IsNotEmpty() functionalAgentUserId!: string;
+  // Picked on a Free change, or once the customer has accepted the charge.
+  @IsOptional() @IsString() @IsNotEmpty() functionalAgentUserId?: string;
+  // Sent to the customer with the charge to accept (Commercial only).
+  @IsOptional() @IsString() comment?: string;
 }
 
 export class SendFsdDto {
@@ -287,6 +290,7 @@ export class SendFsdDto {
 
 export class SendQuoteDto {
   @IsNumber() @Min(0.01) amount!: number;
+  @IsOptional() @IsString() comment?: string;
 }
 
 export class CrApprovalDecisionDto {

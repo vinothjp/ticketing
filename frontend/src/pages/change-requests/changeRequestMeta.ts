@@ -59,6 +59,9 @@ export interface CrApproval {
   kind: 'CHARGE' | 'FSD' | 'QUOTE';
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
   amount?: string | number | null;
+  /** The provider's comment sent with it. */
+  requestComment?: string | null;
+  /** The customer's comment on their decision (approve or reject). */
   reason?: string | null;
   requestedAt: string;
   decidedAt?: string | null;
@@ -82,7 +85,7 @@ export const approvalText = (a?: CrApproval, by?: string | null) =>
   !a ? 'Not sent yet'
   : a.status === 'PENDING' ? 'Awaiting the customer'
   : a.status === 'APPROVED' ? `Approved${(by || a.decidedByName) ? ` by ${by || a.decidedByName}` : ''}`
-  : a.status === 'REJECTED' ? `Rejected${a.reason ? ` — ${a.reason}` : ''}`
+  : a.status === 'REJECTED' ? `Rejected${(by || a.decidedByName) ? ` by ${by || a.decidedByName}` : ''}`
   : 'Withdrawn';
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'success' | 'outline';

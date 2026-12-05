@@ -58,7 +58,7 @@ export const CUSTOMER_SELECT = {
   fsdComments: true,
   commercialAmount: true,
   approvals: {
-    select: { id: true, kind: true, status: true, amount: true, reason: true, requestedAt: true, decidedAt: true, decidedByName: true },
+    select: { id: true, kind: true, status: true, amount: true, requestComment: true, reason: true, requestedAt: true, decidedAt: true, decidedByName: true },
     orderBy: { requestedAt: 'desc' },
   },
 } satisfies Prisma.ChangeRequestSelect;

@@ -40,6 +40,20 @@ function Status({ a, by }: { a?: CrApproval; by?: string | null }) {
 }
 
 /**
+ * The two optional comments on one approval — what was sent with it and what
+ * the customer said deciding it. Shared by the provider and customer screens.
+ */
+export function ApprovalComments({ a, sentLabel = 'Comment sent', replyLabel = "Customer's comment" }: { a?: CrApproval; sentLabel?: string; replyLabel?: string }) {
+  if (!a || (!a.requestComment?.trim() && !a.reason?.trim())) return null;
+  return (
+    <div className="space-y-1 text-sm">
+      {a.requestComment?.trim() && <p className="whitespace-pre-wrap"><span className="text-muted-foreground">{sentLabel}: </span>{a.requestComment}</p>}
+      {a.reason?.trim() && <p className="whitespace-pre-wrap"><span className="text-muted-foreground">{replyLabel}: </span>{a.reason}</p>}
+    </div>
+  );
+}
+
+/**
  * Submission: an Admin reviews the change — Commercial or Free, and the
  * functional agent. Commercial asks the customer to accept the charge; Free
  * goes straight on to Implementation. Everyone else reads the decision.
@@ -48,9 +62,13 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
   const refresh = useRefresh(cr.id);
-  const [billing, setBilling] = useState<string>(cr.billing ?? '');
+  // Not reviewed yet: Commercial is preselected (client request); an internal
+  // change has nobody to charge, so it can only be Free.
+  const initialBilling = cr.billing ?? (cr.changeSource === 'INTERNAL' ? 'FREE' : 'COMMERCIAL');
+  const [billing, setBilling] = useState<string>(initialBilling);
   const [agentId, setAgentId] = useState<string>(cr.functionalAgentUserId ?? '');
-  useEffect(() => { setBilling(cr.billing ?? ''); setAgentId(cr.functionalAgentUserId ?? ''); }, [cr.billing, cr.functionalAgentUserId]);
+  const [comment, setComment] = useState('');
+  useEffect(() => { setBilling(initialBilling); setAgentId(cr.functionalAgentUserId ?? ''); }, [initialBilling, cr.functionalAgentUserId]);
 
   const { data: approvals = [] } = useCrApprovals(cr.id);
   const charge = latestOf(approvals, 'CHARGE');
@@ -65,12 +83,26 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
   const billingLocked = !atSubmission || charge?.status === 'APPROVED';
   const internal = cr.changeSource === 'INTERNAL';
   const dirty = billing !== (cr.billing ?? '') || agentId !== (cr.functionalAgentUserId ?? '');
+  // Commercial runs in two steps (client request): the charge goes to the
+  // customer first, and only once they accept is the functional agent picked.
+  // Free shows the agent straight away.
+  const savedCommercial = cr.billing === 'COMMERCIAL';
+  const chargeAccepted = charge?.status === 'APPROVED';
+  const chargePending = savedCommercial && charge?.status === 'PENDING';
+  const showAgent = billing === 'FREE' || (billing === 'COMMERCIAL' && savedCommercial && chargeAccepted);
+  const asksCharge = billing === 'COMMERCIAL' && !chargeAccepted && !chargePending;
 
   const save = useMutation({
-    mutationFn: () => api.post(`/api/change-requests/${cr.id}/review`, { billing, functionalAgentUserId: agentId }),
+    mutationFn: () => api.post(`/api/change-requests/${cr.id}/review`, {
+      billing,
+      ...(showAgent && agentId ? { functionalAgentUserId: agentId } : {}),
+      ...(asksCharge ? { comment } : {}),
+    }),
     onSuccess: () => {
       refresh();
-      toast.success(cr.reviewedAt ? 'Review updated' : billing === 'COMMERCIAL' ? 'Reviewed — sent to the customer to accept the charge' : 'Reviewed — free of charge');
+      setComment('');
+      toast.success(asksCharge ? 'Sent to the customer to accept the charge'
+        : billing === 'FREE' && cr.billing !== 'FREE' ? 'Reviewed — free of charge' : 'Functional agent assigned');
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the review'),
   });
@@ -82,6 +114,7 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
         <Field label="Commercial / Free"><p className="text-sm">{cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : 'Not reviewed yet'}</p></Field>
         <Field label="Functional agent"><p className="text-sm">{cr.functionalAgentName || '—'}</p></Field>
         {cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
+        {cr.billing === 'COMMERCIAL' && <ApprovalComments a={charge} />}
       </div>
     );
   }
@@ -104,13 +137,13 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
         </RadioGroup>
         <p className="text-xs text-muted-foreground">
           {billing === 'COMMERCIAL'
-            ? 'Paid: the customer accepts the charge, approves the FSD, then approves the amount. All stages run.'
+            ? 'Paid: the customer first accepts the charge, then you pick the functional agent. The FSD and the amount follow for their approval.'
             : billing === 'FREE'
               ? 'No customer approval: after Submission the change goes straight to Implementation.'
               : internal ? 'An internal change can only be free.' : 'Decide whether this change is chargeable.'}
         </p>
       </Field>
-      <Field label="Functional agent">
+      {showAgent && <Field label="Functional agent">
         <Combobox
           value={agentId}
           options={staff.filter((u) => u.isActive !== false).map((u) => ({ value: u.id, label: u.name?.trim() || u.username }))}
@@ -119,13 +152,26 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
           maxRows={CR_LIST_ROWS}
           className="w-full"
         />
-      </Field>
+      </Field>}
+      {asksCharge && (
+        <Field label="Comment (optional)">
+          <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Sent to the customer with the charge to accept" />
+        </Field>
+      )}
       {cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
-      <div className="flex justify-end">
-        <Button size="sm" disabled={!billing || !agentId || !dirty || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? 'Saving…' : cr.reviewedAt ? 'Save review' : 'Confirm'}
-        </Button>
-      </div>
+      {cr.billing === 'COMMERCIAL' && <ApprovalComments a={charge} />}
+      {chargePending && billing === 'COMMERCIAL' && (
+        <p className="text-xs text-muted-foreground">The functional agent is picked once the customer accepts the charge.</p>
+      )}
+      {(asksCharge || showAgent) && (
+        <div className="flex justify-end">
+          <Button size="sm" disabled={save.isPending || (showAgent && (!agentId || !dirty))} onClick={() => save.mutate()}>
+            {save.isPending ? 'Saving…'
+              : asksCharge ? (savedCommercial && charge ? 'Send to customer again' : 'Send to customer')
+              : cr.functionalAgentUserId ? 'Save' : 'Confirm'}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -147,6 +193,7 @@ export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnl
   const quote = latestOf(approvals, 'QUOTE');
   const [comments, setComments] = useState(cr.fsdComments ?? '');
   const [amount, setAmount] = useState(cr.commercialAmount != null ? String(Number(cr.commercialAmount)) : '');
+  const [quoteComment, setQuoteComment] = useState('');
   useEffect(() => { setComments(cr.fsdComments ?? ''); }, [cr.fsdComments]);
 
   const fsdOpen = !fsd || fsd.status === 'REJECTED' || fsd.status === 'WITHDRAWN';
@@ -159,8 +206,8 @@ export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnl
     onError: err,
   });
   const sendQuote = useMutation({
-    mutationFn: () => api.post(`/api/change-requests/${cr.id}/quote/send`, { amount: Number(amount) }),
-    onSuccess: () => { refresh(); toast.success('Commercial amount sent to the customer for approval'); },
+    mutationFn: () => api.post(`/api/change-requests/${cr.id}/quote/send`, { amount: Number(amount), comment: quoteComment }),
+    onSuccess: () => { refresh(); setQuoteComment(''); toast.success('Commercial amount sent to the customer for approval'); },
     onError: err,
   });
 
@@ -174,7 +221,9 @@ export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnl
         <Field label="FSD document (optional)">
           <CrAttachments crId={cr.id} entityType="fsd" canEdit={!readOnly && mayFsd && fsdOpen} />
         </Field>
-        <Field label="Comments">
+        {/* The comment sent lives in the box below; only the customer's reply is extra. */}
+        {fsd?.reason?.trim() && <p className="whitespace-pre-wrap text-sm"><span className="text-muted-foreground">Customer's comment: </span>{fsd.reason}</p>}
+        <Field label="Comments (optional)">
           <Textarea rows={2} value={comments} disabled={readOnly || !mayFsd || !fsdOpen}
             onChange={(e) => setComments(e.target.value)} placeholder="Sent to the customer with the FSD" />
         </Field>
@@ -197,10 +246,14 @@ export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnl
             {quote?.amount != null && !quoteOpen && (
               <p className="text-sm">Amount sent: <span className="font-semibold">{formatMoney(Number(quote.amount), currency)}</span></p>
             )}
+            <ApprovalComments a={quote} />
             {!readOnly && quoteOpen && (
               <>
                 <Field label={`Amount (${currency})`}>
                   <Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+                </Field>
+                <Field label="Comment (optional)">
+                  <Textarea rows={2} value={quoteComment} onChange={(e) => setQuoteComment(e.target.value)} placeholder="Sent to the customer with the amount" />
                 </Field>
                 <div className="flex justify-end">
                   <Button size="sm" disabled={!(Number(amount) > 0) || sendQuote.isPending} onClick={() => sendQuote.mutate()}>

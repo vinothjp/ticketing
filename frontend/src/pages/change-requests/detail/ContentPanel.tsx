@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { OptionSelect } from '../OptionSelect';
 import type { ChangeRequest } from '../changeRequestMeta';
-import { Field } from './section';
+import { DetailsCard, Field, detailsSummary } from './section';
 
 // The change's own details — what it is, who it's for, who owns it. They belong
 // to the record rather than to any one stage, so they stay on screen (and stay
@@ -62,32 +62,24 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
   });
 
   return (
-    <div className="overflow-hidden rounded-xl border">
-      {/* Save sits in the header rather than a footer, so it is reachable without
-          scrolling past the whole form. */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="text-sm font-semibold text-foreground">Details</span>
-          <span className="truncate text-xs text-muted-foreground">Applies to every stage</span>
-        </div>
+    <DetailsCard
+      summary={detailsSummary(cr.title, cr.changeType, cr.changeGroup)}
+      action={
         <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
+      }
+    >
+      {/* Full width now, so the long text sits side by side. The customer it is
+          for is in the page header, beside the CR title. */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <Field label="Title" className="md:col-span-2"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
+        <Field label="Change Group"><OptionSelect listKey="change_group" value={form.changeGroup} onChange={(v) => set({ changeGroup: v })} /></Field>
+        <Field label="Change Type"><OptionSelect listKey="change_type" value={form.changeType} onChange={(v) => set({ changeType: v })} placeholder="Select a change type" /></Field>
+        <Field label="Description" className="md:col-span-2"><Textarea rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+        <Field label="Reason for the change" className="md:col-span-2"><Textarea rows={3} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
+        <Field label="Comments" className="md:col-span-2 xl:col-span-4"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
       </div>
-
-      <div className="space-y-4 p-4">
-        {/* The customer it is for is shown in the page header, beside the CR
-            title; the Customer / Internal choice was removed (client request). */}
-        <Field label="Title"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Description" className="sm:col-span-2"><Textarea rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
-          <Field label="Reason for the change" className="sm:col-span-2"><Textarea rows={2} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
-          <Field label="Change Group"><OptionSelect listKey="change_group" value={form.changeGroup} onChange={(v) => set({ changeGroup: v })} /></Field>
-          <Field label="Change Type"><OptionSelect listKey="change_type" value={form.changeType} onChange={(v) => set({ changeType: v })} placeholder="Select a change type" /></Field>
-          <Field label="Comments" className="sm:col-span-2"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
-        </div>
-      </div>
-    </div>
+    </DetailsCard>
   );
 }

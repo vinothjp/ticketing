@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Info } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, Info } from 'lucide-react';
 import api from '../../../lib/api';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
@@ -77,3 +78,38 @@ export function useCrSaver(crId: string) {
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error saving change request'),
   });
 }
+
+const DETAILS_OPEN_KEY = 'cr-details-open';
+
+/**
+ * The CR's own details, across the top of every stage (client request — the
+ * side-by-side split was dropped so each stage gets the full width). Collapsed
+ * it is one line — `summary` — and open it shows `children`; the choice is
+ * remembered per browser. `action` (Save) shows only while open.
+ */
+export function DetailsCard({ summary, action, children }: { summary: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(DETAILS_OPEN_KEY) === '1'; } catch { return false; }
+  });
+  const toggle = () => setOpen((o) => {
+    try { localStorage.setItem(DETAILS_OPEN_KEY, o ? '0' : '1'); } catch { /* storage disabled */ }
+    return !o;
+  });
+  return (
+    <div className="overflow-hidden rounded-xl border">
+      <div className={`flex items-center justify-between gap-2 bg-muted/40 px-4 py-2 ${open ? 'border-b' : ''}`}>
+        <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? '' : '-rotate-90'}`} />
+          <span className="shrink-0 text-sm font-semibold text-foreground">Details</span>
+          {!open && <span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span>}
+        </button>
+        {open && action}
+      </div>
+      {open && <div className="p-4">{children}</div>}
+    </div>
+  );
+}
+
+/** "Change type · Change group" — the collapsed Details line, dashes skipped. */
+export const detailsSummary = (...parts: (string | null | undefined)[]) =>
+  parts.map((p) => p?.trim()).filter(Boolean).join(' · ') || 'Click to view';

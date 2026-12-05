@@ -48,11 +48,15 @@ function lookFor(done: boolean, current: boolean, open: boolean): Look {
  * Purely presentational; stage state comes from the record (stageIndex).
  */
 export default function StagePipeline({
-  cr, selected, onSelect,
+  cr, selected, onSelect, showWorkflow = true,
 }: {
-  cr: ChangeRequest;
+  // The customer's screen passes its own, narrower CR — the pipeline itself
+  // needs only these; the Workflow diagram (staff only) needs the full record.
+  cr: Pick<ChangeRequest, 'billing' | 'stage' | 'crNumber' | 'changeType'>;
   selected: string | null;
   onSelect: (stage: string) => void;
+  /** The read-only workflow diagram shows internal steps — off for customers. */
+  showWorkflow?: boolean;
 }) {
   // A Free change shows only its six stages.
   const STAGES = stagesFor(cr.billing);
@@ -65,7 +69,7 @@ export default function StagePipeline({
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground">Stage {current + 1} of {STAGES.length}</span>
           {/* The whole lifecycle at a glance — one button for the change, not per stage. */}
-          <Dialog>
+          {showWorkflow && <Dialog>
             <DialogTrigger className="inline-flex h-7 items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium shadow-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
               <Workflow className="size-3.5" />
               Workflow
@@ -85,9 +89,9 @@ export default function StagePipeline({
                   </span>
                 </DialogTitle>
               </DialogHeader>
-              <WorkflowDiagram cr={cr} />
+              <WorkflowDiagram cr={cr as ChangeRequest} />
             </DialogContent>
-          </Dialog>
+          </Dialog>}
         </div>
       </div>
       <div className="flex w-full overflow-hidden rounded-lg">

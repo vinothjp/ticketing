@@ -45,43 +45,62 @@ export class CrFlowService {
 
   // ---- Review (Submission) -------------------------------------------------
 
-  async review(id: string, dto: { billing: string; functionalAgentUserId: string }, clientId: string, actor: Actor) {
+  async review(id: string, dto: { billing: string; functionalAgentUserId?: string; comment?: string }, clientId: string, actor: Actor) {
     this.crs.assertAdmin(actor, 'review a change request');
     const cr = await this.crs.findOne(id, clientId);
-    const agent = await this.prisma.user.findFirst({
-      where: { id: dto.functionalAgentUserId, clientId, customerCompanyId: null, isActive: true },
-      select: { id: true, name: true, username: true },
-    });
-    if (!agent) throw new BadRequestException('Pick an active staff member as the functional agent');
+    const atSubmission = (cr.stage ?? 'Submission') === 'Submission';
+    const charge = await this.crs.latestApproval(id, 'CHARGE');
 
     const billingChanged = dto.billing !== cr.billing;
     if (billingChanged) {
-      if ((cr.stage ?? 'Submission') !== 'Submission') {
+      if (!atSubmission) {
         throw new BadRequestException('Commercial / Free can only be changed at the Submission stage');
       }
       if (dto.billing === 'COMMERCIAL' && cr.changeSource === 'INTERNAL') {
         throw new BadRequestException('An internal change has no customer to charge — it can only be Free');
       }
-      const charge = await this.crs.latestApproval(id, 'CHARGE');
       if (charge?.status === 'APPROVED') {
         throw new BadRequestException('The customer has already accepted the charge — it stays Commercial');
       }
     }
-    const agentChanged = agent.id !== cr.functionalAgentUserId;
+    // Still commercial after the customer turned the charge down: ask again,
+    // with the Admin's new comment — round after round until it is accepted.
+    const reask = !billingChanged && dto.billing === 'COMMERCIAL' && atSubmission
+      && (!charge || charge.status === 'REJECTED' || charge.status === 'WITHDRAWN');
+
+    // The functional agent is picked only once it is settled who pays: on a
+    // Free change straight away, on a commercial one after the customer has
+    // accepted the charge (client request).
+    let agent: { id: string; name: string | null; username: string } | null = null;
+    if (dto.functionalAgentUserId) {
+      const agentAllowed = dto.billing === 'FREE' || (!billingChanged && charge?.status === 'APPROVED');
+      if (!agentAllowed) {
+        throw new BadRequestException('The functional agent is picked once the customer has accepted the charge');
+      }
+      agent = await this.prisma.user.findFirst({
+        where: { id: dto.functionalAgentUserId, clientId, customerCompanyId: null, isActive: true },
+        select: { id: true, name: true, username: true },
+      });
+      if (!agent) throw new BadRequestException('Pick an active staff member as the functional agent');
+    }
+    const agentChanged = !!agent && agent.id !== cr.functionalAgentUserId;
     // The review belongs to Submission: once the CR has moved on, the agent is fixed too.
-    if (agentChanged && cr.reviewedAt && (cr.stage ?? 'Submission') !== 'Submission') {
+    if (agentChanged && cr.reviewedAt && !atSubmission) {
       throw new BadRequestException('The functional agent can only be changed at the Submission stage');
     }
+    // Back to Commercial: whoever was named under Free waits for the charge too.
+    const clearAgent = billingChanged && dto.billing === 'COMMERCIAL' && !!cr.functionalAgentUserId;
     const firstReview = !cr.reviewedAt;
-    if (!billingChanged && !agentChanged && !firstReview) return this.crs.findOne(id, clientId, actor);
+    if (!billingChanged && !agentChanged && !firstReview && !reask) return this.crs.findOne(id, clientId, actor);
 
+    const comment = dto.comment?.trim() || null;
     await this.prisma.$transaction(async (tx) => {
       await tx.changeRequest.update({
         where: { id },
         data: {
           billing: dto.billing,
-          functionalAgentUserId: agent.id,
-          functionalAgentName: agent.name?.trim() || agent.username,
+          ...(agent ? { functionalAgentUserId: agent.id, functionalAgentName: agent.name?.trim() || agent.username } : {}),
+          ...(clearAgent ? { functionalAgentUserId: null, functionalAgentName: null } : {}),
           ...(firstReview ? { reviewedAt: new Date(), reviewedById: actor.id } : {}),
           updatedBy: actor.id,
         },
@@ -92,20 +111,21 @@ export class CrFlowService {
           where: { changeRequestId: id, kind: 'CHARGE', status: 'PENDING' },
           data: { status: 'WITHDRAWN' },
         });
-        if (dto.billing === 'COMMERCIAL') {
-          await tx.changeRequestApproval.create({
-            data: { clientId, changeRequestId: id, kind: 'CHARGE', requestedById: actor.id },
-          });
-        }
+      }
+      if ((billingChanged || reask) && dto.billing === 'COMMERCIAL') {
+        await tx.changeRequestApproval.create({
+          data: { clientId, changeRequestId: id, kind: 'CHARGE', requestedById: actor.id, requestComment: comment },
+        });
       }
     });
 
-    const agentName = agent.name?.trim() || agent.username;
-    if (billingChanged || firstReview) {
+    if (billingChanged || firstReview || reask) {
       const commercial = dto.billing === 'COMMERCIAL';
+      const resent = reask && !firstReview;
       await logCrActivity(this.prisma, {
         clientId, changeRequestId: id, actorUserId: actor.id, type: 'REVIEWED',
-        summary: commercial ? 'Reviewed — commercial; sent to the customer to accept the charge' : 'Reviewed — free of charge',
+        summary: resent ? 'Charge sent to the customer again to accept'
+          : commercial ? 'Reviewed — commercial; sent to the customer to accept the charge' : 'Reviewed — free of charge',
       });
       if (cr.changeSource !== 'INTERNAL') {
         this.notify.fire(clientId, 'CR_REVIEWED', id, {
@@ -115,6 +135,7 @@ export class CrFlowService {
             ? {
                 subject: `[Change Request - Commercial] - ${cr.crNumber}`,
                 intro: 'We have reviewed your change request. It is chargeable: please open it and accept the charge so that we can prepare the functional specification. The amount will follow for your approval.',
+                sections: [{ title: 'Comments', body: comment }],
               }
             : {
                 subject: `[Change Request - Free] - ${cr.crNumber}`,
@@ -122,29 +143,29 @@ export class CrFlowService {
               },
           staff: {
             subject: `[Change Request Reviewed] - ${cr.crNumber}`,
-            intro: `The change request has been reviewed as ${commercial ? 'commercial' : 'free'}.`,
+            intro: resent ? 'The charge has been sent to the customer again to accept.' : `The change request has been reviewed as ${commercial ? 'commercial' : 'free'}.`,
           },
         });
       }
     }
-    if (agentChanged) {
-      await logCrActivity(this.prisma, {
-        clientId, changeRequestId: id, actorUserId: actor.id, type: 'AGENT_ASSIGNED',
-        summary: `Functional agent: ${agentName}`,
-      });
-      this.notify.fire(clientId, 'CR_AGENT_ASSIGNED', id, {
-        actorId: actor.id,
-        bellTitle: 'Change request assigned to you',
-        agent: {
-          subject: `[Change Request Assigned] - ${cr.crNumber}`,
-          intro: 'You have been assigned as the functional agent on this change request.',
-        },
-        staff: {
-          subject: `[Change Request Assigned] - ${cr.crNumber}`,
-          intro: `${agentName} is now the functional agent on this change request.`,
-        },
-      });
-    }
+    if (!agent || !agentChanged) return this.crs.findOne(id, clientId, actor);
+    const agentName = agent.name?.trim() || agent.username;
+    await logCrActivity(this.prisma, {
+      clientId, changeRequestId: id, actorUserId: actor.id, type: 'AGENT_ASSIGNED',
+      summary: `Functional agent: ${agentName}`,
+    });
+    this.notify.fire(clientId, 'CR_AGENT_ASSIGNED', id, {
+      actorId: actor.id,
+      bellTitle: 'Change request assigned to you',
+      agent: {
+        subject: `[Change Request Assigned] - ${cr.crNumber}`,
+        intro: 'You have been assigned as the functional agent on this change request.',
+      },
+      staff: {
+        subject: `[Change Request Assigned] - ${cr.crNumber}`,
+        intro: `${agentName} is now the functional agent on this change request.`,
+      },
+    });
     return this.crs.findOne(id, clientId, actor);
   }
 
@@ -170,7 +191,7 @@ export class CrFlowService {
     const comments = dto.comments?.trim() || null;
     await this.prisma.$transaction([
       this.prisma.changeRequest.update({ where: { id }, data: { fsdComments: comments, updatedBy: actor.id } }),
-      this.prisma.changeRequestApproval.create({ data: { clientId, changeRequestId: id, kind: 'FSD', requestedById: actor.id } }),
+      this.prisma.changeRequestApproval.create({ data: { clientId, changeRequestId: id, kind: 'FSD', requestedById: actor.id, requestComment: comments } }),
     ]);
     await logCrActivity(this.prisma, {
       clientId, changeRequestId: id, actorUserId: actor.id, type: 'FSD_SENT', summary: 'Functional specification sent for approval',
@@ -191,7 +212,7 @@ export class CrFlowService {
     return this.listApprovals(id);
   }
 
-  async sendQuote(id: string, dto: { amount: number }, clientId: string, actor: Actor) {
+  async sendQuote(id: string, dto: { amount: number; comment?: string }, clientId: string, actor: Actor) {
     this.crs.assertAdmin(actor, 'enter the commercial amount');
     const cr = await this.crs.findOne(id, clientId);
     if (cr.billing !== 'COMMERCIAL' || cr.stage !== 'Planning') {
@@ -202,9 +223,10 @@ export class CrFlowService {
     }
     await this.assertCanAsk(id, 'QUOTE');
     const amount = new Prisma.Decimal(dto.amount.toFixed(2));
+    const comment = dto.comment?.trim() || null;
     await this.prisma.$transaction([
       this.prisma.changeRequest.update({ where: { id }, data: { commercialAmount: amount, updatedBy: actor.id } }),
-      this.prisma.changeRequestApproval.create({ data: { clientId, changeRequestId: id, kind: 'QUOTE', amount, requestedById: actor.id } }),
+      this.prisma.changeRequestApproval.create({ data: { clientId, changeRequestId: id, kind: 'QUOTE', amount, requestedById: actor.id, requestComment: comment } }),
     ]);
     await logCrActivity(this.prisma, {
       clientId, changeRequestId: id, actorUserId: actor.id, type: 'QUOTE_SENT', summary: 'Commercial amount sent for approval',
@@ -215,6 +237,7 @@ export class CrFlowService {
       client: {
         subject: `[Commercial Approval] - ${cr.crNumber}`,
         intro: 'The commercial amount for your change request is ready. Please open the change request to review and approve it; work starts once it is approved.',
+        sections: [{ title: 'Comments', body: comment }],
       },
       staff: {
         subject: `[Commercial Amount Sent] - ${cr.crNumber}`,
@@ -234,8 +257,8 @@ export class CrFlowService {
     if (!approval) throw new NotFoundException('Approval not found');
     if (approval.status !== 'PENDING') throw new BadRequestException('This has already been decided');
     const approved = dto.decision === 'APPROVED';
+    // The customer's comment is optional on either decision (client request).
     const reason = dto.reason?.trim() || null;
-    if (!approved && !reason) throw new BadRequestException('Please give a reason for rejecting');
     const kind = approval.kind as ApprovalKind;
     const who = await this.nameOf(actor.id);
     await this.prisma.changeRequestApproval.update({
@@ -255,7 +278,7 @@ export class CrFlowService {
         staff: {
           subject: `[Change Request - Rejected by Customer] - ${cr.crNumber}`,
           intro: `The customer has rejected the ${KIND_LABEL[kind]}.`,
-          sections: [{ title: 'Reason', body: reason }],
+          sections: [{ title: "Customer's comment", body: reason }],
         },
       });
     } else if (kind === 'CHARGE') {
@@ -265,6 +288,7 @@ export class CrFlowService {
         staff: {
           subject: `[Change Request - Charge Accepted] - ${cr.crNumber}`,
           intro: 'The customer has accepted that this change is chargeable. It can move to Planning for the functional specification.',
+          sections: [{ title: "Customer's comment", body: reason }],
         },
       });
     } else if (kind === 'FSD') {
@@ -274,6 +298,7 @@ export class CrFlowService {
         staff: {
           subject: `[Functional Specification Approved] - ${cr.crNumber}`,
           intro: 'The customer has approved the functional specification. The commercial amount can now be sent for approval.',
+          sections: [{ title: "Customer's comment", body: reason }],
         },
       });
     } else {
@@ -283,6 +308,7 @@ export class CrFlowService {
         staff: {
           subject: `[Commercial Approved] - ${cr.crNumber}`,
           intro: 'The customer has approved the commercial amount. Work on this change can start.',
+          sections: [{ title: "Customer's comment", body: reason }],
         },
       });
     }

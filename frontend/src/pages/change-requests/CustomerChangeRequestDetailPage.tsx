@@ -2,18 +2,21 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, Check, CheckCircle2, Circle, FilePlus2, Flag, Pencil, Send, ShieldCheck, ShieldX, Workflow, XCircle,
+  ArrowLeft, CheckCircle2, Circle, FilePlus2, Flag, Lock, Pencil, Send, ShieldCheck, ShieldX, Workflow, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { stagesFor, stageIndexIn, latestOf, type CrApproval } from './changeRequestMeta';
-import { CustomerApprovals, CustomerDocuments } from './CustomerCommercial';
+import { CustomerApprovals, CustomerDocuments, FsdDocs } from './CustomerCommercial';
 import CrChat from './detail/CrChat';
+import StagePipeline from './detail/StagePipeline';
+import { DetailsCard, detailsSummary } from './detail/section';
 
 // What the server returns to a customer (CUSTOMER_SELECT, cr-activity.ts): the
 // fields of the New Change Request form — the same ones a Change Request ticket
@@ -72,51 +75,79 @@ const badge = (s: string) =>
   : s === 'APPROVED' ? { label: 'Approved', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30' }
   : { label: 'Rejected', cls: 'bg-destructive/15 text-destructive border-destructive/30' };
 
-function Row({ label, value }: { label: string; value?: string | number | null }) {
+function Row({ label, value, className = '' }: { label: string; value?: string | number | null; className?: string }) {
   const v = value === 0 || value ? String(value) : '';
   return (
-    <div>
+    <div className={className}>
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className="whitespace-pre-wrap text-sm text-foreground">{v || '—'}</div>
     </div>
   );
 }
 
-/** Where the change is in the fixed eight-stage pipeline. */
-function StageBar({ stage, billing }: { stage?: string | null; billing?: string | null }) {
-  // A free change runs six stages, a commercial one all eight.
-  const CHANGE_STAGES = stagesFor(billing);
-  const current = stageIndexIn(CHANGE_STAGES, stage);
+// What the customer is told at each stage once it is reached. The provider's
+// own fields for a stage (CAB, tasks, UAT records…) are internal and never sent.
+const STAGE_TEXT: Record<string, string> = {
+  Submission: 'Your provider is reviewing the change request.',
+  Planning: 'Your provider is preparing the functional specification (FSD).',
+  'CAB Evaluation': 'Your provider is evaluating the change before work starts.',
+  Implementation: 'Your provider is building the change.',
+  UAT: 'The change is being tested — your provider may ask you to try it.',
+  Release: 'The change is being released to your live system.',
+  Review: 'The change is live and being reviewed.',
+  Close: 'This change request is closed.',
+};
+
+// Which of the customer's decisions belong to which stage.
+const STAGE_APPROVALS: Record<string, string[]> = {
+  Submission: ['CHARGE'],
+  Planning: ['FSD', 'QUOTE'],
+};
+
+/**
+ * The customer's twin of the provider's stage panel: the open stage's name and
+ * state, what is happening there, and any decision waiting for them in it.
+ */
+function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
+  const stages = stagesFor(cr.billing);
+  const current = stageIndexIn(stages, cr.stage);
+  const idx = stages.indexOf(stage as (typeof stages)[number]);
+  const relation = idx < current ? 'done' : idx === current ? 'current' : 'upcoming';
+  const kinds = STAGE_APPROVALS[stage] ?? [];
+  const approvals = (cr.approvals ?? []).filter((a) => kinds.includes(a.kind));
+
   return (
-    <Card className="mb-4">
-      <CardContent className="py-4">
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <div className="text-sm">
-            <span className="text-muted-foreground">Current stage: </span>
-            <span className="font-semibold text-foreground">{CHANGE_STAGES[current]}</span>
-          </div>
-          <span className="text-xs text-muted-foreground">Stage {current + 1} of {CHANGE_STAGES.length}</span>
-        </div>
-        <ol className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
-          {CHANGE_STAGES.map((s, i) => {
-            const done = i < current;
-            const now = i === current;
-            return (
-              <li key={s} className="min-w-0">
-                <div className={`h-1.5 rounded-full ${done || now ? 'bg-primary' : 'bg-muted'}`} />
-                <div
-                  className={`mt-1.5 flex items-center gap-1 truncate text-[11px] ${now ? 'font-semibold text-foreground' : done ? 'text-foreground' : 'text-muted-foreground'}`}
-                  title={s}
-                >
-                  {done && <Check className="size-3 shrink-0 text-primary" />}
-                  <span className="truncate">{s}</span>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      </CardContent>
-    </Card>
+    <div className="overflow-hidden rounded-xl border">
+      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-4 py-2">
+        <span className="text-sm font-semibold text-foreground">{stage}</span>
+        {relation === 'done' && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Completed</span>}
+        {relation === 'current' && <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground">Current stage</span>}
+        {relation === 'upcoming' && <span className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"><Lock className="h-3 w-3" />Not started</span>}
+      </div>
+      <div className="space-y-4 p-4">
+        {relation === 'upcoming' ? (
+          <p className="text-sm text-muted-foreground">This stage hasn't started yet.</p>
+        ) : (
+          <>
+            {stage === 'Submission' && cr.billing && (
+              <p className="text-sm">
+                <span className="font-medium text-foreground">{cr.billing === 'COMMERCIAL' ? 'Commercial (chargeable)' : 'Free of charge'}</span>
+                {cr.functionalAgentName && <span className="text-muted-foreground"> · Functional agent: {cr.functionalAgentName}</span>}
+              </p>
+            )}
+            {/* Once the stage is behind them, the decisions say what happened. */}
+            {relation === 'current' && approvals.length === 0 && !(stage === 'Submission' && cr.billing) && (
+              <p className="text-sm text-muted-foreground">{STAGE_TEXT[stage]}</p>
+            )}
+            {relation === 'done' && approvals.length === 0 && !(stage === 'Submission' && cr.billing) && (
+              <p className="text-sm text-muted-foreground">This stage is complete.</p>
+            )}
+            {stage === 'Planning' && <FsdDocs crId={cr.id} />}
+            <CustomerApprovals crId={cr.id} approvals={cr.approvals ?? []} kinds={kinds} fsdComments={cr.fsdComments} amount={cr.commercialAmount} />
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -126,6 +157,9 @@ export default function CustomerChangeRequestDetailPage() {
   const qc = useQueryClient();
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [tab, setTab] = useState('general');
+  // The stage panel shows the open stage — the current one unless they pick another.
+  const [selectedStage, setSelectedStage] = useState<string | null>(null);
 
   const { data: cr, isLoading } = useQuery<CR>({
     queryKey: ['my-change-requests', id],
@@ -154,11 +188,12 @@ export default function CustomerChangeRequestDetailPage() {
   });
 
   if (isLoading || !cr) return <p className="text-muted-foreground">Loading…</p>;
+  const stage = selectedStage ?? cr.stage ?? 'Submission';
   const pendingNew = (cr.approvals ?? []).some((a) => a.status === 'PENDING');
   const b = badge(pendingNew ? 'PENDING' : cr.approvalStatus === 'NONE' && cr.billing ? (latestOf(cr.approvals ?? [], 'QUOTE')?.status === 'APPROVED' || cr.billing === 'FREE' ? 'APPROVED' : 'NONE') : cr.approvalStatus);
 
   return (
-    <div className="max-w-4xl">
+    <div>
       <Button variant="ghost" size="sm" className="mb-3 -ml-2" onClick={() => navigate('/my-change-requests')}>
         <ArrowLeft className="size-4" /> Change Request
       </Button>
@@ -168,6 +203,9 @@ export default function CustomerChangeRequestDetailPage() {
           <span className="text-sm text-muted-foreground">{cr.crNumber}</span>
           <h1 className="text-xl font-bold text-foreground">{cr.title}</h1>
           <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${b.cls}`}>{b.label}</span>
+          <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+            Stage: {cr.stage ?? 'Submission'}
+          </span>
         </div>
         {cr.approvalStatus === 'PENDING' && !cr.billing && (
           <div className="flex gap-2">
@@ -183,74 +221,72 @@ export default function CustomerChangeRequestDetailPage() {
         </div>
       )}
 
-      <StageBar stage={cr.stage} billing={cr.billing} />
+      {/* The provider's layout (client request): tabs, the stage pipeline, the
+          details across the top and the open stage at full width below. */}
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className="flex w-full items-center gap-1 [&>*]:flex-1">
+          <TabsTrigger value="general">General</TabsTrigger>
+          <TabsTrigger value="documents">Documents</TabsTrigger>
+          <TabsTrigger value="history">Audit history</TabsTrigger>
+        </TabsList>
 
-      {cr.billing && (
-        <p className="mb-4 text-sm text-muted-foreground">
-          {cr.billing === 'COMMERCIAL' ? 'Commercial (chargeable)' : 'Free of charge'}
-          {cr.functionalAgentName ? ` · Functional agent: ${cr.functionalAgentName}` : ''}
-        </p>
-      )}
+        <TabsContent value="general" className="space-y-4 pt-4">
+          <StagePipeline cr={{ ...cr, changeType: cr.changeType ?? null }} selected={stage} onSelect={setSelectedStage} showWorkflow={false} />
 
-      <div className="space-y-4">
-        <CustomerApprovals crId={cr.id} approvals={cr.approvals ?? []} fsdComments={cr.fsdComments} amount={cr.commercialAmount} />
+          <DetailsCard summary={detailsSummary(cr.title, cr.changeType, cr.changeGroup)}>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <Row label="Title" value={cr.title} className="md:col-span-2" />
+              <Row label="Change type" value={cr.changeType} />
+              <Row label="Change group" value={cr.changeGroup} />
+              <Row label="CR type" value={cr.crType} />
+              {cr.projectName && <Row label="Project" value={cr.projectName} />}
+              {cr.moduleName && <Row label="Module" value={cr.moduleName} />}
+              <Row label="Description" value={cr.description} className="md:col-span-2 xl:col-span-4" />
+              <Row label="Objective" value={cr.objective} className="md:col-span-2" />
+              <Row label="Reason for the change" value={cr.reasonForCr} className="md:col-span-2" />
+              <Row label="Benefit to you" value={cr.benefitToCustomer} className="md:col-span-2 xl:col-span-4" />
+            </div>
+          </DetailsCard>
 
-        <Card>
-          <CardHeader><CardTitle className="text-sm">Overview</CardTitle></CardHeader>
-          <CardContent className="grid grid-cols-1 gap-4 pb-5 sm:grid-cols-3">
-            <Row label="Change type" value={cr.changeType} />
-            <Row label="Change group" value={cr.changeGroup} />
-            <Row label="CR type" value={cr.crType} />
-            {cr.projectName && <Row label="Project" value={cr.projectName} />}
-            {cr.moduleName && <Row label="Module" value={cr.moduleName} />}
-            <div className="sm:col-span-3"><Row label="Description" value={cr.description} /></div>
-          </CardContent>
-        </Card>
+          <CustomerStagePanel key={stage} cr={cr} stage={stage} />
 
-        <Card>
-          <CardHeader><CardTitle className="text-sm">Business need</CardTitle></CardHeader>
-          <CardContent className="grid grid-cols-1 gap-4 pb-5 sm:grid-cols-2">
-            <Row label="Objective" value={cr.objective} />
-            <Row label="Reason for the change" value={cr.reasonForCr} />
-            <div className="sm:col-span-2"><Row label="Benefit to you" value={cr.benefitToCustomer} /></div>
-          </CardContent>
-        </Card>
+          <Card>
+            <CardHeader><CardTitle className="text-sm">Chat with your provider</CardTitle></CardHeader>
+            <CardContent className="pb-5"><CrChat crId={cr.id} base={`/api/my-change-requests/${cr.id}`} /></CardContent>
+          </Card>
+        </TabsContent>
 
-        <CustomerDocuments crId={cr.id} />
+        <TabsContent value="documents" className="pt-4"><CustomerDocuments crId={cr.id} /></TabsContent>
 
-        <Card>
-          <CardHeader><CardTitle className="text-sm">Chat with your provider</CardTitle></CardHeader>
-          <CardContent className="pb-5"><CrChat crId={cr.id} base={`/api/my-change-requests/${cr.id}`} /></CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle className="text-sm">Audit history</CardTitle></CardHeader>
-          <CardContent className="pb-5">
-            {history.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No history yet.</p>
-            ) : (
-              <ol className="space-y-3">
-                {history.map((h) => {
-                  const Icon = HISTORY_ICON[h.type] ?? Circle;
-                  return (
-                    <li key={h.id} className="flex gap-3">
-                      <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                        <Icon className="size-3.5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm text-foreground">{h.summary}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {h.actorName ? `${h.actorName} · ` : ''}{fmtDateTime(h.createdAt)}
+        <TabsContent value="history" className="pt-4">
+          <Card>
+            <CardContent className="py-5">
+              {history.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No history yet.</p>
+              ) : (
+                <ol className="space-y-3">
+                  {history.map((h) => {
+                    const Icon = HISTORY_ICON[h.type] ?? Circle;
+                    return (
+                      <li key={h.id} className="flex gap-3">
+                        <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                          <Icon className="size-3.5" />
                         </div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                        <div className="min-w-0">
+                          <div className="text-sm text-foreground">{h.summary}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {h.actorName ? `${h.actorName} · ` : ''}{fmtDateTime(h.createdAt)}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>
         <DialogContent>

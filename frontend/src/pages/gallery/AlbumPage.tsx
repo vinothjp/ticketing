@@ -1,3 +1,4 @@
+import { useIsTabActive } from '@/components/workTabsContext';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -97,16 +98,17 @@ export default function AlbumPage() {
     if (v !== null) patchPhoto.mutate({ photoId: p.id, caption: v.trim() || null });
   };
 
+  const tabActive = useIsTabActive();
   // Arrow keys and Escape in the viewer.
   useEffect(() => {
-    if (viewing === null) return;
+    if (viewing === null || !tabActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight') setViewing((i) => (i === null ? i : (i + 1) % photos.length));
       if (e.key === 'ArrowLeft') setViewing((i) => (i === null ? i : (i - 1 + photos.length) % photos.length));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [viewing, photos.length]);
+  }, [viewing, photos.length, tabActive]);
 
   const back = (
     <Button variant="ghost" size="sm" className="mb-4" onClick={() => navigate('/gallery')}>

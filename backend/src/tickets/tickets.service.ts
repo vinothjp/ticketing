@@ -27,6 +27,7 @@ import { formatTenantStamp, renderTicketEmail, ticketSubject, TICKET_STATUS, typ
 import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
 import { logCrActivity } from '../change-requests/cr-activity';
+import { teamIds, teamTicketWhere } from './team-scope';
 import { functionalHead, functionalTeam, headedScopes, isFunctionalOwner, techAssistanceEnabled } from './tech-assistance';
 import { closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
 
@@ -1466,7 +1467,17 @@ export class TicketsService {
    * spreadsheet must get exactly the rows their list shows, and a second copy of
    * this clause would be the place that silently stops agreeing with it.
    */
-  private async visibleTicketWhere(clientId: string, viewer: TicketViewer): Promise<Prisma.TicketWhereInput> {
+  private async visibleTicketWhere(
+    clientId: string,
+    viewer: TicketViewer,
+    opts: { withTeam?: boolean } = {},
+  ): Promise<Prisma.TicketWhereInput> {
+    // A manager also sees the live tickets of everyone reporting to them,
+    // directly or indirectly (client request). `withTeam: false` asks what they
+    // would see without that — how a team-only viewer is told apart.
+    const team = opts.withTeam !== false && !isCustomerSide(viewer) && !isAdmin(viewer)
+      ? await teamIds(this.prisma, clientId, viewer.id)
+      : [];
     // A project manager also sees every ticket on the client products they
     // manage — they are notified of them (the PROJECT_MANAGER recipient of the Email Configuration).
     const managed = !isCustomerSide(viewer) && !isAdmin(viewer) ? await this.managedProducts(clientId, viewer.id) : [];
@@ -1511,9 +1522,52 @@ export class TicketsService {
               ...(headed.length
                 ? [{ approvalStatus: { in: ['NONE', 'APPROVED'] }, OR: headed }]
                 : []),
+              ...(team.length ? [teamTicketWhere(team)] : []),
             ],
           }),
     };
+  }
+
+  /** The ids below this viewer in the manager chain, when the ticket is one their team is on; else empty. */
+  async teamOnTicket(ticketId: string, clientId: string, viewer: TicketViewer | undefined): Promise<string[]> {
+    if (!viewer || isCustomerSide(viewer)) return [];
+    const team = await teamIds(this.prisma, clientId, viewer.id);
+    if (!team.length) return [];
+    const on = await this.prisma.ticket.count({ where: { id: ticketId, clientId, AND: [teamTicketWhere(team)] } });
+    return on ? team : [];
+  }
+
+  /**
+   * The viewer sees this ticket only because someone below them is on it. Such a
+   * viewer may read it, comment, chat and reassign within their team, nothing
+   * more — `TeamViewerInterceptor` refuses every other write.
+   */
+  async isTeamOnlyViewer(ticketId: string, clientId: string, viewer: TicketViewer | undefined): Promise<boolean> {
+    if (!viewer || isCustomerSide(viewer) || isAdmin(viewer)) return false;
+    if (!(await this.teamOnTicket(ticketId, clientId, viewer)).length) return false;
+    const direct = await this.visibleTicketWhere(clientId, viewer, { withTeam: false });
+    return !(await this.prisma.ticket.count({ where: { AND: [direct, { id: ticketId }] } }));
+  }
+
+  /**
+   * Who a manager may hand this ticket to: their own active team and themselves —
+   * offered only while the ticket is unassigned or held by one of them, so a
+   * manager never takes a ticket away from another team.
+   */
+  private async teamReassignIds(
+    ticket: { id: string; technicians: { user: { id: string } }[] },
+    clientId: string,
+    viewer: TicketViewer | undefined,
+  ): Promise<string[]> {
+    const team = await this.teamOnTicket(ticket.id, clientId, viewer);
+    if (!team.length || !viewer) return [];
+    const mine = new Set([viewer.id, ...team]);
+    if (!ticket.technicians.every((t) => mine.has(t.user.id))) return [];
+    const active = await this.prisma.user.findMany({
+      where: { id: { in: [...mine] }, clientId, isActive: true, customerCompanyId: null },
+      select: { id: true },
+    });
+    return active.map((u) => u.id);
   }
 
   async findAll(clientId: string, viewer: TicketViewer) {
@@ -1540,8 +1594,23 @@ export class TicketsService {
     });
     const secondary = new Map<string, string[]>();
     for (const a of assistance) secondary.set(a.ticketId, [...(secondary.get(a.ticketId) ?? []), a.consultantUserId]);
+    // `teamTicket`: someone below the viewer holds it or has a task on it — the
+    // list's My team tab, and its assign menu when the holder is theirs.
+    const team = isCustomerSide(viewer) ? [] : await teamIds(this.prisma, clientId, viewer.id);
+    const mine = new Set(team);
+    const taskTickets = team.length
+      ? new Set((await this.prisma.ticketTask.findMany({
+          where: { assigneeUserId: { in: team }, ticket: { clientId } },
+          select: { ticketId: true },
+        })).map((t) => t.ticketId))
+      : new Set<string>();
+    const onTeam = (t: (typeof tickets)[number]) =>
+      ['NONE', 'APPROVED'].includes(t.approvalStatus)
+      && (t.technicians.some((x) => mine.has(x.user.id)) || taskTickets.has(t.id));
     return tickets.map((t) => ({
       ...t,
+      teamTicket: onTeam(t),
+      teamManaged: onTeam(t) && t.technicians.every((x) => mine.has(x.user.id) || x.user.id === viewer.id),
       secondaryConsultantIds: isCustomerSide(viewer) ? [] : secondary.get(t.id) ?? [],
       managedByMe: !!t.customerCompanyId && !!t.productId && keys.has(`${t.customerCompanyId}|${t.productId}`),
     }));
@@ -1741,6 +1810,9 @@ export class TicketsService {
       // The viewer is on the technical team: every section but Tasks, Conversation,
       // Approvals and Comments is read-only to them (same rule as `assertNotTechTeam`).
       techTeamViewer: await this.isTechTeamViewer(ticket, clientId, viewer),
+      // Seen only through the manager chain: read, comment, chat and (below) reassign.
+      teamViewer: await this.isTeamOnlyViewer(id, clientId, viewer),
+      teamReassign: !!(await this.teamReassignIds(ticket, clientId, viewer)).length,
       // A technical task makes the Resolution tab's time optional (as `assertTimeLogged`).
       hasTechnicalTask: await this.hasTechnicalTask(id),
       mayFinish: finish.allowed,
@@ -1817,7 +1889,7 @@ export class TicketsService {
     const ownRequest = !!viewer && ticket.createdBy === viewer.id && ticket.approvalStatus !== 'NONE';
     const reopenApprover = !!viewer && ticket.reopenApproverUserId === viewer.id;
     if (viewer && !isAdmin(viewer) && !ownRequest && !reopenApprover && !ticket.technicians.some((t) => t.user.id === viewer.id)) {
-      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead] = await Promise.all([
+      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead, isTeamManager] = await Promise.all([
         this.prisma.ticketApproval.findFirst({
           where: { ticketId: id, approverUserId: viewer.id },
           select: { id: true },
@@ -1838,8 +1910,10 @@ export class TicketsService {
         ['NONE', 'APPROVED'].includes(ticket.approvalStatus)
           ? functionalHead(this.prisma, clientId, ticket).then((h) => h === viewer.id)
           : false,
+        // Someone reporting to the viewer is on it (same rule as `visibleTicketWhere`).
+        this.teamOnTicket(id, clientId, viewer).then((team) => team.length > 0),
       ]);
-      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant && !isFunctionalHead) {
+      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant && !isFunctionalHead && !isTeamManager) {
         throw new NotFoundException('Ticket not found');
       }
     }
@@ -2561,7 +2635,16 @@ export class TicketsService {
       throw new BadRequestException('Only one agent can be assigned to a ticket');
     }
     const ticket = await this.findOne(id, clientId, viewer);
-    await this.assertNotTechTeam(ticket, clientId, viewer);
+    // A manager hands a ticket round their own team (client request) whatever
+    // else they are on it — the consultant lists do not limit that move.
+    const withinTeam = new Set(isAdmin(viewer) ? [] : await this.teamReassignIds(ticket, clientId, viewer));
+    const teamMove = userIds.length === 1 && withinTeam.has(userIds[0]);
+    if (!teamMove) {
+      if (await this.isTeamOnlyViewer(id, clientId, viewer)) {
+        throw new ForbiddenException('You can only reassign this ticket to someone in your own team');
+      }
+      await this.assertNotTechTeam(ticket, clientId, viewer);
+    }
     // Can't assign an agent to a ticket that hasn't cleared approval yet.
     if (ticket.approvalStatus !== 'NONE' && ticket.approvalStatus !== 'APPROVED') {
       throw new BadRequestException('This ticket is awaiting approval and cannot be assigned yet');
@@ -2589,7 +2672,7 @@ export class TicketsService {
     // only by changing its module (`changeModule`); an Admin and the client's
     // project manager are exempt (client decision).
     const enforced = await techAssistanceEnabled(this.prisma, clientId);
-    if (enforced && !isAdmin(viewer) && !(await this.isProjectManager(clientId, viewer.id, ticket))) {
+    if (!teamMove && enforced && !isAdmin(viewer) && !(await this.isProjectManager(clientId, viewer.id, ticket))) {
       throw new ForbiddenException(
         "Change the ticket's module to hand it to that module's functional consultant — only an Admin or the project manager can reassign it directly",
       );
@@ -2598,7 +2681,7 @@ export class TicketsService {
     // request) — for a client's ticket that is the client's consultants for the
     // product, its default consultants and the product's project manager — so
     // the screen and the rule cannot disagree. Clearing the agent is always allowed.
-    if (userIds.length) {
+    if (userIds.length && !teamMove) {
       const allowed = new Set((await this.assignableFor(ticket, clientId)).map((u) => u.id));
       const outside = userIds.filter((uid) => !allowed.has(uid));
       if (outside.length) {
@@ -2831,7 +2914,23 @@ export class TicketsService {
    * staff only. `assignTechnicians` refuses anyone outside this list.
    */
   async assignableAgents(id: string, clientId: string, viewer: TicketViewer) {
-    return this.assignableFor(await this.findOne(id, clientId, viewer), clientId);
+    const ticket = await this.findOne(id, clientId, viewer);
+    if (isAdmin(viewer)) return this.assignableFor(ticket, clientId);
+    const team = await this.teamReassignIds(ticket, clientId, viewer);
+    const teamOnly = await this.isTeamOnlyViewer(id, clientId, viewer);
+    if (!team.length && !teamOnly) return this.assignableFor(ticket, clientId);
+    // A manager is offered their team; if they also work this ticket directly,
+    // the ordinary list stays ahead of it.
+    const base = teamOnly ? [] : await this.assignableFor(ticket, clientId);
+    const extra = await this.prisma.user.findMany({
+      where: { id: { in: [...team, ...ticket.technicians.map((t) => t.user.id)] }, clientId },
+      select: { id: true, username: true, name: true },
+    });
+    const listed = new Set(base.map((u) => u.id));
+    return [
+      ...base,
+      ...extra.filter((u) => !listed.has(u.id)).sort((a, b) => displayName(a).localeCompare(displayName(b))),
+    ];
   }
 
   /** `assignableAgents` for a ticket already loaded — also the gate in `assignTechnicians`. */

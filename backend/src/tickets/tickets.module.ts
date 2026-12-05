@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { TeamViewerInterceptor } from './team-viewer.interceptor';
 import { TicketsService } from './tickets.service';
 import { TicketAutoCloseService } from './ticket-auto-close.service';
 import { TicketSlaEscalationService } from './ticket-sla-escalation.service';
@@ -16,7 +18,11 @@ import { NotificationRulesModule } from '../notification-rules/notification-rule
 
 @Module({
   imports: [TemplatesModule, ActivityModule, MailModule, ProductsModule, NotificationsModule, CustomerCompaniesModule, NotificationRulesModule],
-  providers: [TicketsService, TicketAutoCloseService, TicketSlaEscalationService],
+  providers: [
+    TicketsService, TicketAutoCloseService, TicketSlaEscalationService,
+    // Applies to every `api/tickets/:id` write, wherever its controller lives.
+    { provide: APP_INTERCEPTOR, useClass: TeamViewerInterceptor },
+  ],
   controllers: [TicketsController, FieldCatalogController],
   exports: [TicketsService],
 })

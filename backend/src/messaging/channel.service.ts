@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { ForbiddenException, Injectable, BadRequestException } from '@nestjs/common';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { TicketsService, TicketViewer } from '../tickets/tickets.service';
@@ -224,6 +224,11 @@ export class ChannelService {
     const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
     if (!input.body?.trim()) throw new BadRequestException('Message body is required');
     const internal = input.channel === 'INTERNAL';
+    // A manager reading a team ticket joins its Chat, but never replies by email
+    // or another outside channel in the ticket's name.
+    if (!internal && (await this.tickets.isTeamOnlyViewer(ticketId, clientId, viewer))) {
+      throw new ForbiddenException('You can post in the Chat on your team\'s ticket, not reply on other channels');
+    }
     // Customer side = a company's own admin + its employees (a tenant Admin who
     // also carries a customer role is still staff).
     const viewerIsCustomerSide =

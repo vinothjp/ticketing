@@ -67,6 +67,9 @@ import CommunicationEditorPage from './pages/communications/CommunicationEditorP
 import CommunicationViewPage from './pages/communications/CommunicationViewPage';
 import GalleryPage from './pages/gallery/GalleryPage';
 import AlbumPage from './pages/gallery/AlbumPage';
+import TeamPage from './pages/team/TeamPage';
+import BackupPage from './pages/BackupPage';
+import DataCleanupPage from './pages/super-admin/DataCleanupPage';
 
 const queryClient = new QueryClient();
 const isSuperAdmin = (roles: string[]) => roles.includes('SuperAdmin');
@@ -102,6 +105,8 @@ export default function App() {
                           <Route path="clients/:id" element={<ClientFormPage />} />
                           <Route path="forms" element={<FormsPage />} />
                           <Route path="smtp-config" element={<SmtpConfigPage />} />
+                          <Route path="data-cleanup" element={<DataCleanupPage />} />
+                          <Route path="backup" element={<BackupPage />} />
                           <Route path="*" element={<Navigate to="/platform/clients" replace />} />
                         </Routes>
                       </Layout>
@@ -120,6 +125,8 @@ export default function App() {
                           <Route path="/dashboard" element={<DashboardPage />} />
                           <Route path="/dashboard/itsm-1" element={<RoleGate allow={isStaff} redirectTo="/dashboard"><ItsmDashboardOne /></RoleGate>} />
                           <Route path="/dashboard/itsm-2" element={<RoleGate allow={isStaff} redirectTo="/dashboard"><ItsmDashboardTwo /></RoleGate>} />
+                          <Route path="/team" element={<RoleGate allow={isStaff} redirectTo="/tickets"><TeamPage /></RoleGate>} />
+                          <Route path="/admin/backup" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><BackupPage /></RoleGate>} />
                           <Route path="/tickets/new" element={<CreateTicketPage />} />
                           <Route path="/tickets/:id" element={<TicketDetailPage />} />
                           <Route path="/tickets" element={<TicketListPage />} />

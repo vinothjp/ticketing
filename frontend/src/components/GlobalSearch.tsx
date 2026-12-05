@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useContext } from 'react';
+import { WorkTabsContext } from './workTabsContext';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Search, Ticket, Building2, Boxes, ListTree, Loader2, IdCard, FolderKanban, BookOpen, Menu } from 'lucide-react';
@@ -53,6 +54,7 @@ const NAV_ITEMS: { label: string; to: string }[] = [
  */
 export default function GlobalSearch() {
   const navigate = useNavigate();
+  const { openTab } = useContext(WorkTabsContext);
   const [term, setTerm] = useState('');
   const [debounced, setDebounced] = useState('');
   const [open, setOpen] = useState(false);
@@ -105,7 +107,8 @@ export default function GlobalSearch() {
     setOpen(false);
     setTerm('');
     setDebounced('');
-    navigate(hit.to);
+    if (openTab) openTab(hit.to, { exact: true });
+    else navigate(hit.to);
   }
 
   function onKeyDown(e: React.KeyboardEvent) {

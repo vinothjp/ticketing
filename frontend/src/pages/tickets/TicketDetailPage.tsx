@@ -26,6 +26,7 @@ import ReopenControl from './detail/ReopenControl';
 import TasksTab from './detail/TasksTab';
 import ChangeModuleControl, { useOwnership } from './detail/ChangeModuleControl';
 import { TechAssistanceField, useTechAssistance } from './detail/TechAssistancePanel';
+import { useIsTabActive, useTabTitle, useUnsavedTab } from '@/components/workTabsContext';
 import CommentsTab from './detail/CommentsTab';
 import ApprovalsTab from './detail/ApprovalsTab';
 import ConversationTab from './detail/ConversationTab';
@@ -114,6 +115,10 @@ interface TicketDetail {
   chargeByEstimate?: boolean;
   /** The viewer is on the technical team — only Tasks, Conversation, Approvals and Comments are theirs. */
   techTeamViewer?: boolean;
+  /** Seen only because someone reporting to the viewer is on it — read, comment, chat. */
+  teamViewer?: boolean;
+  /** The viewer may hand it to someone in their own team. */
+  teamReassign?: boolean;
   /** A technical task was raised — the Resolution tab's time becomes optional. */
   hasTechnicalTask?: boolean;
   /** Every task and technical assistance request on the ticket — any one bars Duplicate. */
@@ -356,6 +361,9 @@ export default function TicketDetailPage() {
     : [];
   const changeCount = changes.length;
   const dirty = changeCount > 0;
+  const tabActive = useIsTabActive();
+  useTabTitle(ticket?.ticketNumber);
+  useUnsavedTab(dirty);
   const discardAll = () => { setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); setStatusReason(''); setDuplicateOfId(''); };
   const setField = <K extends keyof TicketDraft>(k: K, v: TicketDraft[K]) =>
     setDraft((d) => {
@@ -378,11 +386,13 @@ export default function TicketDetailPage() {
   // search result). Same-ticket links (its own ?tab=), new-tab and modifier
   // clicks pass through.
   useEffect(() => {
-    if (!dirty) return;
+    // A background tab keeps its draft and guards nothing.
+    if (!dirty || !tabActive) return;
     const guard = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-      if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+      // A menu link opens its own tab, so this one — and its draft — stays.
+      if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download') || a.hasAttribute('data-opens-tab')) return;
       const to = new URL(a.href, window.location.href);
       if (to.origin !== window.location.origin || to.pathname === window.location.pathname) return;
       if (!window.confirm('You have unsaved changes on this ticket. Leave without saving?')) {
@@ -392,7 +402,7 @@ export default function TicketDetailPage() {
     };
     document.addEventListener('click', guard, true);
     return () => document.removeEventListener('click', guard, true);
-  }, [dirty]);
+  }, [dirty, tabActive]);
 
   const saveMutation = useMutation({
     // One button, several endpoints. The status goes last: resolving or closing
@@ -589,7 +599,9 @@ export default function TicketDetailPage() {
   const statusFrozen = statusMeaning === 'closed' || finished;
   // The technical team works from Tasks, Conversation, Approvals and Comments only
   // (client request; the server refuses the rest).
-  const mayEditTicket = isStaff && !ticket.techTeamViewer;
+  const mayEditTicket = isStaff && !ticket.techTeamViewer && !ticket.teamViewer;
+  // A manager reassigns within their own team, whatever else is read-only to them.
+  const teamReassign = isStaff && ticket.teamReassign === true;
   const mayEditPanel = mayEditTicket && ticket.mayEditPanel !== false;
   // A tech lead the client ticked as a closer (client screen) may finish the ticket
   // — the finishing statuses and the Resolve box — and nothing else on it.
@@ -676,9 +688,9 @@ export default function TicketDetailPage() {
       </Button>
 
       {/* Ticket identity, the contract pool and Reply stay put while the body
-          scrolls. `top-14` clears Layout's own sticky header; the negative margin
+          scrolls. `--app-top` clears Layout's own sticky header and tab strip; the negative margin
           lets the bar span the full width of the p-8 content column. */}
-      <div className="sticky top-14 z-10 -mx-8 mb-6 border-b bg-background/95 px-8 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 mb-6 border-b bg-background/95 px-8 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         {/* One row, on every tab: the subject gives way before the chips do, so the
             time and contract figures never wrap onto a second line. */}
         <div className="flex items-center justify-between gap-3">
@@ -735,12 +747,12 @@ export default function TicketDetailPage() {
                 <span className="font-medium text-foreground">{hoursLabel}</span>
               </div>
             )}
-            {(mayEditTicket || finishOnly) && dirty && (
+            {(mayEditTicket || finishOnly || teamReassign) && dirty && (
               <Button variant="ghost" className="shrink-0" onClick={discardAll} disabled={saveMutation.isPending}>
                 Discard
               </Button>
             )}
-            {(mayEditTicket || finishOnly) && (
+            {(mayEditTicket || finishOnly || teamReassign) && (
               <Button
                 variant={dirty ? 'default' : 'outline'}
                 className="shrink-0"
@@ -1146,7 +1158,7 @@ export default function TicketDetailPage() {
                         <div>
                           <div className="mb-1 text-xs text-muted-foreground">Module</div>
                           <div className="text-sm text-foreground">{ticket.moduleName ?? '—'}</div>
-                          {isStaff && ownership && slaClockRunning && (
+                          {isStaff && !ticket.teamViewer && ownership && slaClockRunning && (
                             <ChangeModuleControl ticketId={ticket.id} ownership={ownership} disabled={dirty} />
                           )}
                         </div>
@@ -1165,7 +1177,7 @@ export default function TicketDetailPage() {
                       </>
                     )}
                     {/* Beside Module: clicking it opens the categories in a dialog. */}
-                    {isStaff && tech && (
+                    {isStaff && !ticket.teamViewer && tech && (
                       <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} />
                     )}
 
@@ -1188,14 +1200,14 @@ export default function TicketDetailPage() {
                       <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
                         Assigned agent
                         {/* Hover-only hint (client request) — no line under the name. */}
-                        {isStaff && ownership && !ownership.canReassign && statusMeaning !== 'closed'
+                        {isStaff && !teamReassign && ownership && !ownership.canReassign && statusMeaning !== 'closed'
                           && ticket.approvalStatus !== 'PENDING' && ticket.approvalStatus !== 'REJECTED' && (
                           <span className="cursor-help" title="Changes with the module.">
                             <Info className="size-3.5" />
                           </span>
                         )}
                       </div>
-                      {mayEditTicket ? (
+                      {mayEditTicket || teamReassign ? (
                         // A ticket has at most one agent. Selecting a name (re)assigns; "Unassigned" clears it.
                         (() => {
                           const assignedId = draft.agentId ?? ticket.technicians[0]?.user.id ?? 'none';
@@ -1216,7 +1228,7 @@ export default function TicketDetailPage() {
                           }
                           // With technical assistance categories on, only an Admin or
                           // the project manager picks the agent directly.
-                          if (ownership && !ownership.canReassign) {
+                          if (!teamReassign && ownership && !ownership.canReassign) {
                             const holder = ticket.technicians[0]?.user;
                             return <div className="text-sm text-foreground">{holder ? staffLabel(holder) : 'Unassigned'}</div>;
                           }
@@ -1331,12 +1343,14 @@ export default function TicketDetailPage() {
                 // grid then marks the rows that blocked it.
                 hintNonce={taskHint}
                 settled={!slaClockRunning}
+                viewOnly={ticket.teamViewer}
                 timeOptional={!!ticket.chargeByEstimate}
               />
             </TabsContent>
             <TabsContent value="approvals">
               <ApprovalsTab
                 ticketId={ticket.id}
+                viewOnly={ticket.teamViewer}
                 // Editing/withdrawing a request belongs to the side that asked for it:
                 // a tenant Admin or the agent holding this ticket. Mirrors the server gate.
                 canManage={isTenantAdmin || ticket.technicians.some((t) => t.user.id === user?.id)}

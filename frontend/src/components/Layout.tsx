@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import NotificationBell from './NotificationBell';
@@ -38,7 +38,13 @@ import {
   Gauge,
   ChartPie,
   MailCheck,
+  DatabaseBackup,
+  Eraser,
+  Network,
 } from 'lucide-react';
+import WorkTabs from './WorkTabs';
+import { useWorkTabs } from './useWorkTabs';
+import { WorkTabsContext } from './workTabsContext';
 import { useAuth } from '../context/AuthContext';
 import { usePrefs } from '../context/PreferencesContext';
 import api from '../lib/api';
@@ -140,6 +146,7 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/admin/resource-costs', label: 'Resource Costs', icon: Wallet },
       { to: '/admin/employees', label: 'Employee Master', icon: IdCard },
       { to: '/admin/assets', label: 'Asset Master', icon: HardDrive },
+      { to: '/admin/backup', label: 'Database Backup', icon: DatabaseBackup },
     ],
   },
 ];
@@ -156,16 +163,33 @@ const superAdminNavGroups: NavGroup[] = [
   {
     label: 'Settings',
     color: 'text-amber-400',
-    items: [{ to: '/platform/smtp-config', label: 'SMTP Config', icon: Mail }],
+    items: [
+      { to: '/platform/smtp-config', label: 'SMTP Config', icon: Mail },
+      { to: '/platform/backup', label: 'Database Backup', icon: DatabaseBackup },
+      { to: '/platform/data-cleanup', label: 'Data Cleanup', icon: Eraser },
+    ],
   },
 ];
+
+/** A plain left click opens the page in its own work tab; new-window clicks are left to the browser. */
+function useOpensTab() {
+  const { openTab } = useContext(WorkTabsContext);
+  return (to: string, exact = false) => (e: MouseEvent) => {
+    if (!openTab || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openTab(to, { exact });
+  };
+}
 
 // One nav item, shared by the sidebar and the top bar so both layouts stay in
 // step with navGroups (and both pick up the accent via --sidebar-primary).
 function NavItemLink({ item, collapsed, horizontal, nested }: { item: NavItem; collapsed?: boolean; horizontal?: boolean; nested?: boolean }) {
+  const opensTab = useOpensTab();
   return (
     <NavLink
       to={item.to}
+      onClick={opensTab(item.to)}
+      data-opens-tab
       // Folder children share a prefix (/dashboard vs /dashboard/itsm-1), so
       // they match exactly; top-level items keep matching their sub-pages.
       end={nested}
@@ -193,6 +217,7 @@ function NavFolder({ item, collapsed, horizontal }: { item: NavItem; collapsed?:
   const { pathname } = useLocation();
   const children = item.children ?? [];
   const inside = children.some((c) => c.to === pathname);
+  const opensTab = useOpensTab();
   const [open, setOpen] = useState(inside);
   // Navigating into the folder opens it (adjusted during render, not in an
   // effect); the admin can still fold it shut while inside.
@@ -218,7 +243,7 @@ function NavFolder({ item, collapsed, horizontal }: { item: NavItem; collapsed?:
         <DropdownMenuContent align="start" className="w-52">
           {children.map((c) => (
             <DropdownMenuItem key={c.to} asChild className={cn(c.to === pathname && 'font-semibold')}>
-              <Link to={c.to}><c.icon className="size-4" />{c.label}</Link>
+              <Link to={c.to} onClick={opensTab(c.to)} data-opens-tab><c.icon className="size-4" />{c.label}</Link>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -253,7 +278,20 @@ function NavEntry(props: { item: NavItem; collapsed?: boolean; horizontal?: bool
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const isPlatform = !!user?.roles.includes('SuperAdmin');
+  // Open tabs are kept per login, so another user never inherits them.
+  const workTabs = useWorkTabs(isPlatform ? '/platform/clients' : '/dashboard', user ? `worktabs:v1:${user.id}` : null);
+  return (
+    <WorkTabsContext.Provider value={workTabs}>
+      <Shell workTabs={workTabs}>{children}</Shell>
+    </WorkTabsContext.Provider>
+  );
+}
+
+function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnType<typeof useWorkTabs> }) {
   const { user, logout } = useAuth();
+  const opensTab = useOpensTab();
   const navigate = useNavigate();
   const { prefs } = usePrefs();
   const [collapsedState, setCollapsed] = useState(false);
@@ -268,6 +306,11 @@ export default function Layout({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.style.setProperty('--app-content-left', contentLeft);
   }, [contentLeft]);
+  // Where a page's own sticky bar starts: under the header, the top navigation
+  // bar (in that layout) and the tab strip.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--app-top', sidebarHidden ? '143px' : '95px');
+  }, [sidebarHidden]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [mobileLoginOpen, setMobileLoginOpen] = useState(false);
   const [mobileAppOpen, setMobileAppOpen] = useState(false);
@@ -283,7 +326,13 @@ export default function Layout({ children }: { children: ReactNode }) {
     queryFn: async () => (await api.get('/api/customer-companies/product-requests/access')).data,
     enabled: !!user && !isSuperAdmin && !isAdmin && !isCustomer,
   });
-  const navGroups = isSuperAdmin
+  // Anyone with people reporting to them gets the My Team screen.
+  const { data: teamAccess } = useQuery<{ hasTeam: boolean }>({
+    queryKey: ['team-access', user?.id],
+    queryFn: async () => (await api.get('/api/team/access')).data,
+    enabled: !!user && !isSuperAdmin && !isCustomer,
+  });
+  const baseNavGroups = isSuperAdmin
     ? superAdminNavGroups
     : (() => {
         const groups = tenantNavGroups
@@ -336,6 +385,14 @@ export default function Layout({ children }: { children: ReactNode }) {
         }
         return groups;
       })();
+  const navGroups = teamAccess?.hasTeam
+    ? baseNavGroups.map((group) =>
+        group.label === 'Workspace'
+          ? { ...group, items: [...group.items.slice(0, 2), { to: '/team', label: 'My Team', icon: Network }, ...group.items.slice(2)] }
+          : group)
+    : baseNavGroups;
+  // Names the work tabs. Folder children come first so a dashboard tab reads by its own name.
+  const tabNames = navGroups.flatMap((g) => g.items.flatMap((i) => i.children ?? [i]));
 
   // The profile chip shows the full name, falling back to the username when none
   // was entered. Read live (refetched on focus), not from the session stored at
@@ -468,6 +525,8 @@ export default function Layout({ children }: { children: ReactNode }) {
           {!isSuperAdmin && (
             <Link
               to="/tickets/new"
+              onClick={opensTab('/tickets/new', true)}
+              data-opens-tab
               title="Create Ticket"
               className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
             >
@@ -528,14 +587,16 @@ export default function Layout({ children }: { children: ReactNode }) {
         </header>
 
         {sidebarHidden && (
-          <nav className="sticky top-14 z-10 flex shrink-0 items-center gap-1 overflow-x-auto bg-sidebar px-4 py-2 text-sidebar-foreground">
+          <nav className="sticky top-14 z-10 flex h-12 shrink-0 items-center gap-1 overflow-x-auto bg-sidebar px-4 py-2 text-sidebar-foreground">
             {navGroups.flatMap((group) =>
               group.items.map((item) => <NavEntry key={`${group.label}-${item.to}`} item={item} horizontal />),
             )}
           </nav>
         )}
 
-        <div className="min-w-0 flex-1 bg-muted/30 p-8">{children}</div>
+        <WorkTabs state={workTabs} items={tabNames} className={sidebarHidden ? 'top-[104px]' : 'top-14'}>
+          {children}
+        </WorkTabs>
       </main>
 
       <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />

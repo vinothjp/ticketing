@@ -80,6 +80,8 @@ function build(task: TaskRow, events: EventRow[] = [], worklogHours: number | nu
     assertTicketOpen: jest.fn().mockResolvedValue(undefined),
     // Task assignments are announced through the Email Configuration's task events.
     announceTask: jest.fn().mockResolvedValue(undefined),
+    // Nobody reports to the viewer unless a test says so.
+    teamOnTicket: jest.fn().mockResolvedValue([]),
   };
   const activity = { log: jest.fn().mockResolvedValue(undefined) };
   const notifications = { notify: jest.fn().mockResolvedValue(undefined) };

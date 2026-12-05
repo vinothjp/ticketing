@@ -1,3 +1,4 @@
+import { useUnsavedTab } from '@/components/workTabsContext';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -37,6 +38,7 @@ export function useConsultantDraft<T extends GridConsultant>({ companyId, saved,
   const dirty = draft !== null;
   const rows: GridConsultant[] = draft ?? saved;
 
+  useUnsavedTab(dirty);
   // Leaving the page with unsaved routing asks first.
   useEffect(() => {
     if (!dirty) return;

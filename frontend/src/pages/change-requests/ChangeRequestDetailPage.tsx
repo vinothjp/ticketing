@@ -1,3 +1,4 @@
+import { useTabTitle } from '@/components/workTabsContext';
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -43,6 +44,8 @@ export default function ChangeRequestDetailPage() {
   // Open the current stage by default, and follow it when the stage advances.
   const crStage = cr?.stage;
   useEffect(() => { if (crStage) setSelectedStage(crStage); }, [crStage]);
+
+  useTabTitle(cr?.crNumber);
 
   if (isLoading || !cr) return <p className="text-muted-foreground">Loading...</p>;
 

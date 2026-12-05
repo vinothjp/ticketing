@@ -1,6 +1,9 @@
 import {
   IsDateString,
+  IsNumber,
   IsObject,
+  Max,
+  Min,
   IsOptional,
   IsString,
   MaxLength,
@@ -28,6 +31,9 @@ export class UpdateTicketDto {
 
   /** Why the ticket is being rejected — required on a move to Rejected. */
   @IsOptional() @IsString() @MaxLength(4000) rejectionReason?: string;
+
+  /** Estimated hours — set once, never changed; charged to the client's support hours. */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(9999) estimatedHours?: number;
 
   /** The original ticket — required on a move to Duplicate (same client). */
   @IsOptional() @IsString() duplicateOfId?: string;

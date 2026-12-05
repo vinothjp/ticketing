@@ -1,4 +1,6 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { TicketsService, TicketViewer } from '../tickets/tickets.service';
 import { ActivityService } from '../activity/activity.service';
@@ -12,6 +14,7 @@ const isCustomerSide = (viewer: TicketViewer) => !!viewer.customerCompanyId;
 
 @Injectable()
 export class CommentsService {
+  private readonly logger = new Logger(CommentsService.name);
   constructor(
     private prisma: PrismaService,
     private tickets: TicketsService,
@@ -42,8 +45,29 @@ export class CommentsService {
     dto: CreateCommentDto,
     actorId: string,
     viewer: TicketViewer,
+    files: Express.Multer.File[] = [],
+  ) {
+    // Multer has already written the files: any refusal below removes them again.
+    const discard = () => Promise.all(files.map((f) => unlink(f.path).catch(() => undefined)));
+    try {
+      return await this.createComment(ticketId, clientId, dto, actorId, viewer, files);
+    } catch (err) {
+      await discard();
+      throw err;
+    }
+  }
+
+  private async createComment(
+    ticketId: string,
+    clientId: string,
+    dto: CreateCommentDto,
+    actorId: string,
+    viewer: TicketViewer,
+    files: Express.Multer.File[],
   ) {
     await this.tickets.findOne(ticketId, clientId, viewer);
+    const body = dto.body?.trim() ?? '';
+    if (!body && !files.length) throw new BadRequestException('Write a comment or attach a file');
 
     if (dto.taskId) {
       if (isCustomerSide(viewer)) {
@@ -70,7 +94,8 @@ export class CommentsService {
         // Denormalised at write time, like TicketMessage.authorName, so the list
         // needs no join.
         authorName: author?.username ?? null,
-        body: dto.body.trim(),
+        body,
+        attachments: files.map((f) => ({ fileName: f.originalname, filePath: `/uploads/tickets/${f.filename}` })),
       },
     });
     await this.activity.log({
@@ -99,6 +124,13 @@ export class CommentsService {
       throw new ForbiddenException('You can only delete your own comments');
     }
     await this.prisma.ticketComment.delete({ where: { id: commentId } });
+    // Its files go with it (best effort — a missing file is not an error).
+    const attached = Array.isArray(comment.attachments) ? (comment.attachments as { filePath?: string }[]) : [];
+    for (const a of attached) {
+      if (!a?.filePath?.startsWith('/uploads/tickets/')) continue;
+      await unlink(join(process.cwd(), a.filePath.slice(1))).catch((err) =>
+        this.logger.warn(`Could not remove ${a.filePath}: ${String(err)}`));
+    }
     return { message: 'Comment deleted' };
   }
 }

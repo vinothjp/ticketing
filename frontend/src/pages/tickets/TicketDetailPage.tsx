@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info } from 'lucide-react';
+import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { ticketSourceLabel } from '@/lib/ticketSource';
@@ -15,6 +15,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 import { getPriorityMeta, formatCountdown, getApprovalMeta, getReopenMeta, SLA_PANEL_CLASS, agentName, type TicketTechnicianRow } from './ticketHelpers';
 import type { MergedTemplateField } from './DynamicTicketField';
 import HistoryTab from './detail/HistoryTab';
@@ -103,6 +104,14 @@ interface TicketDetail {
   // worklog or task endpoints — still sees the time charged to their contract.
   totalHoursSpent?: number;
   openTaskCount?: number;
+  /** Tasks the ticket side has not acknowledged yet — they block resolving too. */
+  unacknowledgedTaskCount?: number;
+  /** Estimated hours — set once, never changed; what the client's support hours are charged. */
+  estimatedHours?: number | null;
+  estimatedAt?: string | null;
+  estimatedByName?: string | null;
+  /** Raised since estimates exist (older tickets keep charging their logged hours). */
+  chargeByEstimate?: boolean;
   /** The viewer is on the technical team — only Tasks, Conversation, Approvals and Comments are theirs. */
   techTeamViewer?: boolean;
   /** A technical task was raised — the Resolution tab's time becomes optional. */
@@ -193,7 +202,7 @@ function fieldDisplayValue(f: MergedTemplateField, ticket: TicketDetail): string
 }
 
 /** The ticket fields edited on this screen, held until Save. */
-type TicketDraft = { ticketStatus?: string; priority?: string; agentId?: string; projectId?: string | null };
+type TicketDraft = { ticketStatus?: string; priority?: string; agentId?: string; projectId?: string | null; estimatedHours?: string };
 
 export default function TicketDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -226,6 +235,8 @@ export default function TicketDetailPage() {
   // The reopen-request Reject dialog is its own — different audience, different words.
   const [reopenRejectOpen, setReopenRejectOpen] = useState(false);
   const [reopenRejectReason, setReopenRejectReason] = useState('');
+  // Estimated hours can never be changed once saved, so saving one asks first.
+  const [estimateConfirmOpen, setEstimateConfirmOpen] = useState(false);
 
   const { data: ticket, isLoading } = useQuery<TicketDetail>({
     queryKey: ['tickets', id],
@@ -266,6 +277,7 @@ export default function TicketDetailPage() {
   // task endpoints, so the figures are there for a customer too.
   const loggedHours = ticket?.totalHoursSpent ?? 0;
   const openTasks = ticket?.openTaskCount ?? 0;
+  const unacknowledgedTasks = ticket?.unacknowledgedTaskCount ?? 0;
   // Technical assistance categories on: who may reassign, and the module hand-over.
   const { data: ownership } = useOwnership(id, isStaff);
   // The Details tab's technical assistance categories (staff only, like tasks).
@@ -337,6 +349,7 @@ export default function TicketDetailPage() {
     priority: t.priority ?? '',
     agentId: t.technicians[0]?.user.id ?? 'none',
     projectId: t.project?.id ?? null,
+    estimatedHours: t.estimatedHours == null ? '' : String(t.estimatedHours),
   });
   const changes = ticket
     ? (Object.keys(draft) as (keyof TicketDraft)[]).filter((k) => draft[k] !== savedValues(ticket)[k])
@@ -402,6 +415,9 @@ export default function TicketDetailPage() {
       }
       const duplicating = toMeaning === 'duplicate';
       if (duplicating && !duplicateOfId) throw new Error('Pick the ticket this one duplicates');
+      const estimating = has('estimatedHours') && draft.estimatedHours!.trim() !== '';
+      const estimate = estimating ? Number(draft.estimatedHours) : NaN;
+      if (estimating && !(estimate > 0)) throw new Error('Estimated hours must be greater than zero');
       if (has('agentId')) {
         await api.put(`/api/tickets/${id}/technicians`, { userIds: draft.agentId === 'none' ? [] : [draft.agentId] });
       }
@@ -411,6 +427,8 @@ export default function TicketDetailPage() {
       }
       const body: Record<string, unknown> = {};
       if (has('priority')) body.priority = draft.priority;
+      // Same request as the status, so a ticket can be estimated and resolved in one Save.
+      if (estimating) body.estimatedHours = Math.round(estimate * 100) / 100;
       if (has('ticketStatus')) body.ticketStatus = draft.ticketStatus;
       if (askingClient) body.requestedInformation = infoRequest.trim();
       if (reopening) body.reopenReason = statusReason.trim();
@@ -637,6 +655,20 @@ export default function TicketDetailPage() {
     ? ticket.project
     : projectOptions.find((p) => p.id === draftProjectId) ?? null;
 
+  // Estimated hours (client request): a client ticket raised since estimates exist
+  // charges its estimate, set once by an Admin, its agent or functional lead —
+  // fixed from then on (priority too). Older tickets keep charging logged time.
+  const takesEstimate = ticket.chargeByEstimate === true && !!ticket.customerCompany;
+  const estimateSet = ticket.estimatedHours != null;
+  const draftEstimate = draft.estimatedHours?.trim() ?? '';
+  const mayEstimate = takesEstimate && !estimateSet && mayEditPanel && slaClockRunning
+    && ticket.approvalStatus !== 'PENDING' && ticket.approvalStatus !== 'PENDING_CUSTOMER';
+  const priorityLocked = estimateSet;
+  const save = () => {
+    if (draftEstimate) setEstimateConfirmOpen(true);
+    else saveMutation.mutate();
+  };
+
   return (
     <div>
       <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
@@ -661,14 +693,32 @@ export default function TicketDetailPage() {
             ))}
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {/* Estimated hours · Time logged · Support hours left (client request).
+                The estimate is what the client's support hours are charged. */}
+            {takesEstimate && (
+              <div
+                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs whitespace-nowrap ${estimateSet ? '' : 'border-amber-500/40 bg-amber-500/10'}`}
+                title={estimateSet
+                  ? `Charged to the client's support hours${ticket.estimatedByName ? ` · set by ${ticket.estimatedByName}` : ''}${ticket.estimatedAt ? ` on ${fmtDateTime(ticket.estimatedAt)}` : ''}`
+                  : 'Not set yet — set on the Details tab; required before resolving'}
+              >
+                <Hourglass className="size-3.5 text-muted-foreground" />
+                <span className="text-muted-foreground">Estimated hours</span>
+                <span className={`font-medium ${estimateSet ? 'text-foreground' : 'text-amber-700 dark:text-amber-300'}`}>
+                  {estimateSet ? hrs(ticket.estimatedHours!) : 'Not set'}
+                </span>
+              </div>
+            )}
             {/* Total time on this ticket. Shown whatever the status — an ongoing
                 ticket and a closed one both need to account for their hours. */}
             <div
               className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs whitespace-nowrap"
-              title="Total time logged against this ticket, including time recorded on its tasks"
+              title={takesEstimate
+                ? 'Time logged on this ticket — Resolution and tasks. A record only: the client is charged the estimated hours'
+                : 'Total time logged against this ticket, including time recorded on its tasks'}
             >
               <Timer className="size-3.5 text-muted-foreground" />
-              <span className="text-muted-foreground">Time spent</span>
+              <span className="text-muted-foreground">Time logged</span>
               <span className="font-medium text-foreground">{hrs(loggedHours)}</span>
             </div>
             {hoursLabel && (
@@ -681,9 +731,8 @@ export default function TicketDetailPage() {
                 }
               >
                 <Clock className="size-3.5 text-muted-foreground" />
-                <span className="text-muted-foreground">Support hours</span>
+                <span className="text-muted-foreground">Support hours left</span>
                 <span className="font-medium text-foreground">{hoursLabel}</span>
-                <span className="text-muted-foreground">· {hrs(supportHours!.used)} spent</span>
               </div>
             )}
             {(mayEditTicket || finishOnly) && dirty && (
@@ -697,7 +746,7 @@ export default function TicketDetailPage() {
                 className="shrink-0"
                 disabled={!dirty || saveMutation.isPending}
                 title={dirty ? `Save ${changeCount} change${changeCount === 1 ? '' : 's'}` : 'No unsaved changes'}
-                onClick={() => saveMutation.mutate()}
+                onClick={save}
               >
                 <Save className="size-4" /> {saveMutation.isPending ? 'Saving…' : 'Save'}
               </Button>
@@ -851,6 +900,25 @@ export default function TicketDetailPage() {
           )}
         </div>
       )}
+      <Dialog open={estimateConfirmOpen} onOpenChange={setEstimateConfirmOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Fix estimated hours at {draftEstimate ? hrs(Number(draftEstimate)) : ''}?</DialogTitle></DialogHeader>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            <li>{draftEstimate ? hrs(Number(draftEstimate)) : ''} come off {ticket.customerCompany?.name ?? 'the client'}'s support hours now.</li>
+            <li>They can't be changed afterwards — not by anyone, and not on a reopen.</li>
+            <li>The ticket's priority is fixed from then on.</li>
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEstimateConfirmOpen(false)}>Cancel</Button>
+            <Button
+              disabled={saveMutation.isPending}
+              onClick={() => { setEstimateConfirmOpen(false); saveMutation.mutate(); }}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={reopenRejectOpen} onOpenChange={setReopenRejectOpen}>
         <DialogContent>
           <DialogHeader><DialogTitle>Reject reopen request</DialogTitle></DialogHeader>
@@ -988,8 +1056,43 @@ export default function TicketDetailPage() {
                         {ticket.department ? `${ticket.department} · ` : ''}{fmtDateTime(ticket.createdAt)}
                       </div>
                     </div>
+                    {takesEstimate && (
+                      <div className="ml-auto shrink-0 text-right">
+                        <div className="mb-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
+                          Estimated hours
+                          {mayEstimate && <span className="text-destructive">*</span>}
+                          <span
+                            className="cursor-help"
+                            title="What the client's support hours are charged for this ticket. Set once — it can't be changed afterwards, even on a reopen — and it fixes the priority. Required before resolving."
+                          >
+                            <Info className="size-3.5" />
+                          </span>
+                        </div>
+                        {estimateSet ? (
+                          <div
+                            className="flex items-center justify-end gap-1.5 text-sm font-semibold text-foreground"
+                            title={[ticket.estimatedByName && `Set by ${ticket.estimatedByName}`, ticket.estimatedAt && fmtDateTime(ticket.estimatedAt)].filter(Boolean).join(' · ')}
+                          >
+                            <Lock className="size-3.5 text-muted-foreground" />
+                            {hrs(ticket.estimatedHours!)}
+                          </div>
+                        ) : mayEstimate ? (
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Input
+                              type="number" min={0} step="0.25" inputMode="decimal" placeholder="0"
+                              className="h-8 w-24 text-right"
+                              value={draft.estimatedHours ?? ''}
+                              onChange={(e) => setField('estimatedHours', e.target.value)}
+                            />
+                            <span className="text-sm text-muted-foreground">hrs</span>
+                          </div>
+                        ) : (
+                          <div className="text-sm text-muted-foreground">Not set yet</div>
+                        )}
+                      </div>
+                    )}
                     {isStaff && ticket.linkedChangeRequest && (
-                      <Button asChild variant="outline" size="sm" className="ml-auto shrink-0">
+                      <Button asChild variant="outline" size="sm" className={`${takesEstimate ? '' : 'ml-auto'} shrink-0`}>
                         <Link to={`/change-requests/${ticket.linkedChangeRequest.id}`} title="Open this ticket's change request in Change Request">
                           <ExternalLink className="size-3.5" />
                           Open in Change Request
@@ -1190,9 +1293,11 @@ export default function TicketDetailPage() {
                 ticket={ticket}
                 // Resolving is the status panel's right: Admin, functional lead, ticket agent.
                 readOnly={!mayChangeStatus || finished}
-                timeOptional={loggedHours > 0 || !!ticket.hasTechnicalTask}
+                timeOptional={loggedHours > 0 || !!ticket.hasTechnicalTask || !!ticket.chargeByEstimate}
+                chargedByEstimate={takesEstimate}
                 loggedHours={loggedHours}
                 openTasks={openTasks}
+                unacknowledgedTasks={unacknowledgedTasks}
                 onViewTasks={sendToOpenTasks}
                 closed={statusMeaning === 'closed'}
                 draft={resolveDraft}
@@ -1202,6 +1307,14 @@ export default function TicketDetailPage() {
                   if (ticket.mayFinish === false) {
                     toast.error(ticket.finishMessage || 'You are not authorised to resolve this ticket');
                     return Promise.reject(new Error('not authorised'));
+                  }
+                  // The estimate is what the client is charged — set (and saved) first.
+                  if (takesEstimate && !estimateSet) {
+                    toast.error(draftEstimate
+                      ? 'Save the estimated hours (header Save) before resolving'
+                      : 'Set the estimated hours on the Details tab before resolving');
+                    if (!draftEstimate) setTab('details');
+                    return Promise.reject(new Error('no estimate'));
                   }
                   return resolveMutation.mutateAsync({ resolution, log });
                 }}
@@ -1218,6 +1331,7 @@ export default function TicketDetailPage() {
                 // grid then marks the rows that blocked it.
                 hintNonce={taskHint}
                 settled={!slaClockRunning}
+                timeOptional={!!ticket.chargeByEstimate}
               />
             </TabsContent>
             <TabsContent value="approvals">
@@ -1321,12 +1435,26 @@ export default function TicketDetailPage() {
                         // Rejecting waits on open tasks too, but not on time or notes.
                         if ((signingOff || meaning === 'rejected') && openTasks > 0) {
                           toast.error(
-                            `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — resolve, complete or cancel ${openTasks === 1 ? 'it' : 'them'} before marking it ${meaning}`,
+                            `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before marking it ${meaning}`,
                           );
                           sendToOpenTasks();
                           return;
                         }
-                        if (signingOff && loggedHours <= 0 && !ticket.hasTechnicalTask) {
+                        // Every finished task is then acknowledged by the ticket side (client request).
+                        if (signingOff && unacknowledgedTasks > 0) {
+                          toast.error(
+                            `${unacknowledgedTasks} task${unacknowledgedTasks === 1 ? ' is' : 's are'} not acknowledged yet — tick ${unacknowledgedTasks === 1 ? 'it' : 'them'} and click Acknowledge before marking it ${meaning}`,
+                          );
+                          sendToOpenTasks();
+                          return;
+                        }
+                        // A ticket charged by its estimate needs the estimate instead of logged time.
+                        if (signingOff && takesEstimate && !estimateSet && !draftEstimate) {
+                          toast.error(`Set the estimated hours on the Details tab before marking this ticket ${meaning}`);
+                          setTab('details');
+                          return;
+                        }
+                        if (signingOff && !ticket.chargeByEstimate && loggedHours <= 0 && !ticket.hasTechnicalTask) {
                           toast.error(`Log the time spent on this ticket before marking it ${meaning} — use Log time on the Resolution tab`);
                           setTab('resolution');
                           return;
@@ -1447,8 +1575,15 @@ export default function TicketDetailPage() {
                   )}
                 </div>
                 <div>
-                  <div className="mb-1 text-xs text-muted-foreground">Priority</div>
-                  {mayEditPanel ? (
+                  <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
+                    Priority
+                    {priorityLocked && (
+                      <span className="cursor-help" title="Fixed once the estimated hours are set">
+                        <Lock className="size-3" />
+                      </span>
+                    )}
+                  </div>
+                  {mayEditPanel && !priorityLocked ? (
                     <Select
                       value={(draft.priority ?? ticket.priority) || undefined}
                       onValueChange={(v) => { if (v) setField('priority', v); }}

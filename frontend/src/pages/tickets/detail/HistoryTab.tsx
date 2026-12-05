@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  Circle, Flag, UserPlus, CheckCircle2, RefreshCw, ListTodo, Stamp, Mail, Paperclip,
+  Circle, Flag, Hourglass, UserPlus, CheckCircle2, RefreshCw, ListTodo, Stamp, Mail, Paperclip,
   Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow,
 } from 'lucide-react';
 import api from '../../../lib/api';
@@ -19,6 +19,7 @@ const ICON: Record<string, typeof Circle> = {
   CR_REGISTERED: GitPullRequestArrow,
   STATUS_CHANGED: Flag,
   PRIORITY_CHANGED: Flag,
+  ESTIMATE_SET: Hourglass,
   ASSIGNED: UserPlus,
   RESOLVED: CheckCircle2,
   REOPENED: RefreshCw,
@@ -35,6 +36,7 @@ const ICON: Record<string, typeof Circle> = {
   TASK_UNRESOLVED: Ban,
   TASK_NOT_COMPLETED: Ban,
   TASK_CLOSED: CheckCircle2,
+  TASKS_ACKNOWLEDGED: CheckCircle2,
   TECH_ASSISTANCE_REQUESTED: ListTodo,
   TECH_ASSISTANCE_COMPLETED: CheckCircle2,
   TECH_ASSISTANCE_REOPENED: RefreshCw,

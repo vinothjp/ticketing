@@ -2,7 +2,7 @@ import {
   Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Request,
 } from '@nestjs/common';
 import { TasksService } from './tasks.service';
-import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { AcknowledgeTasksDto, CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { StaffGuard } from '../auth/staff.guard';
@@ -23,6 +23,16 @@ export class TasksController {
   @UseGuards(StaffGuard)
   create(@Param('ticketId') ticketId: string, @Body() dto: CreateTaskDto, @Request() req: AuthedRequest) {
     return this.tasksService.create(ticketId, req.user.clientId, dto, req.user.id, req.user);
+  }
+
+  /**
+   * The ticket side accepts finished tasks in bulk (client request) — the ticket's
+   * agent, its functional lead or an Admin. Declared before the `:taskId` routes.
+   */
+  @Post('acknowledge')
+  @UseGuards(StaffGuard)
+  acknowledge(@Param('ticketId') ticketId: string, @Body() dto: AcknowledgeTasksDto, @Request() req: AuthedRequest) {
+    return this.tasksService.acknowledge(ticketId, req.user.clientId, dto.taskIds, req.user.id, req.user);
   }
 
   /** One task with its status trail and comments — the task detail dialog. */

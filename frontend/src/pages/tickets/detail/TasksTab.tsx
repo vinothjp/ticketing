@@ -54,6 +54,9 @@ export interface Task {
   /** When a technical task's head reviewed and closed it. */
   reviewedAt?: string | null;
   reviewedByName?: string | null;
+  /** When the ticket side acknowledged the finished task, and who (client request). */
+  acknowledgedAt?: string | null;
+  acknowledgedByName?: string | null;
   /** Who raised it — for a Tech task a category lead raised, the lead who judges it. */
   createdBy?: string | null;
 }
@@ -64,8 +67,11 @@ export default function TasksTab({
   ticketAssigneeId,
   hintNonce = 0,
   settled = false,
+  timeOptional = false,
 }: {
   ticketId: string;
+  /** The ticket is charged by its estimated hours — booking time on a task is optional (client request). */
+  timeOptional?: boolean;
   /** The ticket reads Resolved or Closed — no new tasks until it is reopened (the server refuses too). */
   settled?: boolean;
   /** The agent the *ticket* is assigned to — who, with an admin, may reopen a completed task. */
@@ -79,7 +85,7 @@ export default function TasksTab({
 }) {
   const qc = useQueryClient();
   const { user } = useAuth();
-  const { fmtDate } = useDateFormat();
+  const { fmtDate, fmtDateTime } = useDateFormat();
   const { confirm, ConfirmDialog } = useConfirm();
   const [addOpen, setAddOpen] = useState(false);
   // The rows ticked for a bulk action. Kept as ids rather than indexes so a
@@ -118,7 +124,9 @@ export default function TasksTab({
   // simply disabled rather than bouncing off a 403.
   const isAdmin = !!user?.roles.includes('Admin');
   // A task's judge runs it too (see `judges` below).
-  const mayTrack = (t: Task) => isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id) || judges(t);
+  // A Resolved / Closed ticket freezes its tasks — every edit, Admins included
+  // (client request; the server refuses too). `settled` gates every right below.
+  const mayTrack = (t: Task) => !settled && (isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id) || judges(t));
 
   // The ticket's functional authority: its agent now **and** its functional lead
   // (client request — a reassignment doesn't take the lead's rights away), or an
@@ -128,7 +136,12 @@ export default function TasksTab({
   const mayReopen = isAdmin || (!!ticketAssigneeId && ticketAssigneeId === user?.id) || !!tech?.canManage;
   // Editing a task's fields (title, description, assignee, due date): the
   // ticket's agent, the task's own assignee, or an admin — as `assertMayEdit`.
-  const mayEdit = (t: Task) => mayReopen || (!!t.assigneeUserId && t.assigneeUserId === user?.id);
+  // Acknowledging finished tasks is the ticket side's (client request; mirrors
+  // `TasksService.acknowledge`): its agent, its functional lead or an admin.
+  const mayAcknowledge = !settled && mayReopen;
+  const mayEdit = (t: Task) => !settled && (mayReopen || (!!t.assigneeUserId && t.assigneeUserId === user?.id));
+  // Completed / Cancelled keep their assignee and due date until reopened (client request).
+  const isLockedFinish = (t: Task) => t.status === COMPLETED_TASK_STATUS || t.status === 'CANCELLED';
   const isCompleted = (t: Task) => t.status === COMPLETED_TASK_STATUS;
   // Settled by someone's judgement — leaving it is a reopen, with a reason.
   const isFinal = (t: Task) => isCompleted(t) || t.status === NOT_COMPLETED_TASK_STATUS;
@@ -144,9 +157,9 @@ export default function TasksTab({
   // is not the assignee's call (client request; mirrors `TasksService.remove`):
   // an Admin always, a Not completed task only an Admin, and the person a task
   // was handed to only if they also own the ticket or the task's category.
-  const mayDelete = (t: Task) =>
+  const mayDelete = (t: Task) => !settled && (
     isAdmin || (t.status !== NOT_COMPLETED_TASK_STATUS
-      && !(!!t.assigneeUserId && t.assigneeUserId === user?.id && !mayReopen && !ownsCategory(t)));
+      && !(!!t.assigneeUserId && t.assigneeUserId === user?.id && !mayReopen && !ownsCategory(t))));
   // One hierarchy for every task (client request; mirrors `TasksService.update`).
   // Its judge — a technical task's lead, a functional task's ticket side (agent
   // or functional head), an Admin always — runs it with every status, alone
@@ -154,21 +167,22 @@ export default function TasksTab({
   // optionally. The assignee works it to Resolved / Unable to complete.
   const judges = (t: Task) => (leadOf(t) ? isAdmin || ownsCategory(t) : mayReopen);
   const isAssignee = (t: Task) => !!t.assigneeUserId && t.assigneeUserId === user?.id;
-  const mayReassign = judges;
+  const mayReassign = (t: Task) => !settled && !isLockedFinish(t) && judges(t);
   // On a technical task the functional side that raised it may still set the
   // date; on one the lead raised themselves, they have no say either.
-  const mayEditDue = (t: Task) => judges(t) || (!!leadOf(t) && t.createdBy !== leadOf(t) && mayReopen);
+  const mayEditDue = (t: Task) => !settled && !isLockedFinish(t)
+    && (judges(t) || (!!leadOf(t) && t.createdBy !== leadOf(t) && mayReopen));
   // A task's two texts belong to opposite sides (client request): the description
   // to whoever asked for the work, the resolution notes to whoever did it.
-  const mayEditDescription = (t: Task) => isAdmin || mayReopen || (!!t.createdBy && t.createdBy === user?.id);
-  const mayEditResolution = (t: Task) => judges(t) || isAssignee(t);
+  const mayEditDescription = (t: Task) => !settled && (isAdmin || mayReopen || (!!t.createdBy && t.createdBy === user?.id));
+  const mayEditResolution = (t: Task) => !settled && (judges(t) || isAssignee(t));
   const rightsFor = (t: Task) => ({
     track: mayTrack(t),
-    head: judges(t),
-    reopen: judges(t),
-    complete: judges(t),
+    head: !settled && judges(t),
+    reopen: !settled && judges(t),
+    complete: !settled && judges(t),
     technical: !!leadOf(t),
-    timeOptional: judges(t),
+    timeOptional: timeOptional || judges(t),
   });
   // Who may raise what, and who it may go to. Technical help is asked for on the
   // Details tab; here the functional side adds functional tasks, and a category's
@@ -217,11 +231,13 @@ export default function TasksTab({
   useEffect(() => {
     if (!hintNonce) return;
     setHinting(true);
-    const timer = setTimeout(() => setHinting(false), 12000);
+    // A one-second flash on the blocking rows (client request).
+    const timer = setTimeout(() => setHinting(false), 1000);
     return () => clearTimeout(timer);
   }, [hintNonce]);
-  const unsettled = tasks.filter((t) => !isSettledTask(t.status));
-  const hint = hinting && unsettled.length > 0;
+  // A row blocks resolving while it is unfinished or not yet acknowledged.
+  const blocks = (t: Task) => !isSettledTask(t.status) || !t.acknowledgedAt;
+  const hint = hinting && tasks.some(blocks);
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['ticket-tasks', ticketId] });
@@ -371,6 +387,25 @@ export default function TasksTab({
     runBulk('Updated', (t) => api.patch(`/api/tickets/${ticketId}/tasks/${t.id}`, { status }));
   const bulkAssign = (assigneeUserId: string) =>
     runBulk('Reassigned', (t) => api.patch(`/api/tickets/${ticketId}/tasks/${t.id}`, { assigneeUserId }));
+  // One request for every ticked task, so the server checks them as a set: all
+  // finished, or none acknowledged.
+  const [acknowledging, setAcknowledging] = useState(false);
+  const bulkAcknowledge = async () => {
+    setAcknowledging(true);
+    try {
+      const { data } = await api.post(`/api/tickets/${ticketId}/tasks/acknowledge`, { taskIds: chosen.map((t) => t.id) });
+      toast.success(data.acknowledged
+        ? `Acknowledged ${data.acknowledged} task${data.acknowledged === 1 ? '' : 's'}`
+        : 'Already acknowledged');
+      clearSelection();
+      invalidate();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || 'Could not acknowledge the tasks');
+    } finally {
+      setAcknowledging(false);
+    }
+  };
+  const unfinishedChosen = chosen.filter((t) => !isSettledTask(t.status));
   const bulkDelete = async () => {
     const booked = chosen.reduce(
       (sum, t) => sum + logs.filter((l) => l.taskId === t.id).reduce((n, l) => n + Number(l.hours), 0),
@@ -499,6 +534,16 @@ export default function TasksTab({
               {chosen.length} selected
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-2">
+              {mayAcknowledge && (
+                <Button size="sm" variant="outline" disabled={bulkBusy || acknowledging || unfinishedChosen.length > 0}
+                  className="text-emerald-700 hover:text-emerald-700 dark:text-emerald-400"
+                  title={unfinishedChosen.length
+                    ? `${unfinishedChosen.map(taskCode).join(', ')} ${unfinishedChosen.length === 1 ? 'is' : 'are'} not finished — only a Completed, Cancelled or Unable to complete task can be acknowledged`
+                    : 'Accept the ticked tasks — every task must be acknowledged before the ticket can be resolved'}
+                  onClick={bulkAcknowledge}>
+                  <CheckCheck className="size-4" /> Acknowledge
+                </Button>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="sm" variant="outline" disabled={bulkBusy || !mayTrackAll}
@@ -522,7 +567,9 @@ export default function TasksTab({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="sm" variant="outline" disabled={bulkBusy || !chosen.every(mayReassign)}
-                    title={chosen.every(mayReassign) ? undefined : 'Only the technical lead or an admin can reassign a technical task'}>
+                    title={chosen.every(mayReassign) ? undefined
+                      : chosen.some(isLockedFinish) ? 'A completed or cancelled task keeps its assignee — reopen it first'
+                        : 'Only the technical lead or an admin can reassign a technical task'}>
                     Assign
                   </Button>
                 </DropdownMenuTrigger>
@@ -596,8 +643,8 @@ export default function TasksTab({
                   key={t.id}
                   // Marked amber only while the hint is up, and only on the rows
                   // that are actually blocking the sign-off.
-                  className={`cursor-pointer ${
-                    hint && !isSettledTask(t.status)
+                  className={`cursor-pointer transition-colors duration-300 ${
+                    hint && blocks(t)
                       ? 'bg-amber-50 hover:bg-amber-100/70 dark:bg-amber-950/30 dark:hover:bg-amber-950/40'
                       : ''
                   }`}
@@ -629,6 +676,14 @@ export default function TasksTab({
                       </span>
                     )}
                     {t.status === 'CANCELLED' && <span className="ml-2 text-xs no-underline">(cancelled)</span>}
+                    {t.acknowledgedAt && (
+                      <span
+                        className="ml-2 text-xs text-emerald-700 no-underline dark:text-emerald-400"
+                        title={`Acknowledged${t.acknowledgedByName ? ` by ${t.acknowledgedByName}` : ''} · ${fmtDateTime(t.acknowledgedAt)}`}
+                      >
+                        (acknowledged)
+                      </span>
+                    )}
                     {isUnfinishedTask(t.status) && t.outcomeNote && (
                       <span className="block text-xs text-muted-foreground no-underline">{t.outcomeNote}</span>
                     )}
@@ -733,7 +788,7 @@ export default function TasksTab({
               <TableCell colSpan={8} className="p-0">
                 {settled ? (
                   <p className="px-3 py-2.5 text-sm text-muted-foreground">
-                    This ticket is resolved — reopen it to add tasks.
+                    This ticket is resolved — its tasks are read-only until it is reopened.
                   </p>
                 ) : !mayAdd ? (
                   <p className="px-3 py-2.5 text-sm text-muted-foreground">

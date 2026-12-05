@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Paperclip, X } from 'lucide-react';
+import { assetUrl } from '@/lib/assetUrl';
 import api from '../../../lib/api';
 import { useAuth } from '../../../context/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,10 @@ export default function TaskComments({
   const { fmtDateTime } = useDateFormat();
   const isAdmin = !!user?.roles.includes('Admin');
   const [draft, setDraft] = useState('');
+  // Files to post with the comment — task threads only (client request).
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const canAttach = !!taskId;
 
   const { data: all = [] } = useTicketComments(ticketId);
   const comments = all.filter((c) => (taskId ? c.taskId === taskId : !c.taskId));
@@ -45,9 +50,15 @@ export default function TaskComments({
     qc.invalidateQueries({ queryKey: ['ticket-activity', ticketId] });
   };
   const post = useMutation({
-    mutationFn: () =>
-      api.post(`/api/tickets/${ticketId}/comments`, { body: draft.trim(), taskId }),
-    onSuccess: () => { invalidate(); setDraft(''); },
+    mutationFn: () => {
+      if (!files.length) return api.post(`/api/tickets/${ticketId}/comments`, { body: draft.trim(), taskId });
+      const form = new FormData();
+      if (draft.trim()) form.append('body', draft.trim());
+      if (taskId) form.append('taskId', taskId);
+      files.forEach((f) => form.append('files', f));
+      return api.post(`/api/tickets/${ticketId}/comments`, form);
+    },
+    onSuccess: () => { invalidate(); setDraft(''); setFiles([]); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error posting comment'),
   });
   const remove = useMutation({
@@ -56,7 +67,15 @@ export default function TaskComments({
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error deleting comment'),
   });
 
-  const submit = () => { if (draft.trim() && !post.isPending) post.mutate(); };
+  const ready = !!draft.trim() || files.length > 0;
+  const submit = () => { if (ready && !post.isPending) post.mutate(); };
+  const addFiles = (list: FileList | null) => {
+    const picked = Array.from(list ?? []);
+    const tooBig = picked.find((f) => f.size > 10 * 1024 * 1024);
+    if (tooBig) toast.error(`${tooBig.name} is larger than 10 MB`);
+    setFiles((cur) => [...cur, ...picked.filter((f) => f.size <= 10 * 1024 * 1024)].slice(0, 5));
+    if (fileInput.current) fileInput.current.value = '';
+  };
 
   return (
     <div className="space-y-3">
@@ -76,11 +95,52 @@ export default function TaskComments({
                 )}
               </span>
             </div>
-            <p className="text-sm whitespace-pre-wrap text-foreground">{c.body}</p>
+            {c.body && <p className="text-sm whitespace-pre-wrap text-foreground">{c.body}</p>}
+            {!!c.attachments?.length && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {c.attachments.map((a) => (
+                  <a
+                    key={a.filePath}
+                    href={assetUrl(a.filePath)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex max-w-64 items-center gap-1 rounded-full border bg-background px-2.5 py-1 text-xs text-foreground hover:bg-accent"
+                    title={a.fileName}
+                  >
+                    <Paperclip className="size-3 shrink-0" /> <span className="truncate">{a.fileName}</span>
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
         ))
       )}
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {files.map((f, i) => (
+            <span key={`${f.name}-${i}`} className="flex max-w-64 items-center gap-1 rounded-full border bg-background px-2.5 py-1 text-xs" title={f.name}>
+              <Paperclip className="size-3 shrink-0" /> <span className="truncate">{f.name}</span>
+              <button type="button" title="Remove" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}>
+                <X className="size-3 hover:text-destructive" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="flex gap-2">
+        {canAttach && (
+          <>
+            <input ref={fileInput} type="file" multiple className="hidden" onChange={(e) => addFiles(e.target.files)} />
+            <Button
+              type="button" size="icon" variant="outline" className="size-9 shrink-0"
+              title="Attach files (up to 5, 10 MB each)"
+              disabled={files.length >= 5}
+              onClick={() => fileInput.current?.click()}
+            >
+              <Paperclip className="size-4" />
+            </Button>
+          </>
+        )}
         <Input
           className="h-9"
           value={draft}
@@ -88,7 +148,7 @@ export default function TaskComments({
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }}
           placeholder={placeholder}
         />
-        <Button size="sm" onClick={submit} disabled={!draft.trim() || post.isPending}>Post</Button>
+        <Button size="sm" onClick={submit} disabled={!ready || post.isPending}>Post</Button>
       </div>
     </div>
   );

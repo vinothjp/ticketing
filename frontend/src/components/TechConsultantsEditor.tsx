@@ -14,9 +14,12 @@ interface Staff { id: string; username: string; name?: string | null; isActive?:
  * client's product. Whole-product, whatever the modules. A draft until **Save
  * technical consultants**; the starred (first) person is the category's head.
  * With `selectable`, each category also has an "applies to this product" tick.
+ * With `onChange` it is controlled instead: `saved` is the live value, every edit
+ * is handed up, and there is no Save button — the Assign page saves it with the
+ * product.
  */
 export default function TechConsultantsEditor({
-  categories, saved, staff, selectable = false, readOnly = false, emptyHint, offLabel = 'Does not apply to this product', onSave,
+  categories, saved, staff, selectable = false, readOnly = false, emptyHint, offLabel = 'Does not apply to this product', onSave, onChange,
 }: {
   categories: TechCategory[];
   saved: TechAssignment[];
@@ -26,16 +29,23 @@ export default function TechConsultantsEditor({
   emptyHint: string;
   /** What an unticked category's row says (with `selectable`). */
   offLabel?: string;
-  onSave: (next: TechAssignment[]) => Promise<unknown>;
+  onSave?: (next: TechAssignment[]) => Promise<unknown>;
+  /** Controlled mode: no own draft, no Save button. */
+  onChange?: (next: TechAssignment[]) => void;
 }) {
   // Keyed on the saved content, so a refetch never discards unsaved picks.
   const savedKey = JSON.stringify(saved);
-  const [draft, setDraft] = useState<TechAssignment[]>(saved);
+  const [ownDraft, setOwnDraft] = useState<TechAssignment[]>(saved);
+  const draft = onChange ? saved : ownDraft;
+  const setDraft = (fn: TechAssignment[] | ((d: TechAssignment[]) => TechAssignment[])) => {
+    const next = typeof fn === 'function' ? fn(draft) : fn;
+    if (onChange) onChange(next); else setOwnDraft(next);
+  };
   const [saving, setSaving] = useState(false);
-  useEffect(() => { setDraft(saved); }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setOwnDraft(saved); }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const normal = (list: TechAssignment[]) =>
     JSON.stringify([...list].sort((a, b) => a.category.localeCompare(b.category)).map((a) => [a.category, a.userIds]));
-  const dirty = normal(draft) !== normal(saved);
+  const dirty = !onChange && normal(draft) !== normal(saved);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -58,7 +68,7 @@ export default function TechConsultantsEditor({
   const save = async () => {
     setSaving(true);
     try {
-      await onSave(draft);
+      await onSave?.(draft);
       toast.success('Technical consultants saved');
     } catch (e: any) {
       toast.error(e.response?.data?.message || 'Error saving technical consultants');
@@ -150,7 +160,7 @@ export default function TechConsultantsEditor({
           </tbody>
         </table>
       </div>
-      {!readOnly && (
+      {!readOnly && !onChange && (
         <div className="flex justify-end gap-2">
           {dirty && <Button variant="ghost" size="sm" disabled={saving} onClick={() => setDraft(saved)}>Discard</Button>}
           <Button size="sm" disabled={!dirty || saving} onClick={save}>

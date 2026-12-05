@@ -1011,6 +1011,16 @@ model Ticket {
   // which a priority change adds back when it re-derives dueDate.
   slaPausedAt           DateTime?
   slaPausedSeconds      Int       @default(0)
+  // Estimated hours (client request): set once by an Admin, the ticket's agent or
+  // its functional lead, never changed after — not on a reopen either. It is what
+  // the client's support-hours pool is charged for the ticket (at `estimatedAt`),
+  // and it freezes the priority. Logged time is then a record only.
+  estimatedHours        Decimal?
+  estimatedAt           DateTime?
+  estimatedById         String?
+  // True for every ticket raised since estimates exist; false for the ones before
+  // (manual/ticket_estimated_hours.sql), which keep charging their logged hours.
+  chargeByEstimate      Boolean   @default(true)
   expectedResolutionDate DateTime?
   slaHours              Int?
   firstResponseAt       DateTime?
@@ -1167,6 +1177,12 @@ model TicketTask {
   // A technical task is closed by the category's owner after it is completed.
   reviewedAt     DateTime?
   reviewedByName String?
+  // The ticket side's acceptance of a finished task (client request): set in bulk
+  // from the Tasks tab by the ticket's agent, its functional lead or an Admin, on
+  // a Completed / Cancelled / Unable to complete task only. Every task must carry
+  // it before the ticket can be resolved; any later status move clears it.
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
   sortOrder      Int       @default(0)
   completedAt    DateTime?
   // Time the task stood in IN_PROGRESS, summed from its status trail. Audit only
@@ -1221,6 +1237,9 @@ model TicketComment {
   authorUserId String?
   authorName   String?
   body         String
+  // Files attached to the comment (task threads, client request): [{ fileName, filePath }],
+  // stored under uploads/tickets like the ticket's own attachments.
+  attachments  Json        @default("[]")
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
@@ -2025,6 +2044,7 @@ model ChangeRequestApproval {
   status          String        @default("PENDING")              // PENDING | APPROVED | REJECTED | WITHDRAWN
   amount          Decimal?                                       // QUOTE: the amount asked
   requestComment  String?                                        // the provider's comment sent with it (optional)
+  files           Json          @default("[]")                  // FSD: the files sent with this request [{fileName, filePath, url}] — a snapshot, so the FSD audit grid keeps each version
   reason          String?                                        // the customer's comment on their decision, approve or reject (optional)
   requestedById   String?
   requestedAt     DateTime      @default(now())
@@ -2038,7 +2058,6 @@ model ChangeRequestApproval {
 // The CR's chat — shared by the customer, the Admins and the functional agent.
 model ChangeRequestMessage {
   id              String        @id @default(uuid())
-  files           Json          @default("[]")                  // FSD: the files sent with this request [{fileName, filePath, url}] — a snapshot, so the FSD audit grid keeps each version
   clientId        String
   changeRequestId String
   changeRequest   ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)

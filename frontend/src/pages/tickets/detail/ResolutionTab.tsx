@@ -47,6 +47,7 @@ export default function ResolutionTab({
   readOnly = false,
   loggedHours = 0,
   openTasks = 0,
+  unacknowledgedTasks = 0,
   onViewTasks,
   closed = false,
   draft = EMPTY_RESOLVE,
@@ -54,6 +55,7 @@ export default function ResolutionTab({
   onResolve = async () => {},
   resolving = false,
   timeOptional = false,
+  chargedByEstimate = false,
 }: {
   ticket: ResolutionTicket;
   /** The resolution being typed — see `ResolveDraft`. */
@@ -69,10 +71,13 @@ export default function ResolutionTab({
   loggedHours?: number;
   /** Tasks still neither done nor cancelled — a resolution needs none of these. */
   openTasks?: number;
-  /** Technical assistance categories still open — they block a resolution too. */
+  /** Tasks the ticket side has not acknowledged — they block a resolution too. */
+  unacknowledgedTasks?: number;
   onViewTasks?: () => void;
   /** Hours already on the ticket or a technical task raised: this box's time is optional. */
   timeOptional?: boolean;
+  /** The client is charged the ticket's estimated hours — logged time is a record only. */
+  chargedByEstimate?: boolean;
 }) {
   const { fmtDateTime } = useDateFormat();
   const resolved = !!ticket.resolvedAt;
@@ -146,12 +151,14 @@ export default function ResolutionTab({
       closed={closed}
       loggedHours={loggedHours}
       openTasks={openTasks}
+      unacknowledgedTasks={unacknowledgedTasks}
       onViewTasks={onViewTasks}
       draft={draft}
       onDraft={onDraft}
       onResolve={onResolve}
       resolving={resolving}
       timeOptional={timeOptional}
+      chargedByEstimate={chargedByEstimate}
     />
   );
 }
@@ -168,11 +175,12 @@ export default function ResolutionTab({
  * The server keeps every gate: notes, time > 0, no open tasks.
  */
 function ResolutionEditor({
-  ticketId, resolved, closed, notice, reopenedAt, loggedHours, openTasks, onViewTasks, draft, onDraft,
-  onResolve, resolving, timeOptional,
+  ticketId, resolved, closed, notice, reopenedAt, loggedHours, openTasks, unacknowledgedTasks, onViewTasks, draft, onDraft,
+  onResolve, resolving, timeOptional, chargedByEstimate,
 }: {
   ticketId: string;
   timeOptional: boolean;
+  chargedByEstimate: boolean;
   resolved: boolean;
   /** Entries are editable in every state but Closed; the Actions column goes with it. */
   closed: boolean;
@@ -181,6 +189,7 @@ function ResolutionEditor({
   reopenedAt: string | null;
   loggedHours: number;
   openTasks: number;
+  unacknowledgedTasks: number;
   onViewTasks?: () => void;
   draft: ResolveDraft;
   onDraft: (d: ResolveDraft) => void;
@@ -222,8 +231,11 @@ function ResolutionEditor({
 
   // Outstanding tasks are checked first, in the status dropdown's order.
   const tasksBlock = () => {
-    if (openTasks === 0) return false;
-    toast.error(`${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — resolve, complete or cancel ${openTasks === 1 ? 'it' : 'them'} before resolving`);
+    if (openTasks > 0) {
+      toast.error(`${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before resolving`);
+    } else if (unacknowledgedTasks > 0) {
+      toast.error(`${unacknowledgedTasks} task${unacknowledgedTasks === 1 ? ' is' : 's are'} not acknowledged yet — tick ${unacknowledgedTasks === 1 ? 'it' : 'them'} and click Acknowledge before resolving`);
+    } else return false;
     onViewTasks?.();
     return true;
   };
@@ -304,7 +316,8 @@ function ResolutionEditor({
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-sm font-medium text-foreground">Audit history</h3>
           <span className="text-xs text-muted-foreground">
-            Ticket total <span className="font-medium text-foreground">{hrs(loggedHours)}</span> · counts towards the client's support hours
+            Ticket total <span className="font-medium text-foreground">{hrs(loggedHours)}</span>
+            {chargedByEstimate ? ' · a record only — the client is charged the estimated hours' : " · counts towards the client's support hours"}
           </span>
         </div>
         <div className="overflow-hidden rounded-lg border">

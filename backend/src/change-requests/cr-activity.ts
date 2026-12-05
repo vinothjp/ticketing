@@ -50,6 +50,17 @@ export const CUSTOMER_SELECT = {
   approvalReason: true,
   createdByName: true,
   createdAt: true,
+  // The commercial flow: what was decided, who works it, the quote, and every
+  // approval asked of the customer (newest first).
+  billing: true,
+  reviewedAt: true,
+  functionalAgentName: true,
+  fsdComments: true,
+  commercialAmount: true,
+  approvals: {
+    select: { id: true, kind: true, status: true, amount: true, reason: true, requestedAt: true, decidedAt: true, decidedByName: true },
+    orderBy: { requestedAt: 'desc' },
+  },
 } satisfies Prisma.ChangeRequestSelect;
 
 export interface CrActivityInput {

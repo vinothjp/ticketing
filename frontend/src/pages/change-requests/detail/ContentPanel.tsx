@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Combobox } from '@/components/ui/combobox';
-import { OptionSelect, EntitySelect, CR_LIST_ROWS } from '../OptionSelect';
-import { crOptionsQuery, type ChangeRequest } from '../changeRequestMeta';
+import { OptionSelect, EntitySelect } from '../OptionSelect';
+import type { ChangeRequest } from '../changeRequestMeta';
 import { Field, ROLE_HINTS } from './section';
 
 // The change's own details — what it is, who it's for, who owns it. They belong
@@ -41,13 +39,6 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
   // a refetch on window focus hands back a new object and would wipe typing.
   const savedKey = JSON.stringify(seed(cr));
   useEffect(() => { setForm(seed(cr)); }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const { data: companies = [] } = useQuery<{ id: string; name: string }[]>({
-    queryKey: ['customer-companies'],
-    queryFn: async () => (await api.get('/api/customer-companies')).data,
-  });
-  const { data: subOptions = [] } = useQuery(crOptionsQuery('subcategory'));
-  const hasSub = subOptions.some((o) => o.isActive && (o.parentValue ?? '') === form.crCategory);
 
   const internal = form.changeSource === 'INTERNAL';
 
@@ -87,54 +78,16 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
       </div>
 
       <div className="space-y-4 p-4">
-        {/* Title shares its row with the Customer / Internal choice, so the title
-            field is narrowed to leave room for it. */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="min-w-0 flex-1">
-            <Field label="Title"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-          </div>
-          <div className="sm:w-52 sm:shrink-0">
-            <Field label="Raised for">
-              {/* RadioGroupItem fires on every click, the selected one included —
-                  ignore the no-op so the customer link isn't cleared needlessly. */}
-              <RadioGroup
-                value={form.changeSource}
-                onValueChange={(v) => {
-                  if (v === form.changeSource) return;
-                  set(v === 'INTERNAL' ? { changeSource: v, customerCompanyId: '', customer: '' } : { changeSource: v });
-                }}
-                className="flex h-9 items-center gap-4"
-              >
-                <label className="flex cursor-pointer items-center gap-2 text-sm"><RadioGroupItem value="CUSTOMER" /> Customer</label>
-                <label className="flex cursor-pointer items-center gap-2 text-sm"><RadioGroupItem value="INTERNAL" /> Internal</label>
-              </RadioGroup>
-            </Field>
-          </div>
-        </div>
+        {/* The customer it is for is shown in the page header, beside the CR
+            title; the Customer / Internal choice was removed (client request). */}
+        <Field label="Title"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Description" className="sm:col-span-2"><Textarea rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
           <Field label="Reason for the change" className="sm:col-span-2"><Textarea rows={2} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
-          {!internal && (
-            <Field label="Customer name">
-              <Combobox
-                value={form.customerCompanyId}
-                options={companies.map((c) => ({ value: c.id, label: c.name }))}
-                onChange={(v) => { if (v && v !== form.customerCompanyId) set({ customerCompanyId: v, customer: companies.find((c) => c.id === v)?.name ?? '' }); }}
-                placeholder="Select the customer"
-                maxRows={CR_LIST_ROWS}
-                className="w-full"
-              />
-            </Field>
-          )}
           <Field label="Change Group"><OptionSelect listKey="change_group" value={form.changeGroup} onChange={(v) => set({ changeGroup: v })} /></Field>
           <Field label="Change Type"><OptionSelect listKey="change_type" value={form.changeType} onChange={(v) => set({ changeType: v })} placeholder="Select a change type" /></Field>
-          <Field label="Priority"><OptionSelect listKey="priority" value={form.priority} onChange={(v) => set({ priority: v })} /></Field>
-          <Field label="Category"><OptionSelect listKey="category" value={form.crCategory} onChange={(v) => set({ crCategory: v, subCategory: '' })} /></Field>
-          {hasSub && <Field label="Sub Category"><OptionSelect listKey="subcategory" parent={form.crCategory} value={form.subCategory} onChange={(v) => set({ subCategory: v })} /></Field>}
           <Field label="Change Requestor" hint={ROLE_HINTS.requestedBy}><EntitySelect source="person" value={form.requestedBy} onChange={(v) => set({ requestedBy: v })} /></Field>
-          <Field label="Change Co-Ordinator" hint={ROLE_HINTS.changeCoordinator}><EntitySelect source="person" value={form.changeCoordinator} onChange={(v) => set({ changeCoordinator: v })} /></Field>
-          <Field label="Change Owner" hint={ROLE_HINTS.changeOwner}><EntitySelect source="person" value={form.changeOwner} onChange={(v) => set({ changeOwner: v })} /></Field>
           <Field label="Comments" className="sm:col-span-2"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
         </div>
       </div>

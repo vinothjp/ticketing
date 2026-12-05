@@ -31,7 +31,7 @@ const NAV_ITEMS: { label: string; to: string }[] = [
   { label: 'Tickets', to: '/tickets' },
   { label: 'Knowledge Base', to: '/knowledge-base' },
   { label: 'Projects', to: '/projects' },
-  { label: 'Change Management', to: '/change-requests' },
+  { label: 'Change Request', to: '/change-requests' },
   { label: 'Timesheet', to: '/timesheet' },
   { label: 'Client Visits', to: '/client-visits' },
   { label: 'Users', to: '/users' },

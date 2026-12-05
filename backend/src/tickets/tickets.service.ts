@@ -16,7 +16,7 @@ import { CustomerProductsService } from '../customer-companies/customer-products
 import { CreateTicketDto } from './dto/create-ticket.dto';
 import { UpdateTicketDto } from './dto/update-ticket.dto';
 import { CreateWorklogDto, UpdateWorklogDto } from './dto/worklog.dto';
-import { SETTLED_TASK_STATUSES } from '../tasks/task-status';
+import { SETTLED_TASK_STATUSES, TICKET_READY_TASK_STATUSES } from '../tasks/task-status';
 import { productOffForClient } from '../customer-companies/module-switch';
 import { exportSheet as buildSheet, tenantDateFormat } from '../lib/spreadsheet';
 import { TICKET_COLUMNS, type TicketSheetRow } from './ticket-sheet';
@@ -532,7 +532,7 @@ export class TicketsService {
         ticketId: ticket.id,
         actorUserId: actorId,
         type: 'CR_REGISTERED',
-        summary: `Registered in Change Management as ${ticket.crNumber}`,
+        summary: `Registered in Change Request as ${ticket.crNumber}`,
         meta: { crNumber: ticket.crNumber },
       });
     }
@@ -1192,6 +1192,8 @@ export class TicketsService {
         return this.tenantAdmins(clientId);
       case 'TASK_ASSIGNEE':
         return []; // only a task event knows, and it passes them in
+      case 'FUNCTIONAL_AGENT':
+        return []; // a change request's — named only by the CR events
       case 'TECHNICAL_LEAD': {
         // The Organization screen's lead for this ticket's product line.
         const { lead } = await technicalLeadFor(this.prisma, clientId, t);
@@ -1696,7 +1698,7 @@ export class TicketsService {
       // is being charged, on an open ticket and a closed one alike.
       this.prisma.ticketWorklog.aggregate({ where: { ticketId: id }, _sum: { hours: true } }),
       this.prisma.ticketTask.count({
-        where: { ticketId: id, status: { notIn: SETTLED_TASK_STATUSES } },
+        where: { ticketId: id, status: { notIn: TICKET_READY_TASK_STATUSES } },
       }),
       // Who asked and who refused, for the approval bars — only a ticket that
       // went through approval needs either.
@@ -3162,11 +3164,11 @@ export class TicketsService {
     // tick only raises a technical task and marks that help was needed. Its tasks
     // are counted below like every other task.
     const open = await this.prisma.ticketTask.count({
-      where: { ticketId, status: { notIn: SETTLED_TASK_STATUSES } },
+      where: { ticketId, status: { notIn: TICKET_READY_TASK_STATUSES } },
     });
     if (open > 0) {
       throw new BadRequestException(
-        `${open} task${open === 1 ? ' is' : 's are'} still open on this ticket — complete or cancel ${open === 1 ? 'it' : 'them'} before marking it ${action}`,
+        `${open} task${open === 1 ? ' is' : 's are'} still open on this ticket — resolve, complete or cancel ${open === 1 ? 'it' : 'them'} before marking it ${action}`,
       );
     }
   }
@@ -4018,15 +4020,15 @@ export class TicketsService {
         resolvedAt: now,
         resolvedById: actorId,
         resolution: cr
-          ? `Change request approved and registered in Change Management as ${cr.crNumber}. Its progress continues there.`
-          : 'Change request approved. Its progress continues in Change Management.',
+          ? `Change request approved and registered in Change Request as ${cr.crNumber}. Its progress continues there.`
+          : 'Change request approved. Its progress continues in Change Request.',
         updatedBy: actorId,
       },
     });
     await this.activity.log({ ticketId: id, actorUserId: actorId, type: 'APPROVED', summary: 'Change request approved' });
     await this.activity.log({
       ticketId: id, actorUserId: actorId, type: 'RESOLVED',
-      summary: `Ticket resolved — work continues in Change Management${cr ? ` as ${cr.crNumber}` : ''}`,
+      summary: `Ticket resolved — work continues in Change Request${cr ? ` as ${cr.crNumber}` : ''}`,
     });
     if (cr) {
       await logCrActivity(this.prisma, {
@@ -4197,8 +4199,8 @@ export class TicketsService {
               // request) — no separate Resolved email.
               intro: `${what} has been reviewed and approved.\n` +
                 (crNumber
-                  ? `It is registered in Change Management as ${crNumber}, where its progress continues.`
-                  : 'Its progress continues in Change Management.'),
+                  ? `It is registered in Change Request as ${crNumber}, where its progress continues.`
+                  : 'Its progress continues in Change Request.'),
               fields: ['number', 'subject', 'priority', 'status'],
               outro: 'You can follow the change through the ticketing portal.',
             }

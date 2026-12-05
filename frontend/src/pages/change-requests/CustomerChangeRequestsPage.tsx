@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { GitPullRequestArrow, ChevronRight } from 'lucide-react';
+import { GitPullRequestArrow, ChevronRight, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CR_TILE_TONE, type CrTileTone } from './changeRequestMeta';
 import api from '../../lib/api';
@@ -17,8 +17,10 @@ interface CR {
   title: string;
   description?: string | null;
   priority?: string | null;
-  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approvalStatus: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
   approvalReason?: string | null;
+  billing?: string | null;
+  approvals?: { status: string; kind: string }[];
   createdByName?: string | null;
   createdAt: string;
 }
@@ -38,8 +40,10 @@ function StatCard({ label, value, active, onClick, tone }: { label: string; valu
   );
 }
 
+// NONE = one the customer raised that the provider hasn't sent back for approval yet.
 const badge = (s: string) =>
-  s === 'PENDING' ? { label: 'Awaiting your approval', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
+  s === 'NONE' ? { label: 'With provider', cls: 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30' }
+  : s === 'PENDING' ? { label: 'Awaiting your approval', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
   : s === 'APPROVED' ? { label: 'Approved', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30' }
   : { label: 'Rejected', cls: 'bg-destructive/15 text-destructive border-destructive/30' };
 
@@ -48,18 +52,27 @@ export default function CustomerChangeRequestsPage() {
   const navigate = useNavigate();
   const [rejectFor, setRejectFor] = useState<CR | null>(null);
   const [reason, setReason] = useState('');
-  const [filter, setFilter] = useState<'all' | 'PENDING' | 'APPROVED' | 'REJECTED'>('all');
+  const [filter, setFilter] = useState<'all' | 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED'>('all');
 
   const { data: crs = [], isLoading } = useQuery<CR[]>({
     queryKey: ['my-change-requests'],
     queryFn: async () => (await api.get('/api/my-change-requests')).data,
   });
+  // Where each CR stands for the customer: a commercial approval waiting on
+  // them reads as awaiting; a free one, or one whose amount they approved, as approved.
+  const stateOf = (cr: CR): CR['approvalStatus'] => {
+    const ap = cr.approvals ?? [];
+    if (ap.some((a) => a.status === 'PENDING')) return 'PENDING';
+    if (cr.billing === 'FREE' || ap.some((a) => a.kind === 'QUOTE' && a.status === 'APPROVED')) return 'APPROVED';
+    if (cr.billing && ap[0]?.status === 'REJECTED') return 'REJECTED';
+    return cr.billing ? 'NONE' : cr.approvalStatus;
+  };
   const counts = useMemo(() => {
-    const c = { total: crs.length, PENDING: 0, APPROVED: 0, REJECTED: 0 } as Record<string, number>;
-    for (const cr of crs) c[cr.approvalStatus] = (c[cr.approvalStatus] ?? 0) + 1;
+    const c = { total: crs.length, NONE: 0, PENDING: 0, APPROVED: 0, REJECTED: 0 } as Record<string, number>;
+    for (const cr of crs) { const s = stateOf(cr); c[s] = (c[s] ?? 0) + 1; }
     return c;
-  }, [crs]);
-  const visible = filter === 'all' ? crs : crs.filter((cr) => cr.approvalStatus === filter);
+  }, [crs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const visible = filter === 'all' ? crs : crs.filter((cr) => stateOf(cr) === filter);
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['my-change-requests'] });
     qc.invalidateQueries({ queryKey: ['notifications'] });
@@ -78,14 +91,20 @@ export default function CustomerChangeRequestsPage() {
 
   return (
     <div>
-      <div className="mb-5">
-        <h1 className="text-2xl font-bold text-foreground">Change Management</h1>
-        <p className="text-sm text-muted-foreground">Review and approve change requests raised by your provider.</p>
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">Change Request</h1>
+          <p className="text-sm text-muted-foreground">Raise a change request, and review and approve the ones sent to you.</p>
+        </div>
+        <Button onClick={() => navigate('/my-change-requests/new')}>
+          <Plus className="size-4" /> New change request
+        </Button>
       </div>
 
       {/* Summary tiles (click to filter) */}
       <div className="mb-6 flex flex-wrap gap-3">
         <StatCard label="Total" tone="indigo" value={counts.total} active={filter === 'all'} onClick={() => setFilter('all')} />
+        <StatCard label="With provider" tone="blue" value={counts.NONE} active={filter === 'NONE'} onClick={() => setFilter('NONE')} />
         <StatCard label="Awaiting approval" tone="amber" value={counts.PENDING} active={filter === 'PENDING'} onClick={() => setFilter('PENDING')} />
         <StatCard label="Approved" tone="green" value={counts.APPROVED} active={filter === 'APPROVED'} onClick={() => setFilter('APPROVED')} />
         <StatCard label="Rejected" tone="red" value={counts.REJECTED} active={filter === 'REJECTED'} onClick={() => setFilter('REJECTED')} />
@@ -97,13 +116,13 @@ export default function CustomerChangeRequestsPage() {
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-12 text-center">
           <GitPullRequestArrow className="size-6 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">
-            {crs.length === 0 ? 'No change requests to review.' : 'None in this view.'}
+            {crs.length === 0 ? 'No change requests yet.' : 'None in this view.'}
           </p>
         </div>
       ) : (
         <div className="space-y-4">
           {visible.map((cr) => {
-            const b = badge(cr.approvalStatus);
+            const b = badge(stateOf(cr));
             return (
               <Card key={cr.id} className="transition-colors hover:border-primary/40">
                 <CardContent className="space-y-3 py-4">
@@ -119,7 +138,7 @@ export default function CustomerChangeRequestsPage() {
                       </div>
                       {cr.createdByName && <div className="text-xs text-muted-foreground">Raised by {cr.createdByName}</div>}
                     </button>
-                    {cr.approvalStatus === 'PENDING' && (
+                    {cr.approvalStatus === 'PENDING' && !cr.billing && (
                       <div className="flex shrink-0 gap-2">
                         <Button size="sm" variant="outline" onClick={() => { setRejectFor(cr); setReason(''); }}>Reject</Button>
                         <Button size="sm" onClick={() => approve.mutate(cr.id)} disabled={approve.isPending}>Approve</Button>

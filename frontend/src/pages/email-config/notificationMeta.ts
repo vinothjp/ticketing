@@ -17,6 +17,18 @@ export const NOTIFICATION_EVENTS: { value: string; label: string }[] = [
   { value: 'TICKET_ESCALATED', label: 'Ticket escalated' },
   { value: 'TASK_ASSIGNED', label: 'Task assigned (Functional)' },
   { value: 'TECHNICAL_ASSISTANCE_REQUESTED', label: 'Technical assistance requested' },
+  // Change Request (client request — nothing in the CR flow names a recipient)
+  { value: 'CR_RAISED', label: 'Change request raised' },
+  { value: 'CR_REVIEWED', label: 'Change request reviewed (commercial / free)' },
+  { value: 'CR_AGENT_ASSIGNED', label: 'Change request functional agent assigned' },
+  { value: 'CR_CHARGE_ACCEPTED', label: 'Change request charge accepted' },
+  { value: 'CR_FSD_SENT', label: 'Change request FSD sent for approval' },
+  { value: 'CR_FSD_APPROVED', label: 'Change request FSD approved' },
+  { value: 'CR_QUOTE_SENT', label: 'Change request amount sent for approval' },
+  { value: 'CR_QUOTE_APPROVED', label: 'Change request amount approved (work starts)' },
+  { value: 'CR_APPROVAL_REJECTED', label: 'Change request rejected by customer' },
+  { value: 'CR_MESSAGE_POSTED', label: 'Change request chat message' },
+  { value: 'CR_TASK_ASSIGNED', label: 'Change request task assigned' },
 ];
 
 export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
@@ -30,6 +42,7 @@ export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
   { value: 'TENANT_ADMINS', label: 'Admin' },
   { value: 'TASK_ASSIGNEE', label: 'Task assignee' },
   { value: 'TECHNICAL_LEAD', label: 'Technical lead' },
+  { value: 'FUNCTIONAL_AGENT', label: 'Functional agent (change request)' },
 ];
 
 /** An address, not a user: it can be emailed but never belled. */
@@ -67,6 +80,18 @@ export const DEFAULT_RULES: NotificationRule[] = [
   row('TICKET_ESCALATED', ['PROJECT_MANAGER', 'HELPDESK_EMAIL'], true, true),
   row('TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
   row('TECHNICAL_ASSISTANCE_REQUESTED', ['TECHNICAL_LEAD'], true, true),
+  row('CR_RAISED', ['TENANT_ADMINS'], true, true),
+  row('CR_REVIEWED', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_AGENT_ASSIGNED', ['FUNCTIONAL_AGENT'], true, true),
+  row('CR_CHARGE_ACCEPTED', ['TENANT_ADMINS'], true, true),
+  row('CR_CHARGE_ACCEPTED', ['FUNCTIONAL_AGENT'], false, true),
+  row('CR_FSD_SENT', ['CLIENT_ADMIN'], true, true),
+  row('CR_FSD_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_QUOTE_SENT', ['CLIENT_ADMIN'], true, true),
+  row('CR_QUOTE_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_APPROVAL_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_MESSAGE_POSTED', ['FUNCTIONAL_AGENT', 'CLIENT_ADMIN', 'TENANT_ADMINS'], false, true),
+  row('CR_TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
 ];
 
 export const recipientLabel = (v: string) => NOTIFICATION_RECIPIENTS.find((r) => r.value === v)?.label ?? v;

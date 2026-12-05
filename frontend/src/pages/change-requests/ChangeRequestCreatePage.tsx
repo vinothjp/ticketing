@@ -8,14 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Combobox } from '@/components/ui/combobox';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { OptionSelect, EntitySelect, CR_LIST_ROWS } from './OptionSelect';
 
 const emptyDraft = {
   changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '',
   objective: '', reasonForCr: '', benefitToCustomer: '',
-  projectName: '', priority: '', crType: '',
-  changeType: '', changeGroup: '',
+  projectName: '', crType: '',
+  changeType: '', changeGroup: 'Software',
 };
 
 const Req = () => <span className="text-destructive">*</span>;
@@ -33,8 +32,7 @@ export default function ChangeRequestCreatePage() {
   // An internal change has no customer to review it, so it needs no company.
   const internal = draft.changeSource === 'INTERNAL';
   const canSave = !!(
-    draft.title.trim() && draft.description.trim() && draft.objective.trim() && draft.reasonForCr.trim()
-    && (internal || draft.customerCompanyId)
+    draft.title.trim() && draft.description.trim() && (internal || draft.customerCompanyId)
   );
 
   const createMutation = useMutation({
@@ -49,7 +47,6 @@ export default function ChangeRequestCreatePage() {
         reasonForCr: draft.reasonForCr.trim() || undefined,
         benefitToCustomer: draft.benefitToCustomer.trim() || undefined,
         projectName: draft.projectName || undefined,
-        priority: draft.priority || undefined,
         crType: draft.crType || undefined,
         changeType: draft.changeType || undefined,
         changeGroup: draft.changeGroup || undefined,
@@ -69,7 +66,7 @@ export default function ChangeRequestCreatePage() {
   return (
     <div className="mx-auto max-w-4xl">
       <Button variant="ghost" size="sm" onClick={() => navigate('/change-requests')} className="mb-3 -ml-2">
-        <ArrowLeft className="size-4" /> Change Management
+        <ArrowLeft className="size-4" /> Change Request
       </Button>
 
       <div className="mb-6">
@@ -80,37 +77,15 @@ export default function ChangeRequestCreatePage() {
       </div>
 
       <div className="space-y-6">
-        {/* Title shares its row with the Customer / Internal choice, so the title
-            field is narrowed to leave room for it. */}
+        {/* Title and the customer it is for share the top row. (The Customer /
+            Internal choice was removed — client request.) */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1 space-y-1.5">
             <label className="text-sm font-medium">Title <Req /></label>
             <Input value={draft.title} onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))} placeholder="Short summary of the change" />
           </div>
-          <div className="space-y-1.5 sm:w-56 sm:shrink-0">
-            <label className="text-sm font-medium">Raised for</label>
-            {/* RadioGroupItem fires on every click, the selected one included —
-                ignore the no-op so the customer link isn't cleared needlessly. */}
-            <RadioGroup
-              value={draft.changeSource}
-              onValueChange={(v) => setDraft((d) => (v === d.changeSource
-                ? d
-                : { ...d, changeSource: v, ...(v === 'INTERNAL' ? { customerCompanyId: '', customer: '' } : {}) }))}
-              className="flex h-9 items-center gap-4"
-            >
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <RadioGroupItem value="CUSTOMER" /> Customer
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <RadioGroupItem value="INTERNAL" /> Internal
-              </label>
-            </RadioGroup>
-          </div>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
           {!internal && (
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5 sm:w-64 sm:shrink-0">
               <label className="text-sm font-medium">Customer name <Req /></label>
               <Combobox
                 value={draft.customerCompanyId}
@@ -119,12 +94,20 @@ export default function ChangeRequestCreatePage() {
                   const co = companies.find((c) => c.id === v);
                   setDraft((d) => ({ ...d, customerCompanyId: v, customer: co?.name ?? '' }));
                 }}
-                placeholder="Select the customer to send this to"
+                placeholder="Select the customer"
                 maxRows={CR_LIST_ROWS}
                 className="w-full"
               />
             </div>
           )}
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">Description <Req /></label>
+          <Textarea rows={3} value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} placeholder="What is changing?" />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label className="text-sm font-medium">Change Type</label>
             <OptionSelect listKey="change_type" value={draft.changeType} onChange={(v) => setDraft((d) => ({ ...d, changeType: v }))} placeholder="Select a change type" />
@@ -138,25 +121,17 @@ export default function ChangeRequestCreatePage() {
             <EntitySelect source="project" value={draft.projectName} onChange={(v) => setDraft((d) => ({ ...d, projectName: v }))} />
           </div>
           <div className="space-y-1.5">
-            <label className="text-sm font-medium">Priority</label>
-            <OptionSelect listKey="priority" value={draft.priority} onChange={(v) => setDraft((d) => ({ ...d, priority: v }))} />
-          </div>
-          <div className="space-y-1.5">
             <label className="text-sm font-medium">CR Type</label>
             <OptionSelect listKey="type" value={draft.crType} onChange={(v) => setDraft((d) => ({ ...d, crType: v }))} />
           </div>
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-sm font-medium">Description <Req /></label>
-          <Textarea rows={3} value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} placeholder="What is changing?" />
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Objective <Req /></label>
+          <label className="text-sm font-medium">Objective</label>
           <Textarea rows={3} value={draft.objective} onChange={(e) => setDraft((d) => ({ ...d, objective: e.target.value }))} placeholder="What should this change achieve?" />
         </div>
         <div className="space-y-1.5">
-          <label className="text-sm font-medium">Reason for the change <Req /></label>
+          <label className="text-sm font-medium">Reason for the change</label>
           <Textarea rows={3} value={draft.reasonForCr} onChange={(e) => setDraft((d) => ({ ...d, reasonForCr: e.target.value }))} placeholder="Why is this change needed?" />
         </div>
         <div className="space-y-1.5">

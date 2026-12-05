@@ -51,6 +51,7 @@ import ChangeRequestCreatePage from './pages/change-requests/ChangeRequestCreate
 import ChangeRequestDetailPage from './pages/change-requests/ChangeRequestDetailPage';
 import CustomerChangeRequestsPage from './pages/change-requests/CustomerChangeRequestsPage';
 import CustomerChangeRequestDetailPage from './pages/change-requests/CustomerChangeRequestDetailPage';
+import CustomerChangeRequestCreatePage from './pages/change-requests/CustomerChangeRequestCreatePage';
 import CustomerTeamPage from './pages/CustomerTeamPage';
 import ProjectTemplatesListPage from './pages/projects/ProjectTemplatesListPage';
 import ProjectTemplateDesignerPage from './pages/projects/ProjectTemplateDesignerPage';
@@ -126,6 +127,7 @@ export default function App() {
                           <Route path="/my-team" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerTeamPage /></RoleGate>} />
                           <Route path="/my-products" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><MyProductsPage /></RoleGate>} />
                           <Route path="/my-change-requests" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerChangeRequestsPage /></RoleGate>} />
+                          <Route path="/my-change-requests/new" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerChangeRequestCreatePage /></RoleGate>} />
                           <Route path="/my-change-requests/:id" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerChangeRequestDetailPage /></RoleGate>} />
                           <Route path="/knowledge-base/new" element={<RoleGate allow={isStaff} redirectTo="/knowledge-base"><KbArticleEditorPage /></RoleGate>} />
                           <Route path="/knowledge-base/:id" element={<KbArticlePage />} />

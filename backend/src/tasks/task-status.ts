@@ -30,6 +30,14 @@ export const NOT_COMPLETED_TASK_STATUS = 'NOT_COMPLETED';
 export const SETTLED_TASK_STATUSES: TaskStatus[] = ['DONE', 'CANCELLED', 'NOT_COMPLETED'];
 
 /**
+ * What no longer stops the *ticket* being resolved or closed (client request):
+ * the settled statuses plus RESOLVED — the assignee has finished; the judge's
+ * review need not hold the ticket up. RESOLVED is still unsettled everywhere
+ * else (queues, the judge's review).
+ */
+export const TICKET_READY_TASK_STATUSES: TaskStatus[] = [...SETTLED_TASK_STATUSES, 'RESOLVED'];
+
+/**
  * Human labels for the statuses. Used in the activity summaries the ticket
  * History renders, so a reader sees "Open → In progress" rather than the codes.
  *

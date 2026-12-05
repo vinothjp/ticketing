@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Plus, Search, ChevronLeft, ChevronRight,
-  Hash, AlignLeft, User, Tag, Flag, Milestone, CircleDot } from 'lucide-react';
+  Hash, AlignLeft, User, Milestone, CircleDot } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import api from '../../lib/api';
@@ -28,7 +28,7 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
 
 import { cn } from '@/lib/utils';
 import {
-  crStatusVariant, crPriorityVariant, crApprovalMeta, crOptionsQuery, crBuckets, CR_TILE_TONE,
+  crStatusVariant, crApprovalMeta, crOptionsQuery, crBuckets, CR_TILE_TONE,
   type ChangeRequestSummary, type CrOption, type CrBucket, type CrTileTone,
 } from './changeRequestMeta';
 
@@ -59,7 +59,6 @@ export default function ChangeRequestListPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   // The summary tile picked, if any — applied on top of the Status dropdown.
   const [bucket, setBucket] = useState<CrBucket | 'all'>('all');
-  const [priorityFilter, setPriorityFilter] = useState('all');
   const [page, setPage] = useState(1);
 
   const { data: crs = [], isLoading } = useQuery<ChangeRequestSummary[]>({
@@ -67,9 +66,8 @@ export default function ChangeRequestListPage() {
     queryFn: async () => (await api.get('/api/change-requests')).data,
   });
   const { data: statusOpts = [] } = useQuery<CrOption[]>(crOptionsQuery('status'));
-  const { data: priorityOpts = [] } = useQuery<CrOption[]>(crOptionsQuery('priority'));
 
-  useEffect(() => { setPage(1); }, [search, statusFilter, priorityFilter, bucket]);
+  useEffect(() => { setPage(1); }, [search, statusFilter, bucket]);
 
   // Tile counts across the whole dataset (independent of the active filters),
   // so the summary stays a stable overview.
@@ -94,11 +92,10 @@ export default function ChangeRequestListPage() {
         || (c.customer ?? '').toLowerCase().includes(term)
         || (c.projectName ?? '').toLowerCase().includes(term);
       const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
-      const matchesPriority = priorityFilter === 'all' || c.priority === priorityFilter;
       const matchesBucket = bucket === 'all' || crBuckets(c).includes(bucket);
-      return matchesSearch && matchesStatus && matchesPriority && matchesBucket;
+      return matchesSearch && matchesStatus && matchesBucket;
     });
-  }, [crs, search, statusFilter, priorityFilter, bucket]);
+  }, [crs, search, statusFilter, bucket]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -107,7 +104,7 @@ export default function ChangeRequestListPage() {
   return (
     <div>
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-foreground">Change Management</h1>
+        <h1 className="text-2xl font-bold text-foreground">Change Request</h1>
         <Button onClick={() => navigate('/change-requests/new')}>
           <Plus className="size-4" /> New Change Request
         </Button>
@@ -141,13 +138,6 @@ export default function ChangeRequestListPage() {
             {statusOpts.filter((o) => o.isActive).map((o) => <SelectItem key={o.id} value={o.value}>{o.label}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-          <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Priorities</SelectItem>
-            {priorityOpts.filter((o) => o.isActive).map((o) => <SelectItem key={o.id} value={o.value}>{o.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
         <span className="text-sm text-muted-foreground">
           {filtered.length} change request{filtered.length === 1 ? '' : 's'}
         </span>
@@ -164,18 +154,16 @@ export default function ChangeRequestListPage() {
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
                 <TableHead className="w-[9%] overflow-hidden border-r"><HeadLabel icon={Hash}>Number</HeadLabel></TableHead>
-                <TableHead className="w-[25%] overflow-hidden border-r"><HeadLabel icon={AlignLeft}>Title</HeadLabel></TableHead>
-                <TableHead className="w-[14%] overflow-hidden border-r"><HeadLabel icon={User}>Change Owner</HeadLabel></TableHead>
-                <TableHead className="w-[12%] overflow-hidden border-r"><HeadLabel icon={Tag}>Category</HeadLabel></TableHead>
-                <TableHead className="w-[9%] overflow-hidden border-r"><HeadLabel icon={Flag}>Priority</HeadLabel></TableHead>
-                <TableHead className="w-[12%] overflow-hidden border-r"><HeadLabel icon={Milestone}>Stage</HeadLabel></TableHead>
-                <TableHead className="w-[13%] overflow-hidden border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+                <TableHead className="w-[36%] overflow-hidden border-r"><HeadLabel icon={AlignLeft}>Title</HeadLabel></TableHead>
+                <TableHead className="w-[20%] overflow-hidden border-r"><HeadLabel icon={User}>Functional agent</HeadLabel></TableHead>
+                <TableHead className="w-[17%] overflow-hidden border-r"><HeadLabel icon={Milestone}>Stage</HeadLabel></TableHead>
+                <TableHead className="w-[18%] overflow-hidden border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {paged.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">No change requests match your filters.</TableCell>
+                  <TableCell colSpan={5} className="text-center text-muted-foreground">No change requests match your filters.</TableCell>
                 </TableRow>
               )}
               {paged.map((c) => {
@@ -192,18 +180,8 @@ export default function ChangeRequestListPage() {
                     <span className="block truncate" title={c.title}>{c.title}</span>
                   </TableCell>
                   <TableCell className="overflow-hidden border-r">
-                    {c.changeOwner
-                      ? <span className="block truncate" title={c.changeOwner}>{c.changeOwner}</span>
-                      : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="overflow-hidden border-r">
-                    {c.crCategory
-                      ? <span className="block truncate" title={c.crCategory}>{c.crCategory}</span>
-                      : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="overflow-hidden border-r">
-                    {c.priority
-                      ? <Badge variant={crPriorityVariant(c.priority)} className="max-w-full truncate" title={c.priority}>{c.priority}</Badge>
+                    {c.functionalAgentName
+                      ? <span className="block truncate" title={c.functionalAgentName}>{c.functionalAgentName}</span>
                       : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell className="overflow-hidden border-r">

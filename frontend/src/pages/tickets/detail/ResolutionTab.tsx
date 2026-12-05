@@ -223,7 +223,7 @@ function ResolutionEditor({
   // Outstanding tasks are checked first, in the status dropdown's order.
   const tasksBlock = () => {
     if (openTasks === 0) return false;
-    toast.error(`${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before resolving`);
+    toast.error(`${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — resolve, complete or cancel ${openTasks === 1 ? 'it' : 'them'} before resolving`);
     onViewTasks?.();
     return true;
   };

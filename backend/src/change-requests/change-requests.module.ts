@@ -5,11 +5,15 @@ import { ChangeRequestsService } from './change-requests.service';
 import { CrOptionsService } from './cr-options.service';
 import { CrAttachmentsService } from './cr-attachments.service';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { NotificationRulesModule } from '../notification-rules/notification-rules.module';
+import { MailModule } from '../mail/mail.module';
+import { CrNotifyService } from './cr-notify.service';
+import { CrFlowService } from './cr-flow.service';
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, NotificationRulesModule, MailModule],
   controllers: [ChangeRequestsController, MyChangeRequestsController],
-  providers: [ChangeRequestsService, CrOptionsService, CrAttachmentsService],
+  providers: [ChangeRequestsService, CrOptionsService, CrAttachmentsService, CrNotifyService, CrFlowService],
   // The unified Option List registry reuses the CR option store's seeding.
   exports: [CrOptionsService],
 })

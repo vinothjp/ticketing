@@ -1,5 +1,5 @@
 import { Check, Workflow } from 'lucide-react';
-import { CHANGE_STAGES, stageIndex, type ChangeRequest } from '../changeRequestMeta';
+import { stagesFor, stageIndexIn, type ChangeRequest } from '../changeRequestMeta';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import WorkflowDiagram from './WorkflowDiagram';
 
@@ -54,14 +54,16 @@ export default function StagePipeline({
   selected: string | null;
   onSelect: (stage: string) => void;
 }) {
-  const current = stageIndex(cr.stage);
+  // A Free change shows only its six stages.
+  const STAGES = stagesFor(cr.billing);
+  const current = stageIndexIn(STAGES, cr.stage);
 
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-medium text-foreground">Stage pipeline</span>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-muted-foreground">Stage {current + 1} of {CHANGE_STAGES.length}</span>
+          <span className="text-xs text-muted-foreground">Stage {current + 1} of {STAGES.length}</span>
           {/* The whole lifecycle at a glance — one button for the change, not per stage. */}
           <Dialog>
             <DialogTrigger className="inline-flex h-7 items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium shadow-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -89,10 +91,10 @@ export default function StagePipeline({
         </div>
       </div>
       <div className="flex w-full overflow-hidden rounded-lg">
-        {CHANGE_STAGES.map((stage, i) => {
+        {STAGES.map((stage, i) => {
           const done = i < current;
           const isCurrent = i === current;
-          const isLast = i === CHANGE_STAGES.length - 1;
+          const isLast = i === STAGES.length - 1;
           const isOpen = selected === stage;
           const clip = isLast ? LAST : i === 0 ? FIRST : MID;
           const look = lookFor(done, isCurrent, isOpen);
@@ -112,7 +114,7 @@ export default function StagePipeline({
                 marginLeft: i === 0 ? 0 : -ARROW,
                 paddingLeft: i === 0 ? 12 : ARROW + 8,
                 paddingRight: isLast ? 12 : ARROW + 4,
-                zIndex: isOpen ? CHANGE_STAGES.length + 1 : CHANGE_STAGES.length - i,
+                zIndex: isOpen ? STAGES.length + 1 : STAGES.length - i,
               }}
             >
               <span aria-hidden style={{ position: 'absolute', inset: look.rim, clipPath: clip, background: look.fill }} />

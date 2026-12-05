@@ -11,18 +11,20 @@ import { Combobox } from '@/components/ui/combobox';
 import { OptionSelect, EntitySelect, CR_LIST_ROWS } from '../OptionSelect';
 import { useAuth } from '../../../context/AuthContext';
 import {
-  CHANGE_STAGES, CAB_STAGE, CAB_TYPES, stageIndex, dateVal, type ChangeRequest,
+  CAB_STAGE, CAB_TYPES, stagesFor, stageIndexIn, dateVal, type ChangeRequest,
 } from '../changeRequestMeta';
 import { Field, ROLE_HINTS, InfoTip } from './section';
 import CrAttachments from './CrAttachments';
+import CrChat from './CrChat';
+import { PlanningApprovals, ReviewSection } from './CommercialPanels';
 
 // What each stage is for — shown on hover of the ⓘ beside the stage's name,
 // never as a line in the panel (client request).
 const STAGE_HINTS: Record<string, string> = {
-  Submission: "Submission is the change's own details — fill them in on the left, then move the change on from here.",
-  Planning: 'Assess the impact and risk, set the scheduled dates and name the implementor, line manager and reviewer.',
+  Submission: 'An Admin reviews the change: Commercial or Free, and the functional agent. A commercial change waits for the customer to accept the charge; a free one goes straight to Implementation.',
+  Planning: 'The functional agent sends the FSD for the customer’s approval, then an Admin sends the commercial amount. Both approved, the change moves on and work starts.',
   'CAB Evaluation': 'Pick the change approver. Major, Minor and Standard changes need their CAB decision before this stage can complete; Emergency changes are exempt.',
-  Implementation: 'Record the build: developer, development status and dates, transport number and repository.',
+  Implementation: 'The work itself, as tasks — added by the functional agent or an Admin.',
   UAT: 'Record testing — who tested, the status, who performed UAT, any retest and the approval.',
   Release: 'Record how and when the change was released to production.',
   Review: 'Review the change after release and note what was learned.',
@@ -78,7 +80,8 @@ const OWNED: Record<string, FormKey[]> = {
   Submission: [],
   Planning: ['impact', 'risk', 'benefitToCustomer', 'servicesAffected', 'crStartDate', 'crEndDate', 'implementor', 'lineManager', 'reviewer'],
   'CAB Evaluation': ['changeApproverUserId'],
-  Implementation: ['developer', 'developmentStatus', 'developmentStartDate', 'completionDate', 'transportNumber', 'gitRepository', 'buildNumber'],
+  // The tasks grid replaced the build fields here (client request); they save themselves.
+  Implementation: [],
   UAT: ['testCase', 'testingPerson', 'testingStatus', 'uatPerformedBy', 'defectCount', 'retest', 'testApproval'],
   Release: ['deploymentPlan', 'goLiveChecklist', 'rollbackPlan', 'transportList', 'deploymentDate', 'supportWindow'],
   Review: [],
@@ -105,10 +108,12 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
     enabled: stage === CAB_STAGE,
   });
 
-  const current = stageIndex(cr.stage);
-  const idx = stageIndex(stage);
+  // A Free change runs six stages, a Commercial one all eight.
+  const STAGES = stagesFor(cr.billing);
+  const current = stageIndexIn(STAGES, cr.stage);
+  const idx = stageIndexIn(STAGES, stage);
   const relation = idx < current ? 'done' : idx === current ? 'current' : 'future';
-  const nextStage = CHANGE_STAGES[current + 1];
+  const nextStage = STAGES[current + 1];
   const cabRequired = !!cr.changeType && CAB_TYPES.includes(cr.changeType);
   const readOnly = relation === 'future';
   const canAdvance = relation === 'current' && !!nextStage;
@@ -184,6 +189,23 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           </p>
         )}
 
+        {stage === 'Submission' && <ReviewSection cr={cr} />}
+
+        {/* Planning on a commercial change: the FSD and the amount go to the
+            customer, with the chat beside them. */}
+        {stage === 'Planning' && cr.billing === 'COMMERCIAL' && (
+          <>
+            <PlanningApprovals cr={cr} readOnly={readOnly} />
+            <Field label="Chat with the customer"><CrChat crId={cr.id} base={`/api/change-requests/${cr.id}`} /></Field>
+          </>
+        )}
+
+        {/* The tasks grid sits in the left column at Implementation (GeneralTab).
+            A free change has no Planning stage, so its chat lives here. */}
+        {stage === 'Implementation' && cr.billing === 'FREE' && (
+          <Field label="Chat with the customer"><CrChat crId={cr.id} base={`/api/change-requests/${cr.id}`} /></Field>
+        )}
+
         <fieldset disabled={readOnly} className="space-y-3 disabled:opacity-70">
           {stage === 'Planning' && (
             <>
@@ -246,18 +268,6 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
                   )}
                 </div>
               )}
-            </>
-          )}
-
-          {stage === 'Implementation' && (
-            <>
-              <Field label="Developer" hint={ROLE_HINTS.developer}><EntitySelect source="person" value={form.developer} onChange={(v) => set({ developer: v })} /></Field>
-              <Field label="Development Status"><OptionSelect listKey="dev_status" value={form.developmentStatus} onChange={(v) => set({ developmentStatus: v })} /></Field>
-              <Field label="Development Start"><DateField value={form.developmentStartDate} onChange={(v) => set({ developmentStartDate: v })} /></Field>
-              <Field label="Completion Date"><DateField value={form.completionDate} onChange={(v) => set({ completionDate: v })} min={form.developmentStartDate || undefined} /></Field>
-              <Field label="Transport Number"><Input value={form.transportNumber} onChange={(e) => set({ transportNumber: e.target.value })} /></Field>
-              <Field label="Git Repository"><Input value={form.gitRepository} onChange={(e) => set({ gitRepository: e.target.value })} placeholder="e.g. org/repo or URL" /></Field>
-              <Field label="Build Number"><Input value={form.buildNumber} onChange={(e) => set({ buildNumber: e.target.value })} /></Field>
             </>
           )}
 

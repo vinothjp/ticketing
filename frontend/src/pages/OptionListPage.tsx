@@ -63,7 +63,7 @@ interface OptionValue {
 // as Ticketing does, which is what lets it be its own module without a third table.
 const MODULES = [
   { value: 'TICKETING', label: 'Ticketing' },
-  { value: 'CHANGE_MGMT', label: 'Change Mgmt' },
+  { value: 'CHANGE_MGMT', label: 'Change Request' },
   { value: 'KNOWLEDGE_BASE', label: 'Knowledge Base' },
   { value: 'PROJECTS', label: 'Projects' },
   { value: 'ORGANIZATION', label: 'Organization' },
@@ -189,7 +189,7 @@ export default function OptionListPage() {
           <h1 className="text-2xl font-bold text-foreground">Option List</h1>
           <p className="text-sm text-muted-foreground">
             {filtered.length} record(s) — every dropdown list in the platform, ticketing and
-            Change Management alike.
+            Change Request alike.
           </p>
         </div>
         <Button onClick={openCreate}><Plus className="size-4" /> New Option</Button>

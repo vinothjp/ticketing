@@ -374,7 +374,7 @@ export default function CreateTicketPage() {
     onSuccess: (ticket) => {
       toast.success(
         `Ticket ${ticket.ticketNumber} created${projectId ? ' and linked to the project' : ''}` +
-          (ticket.crNumber ? ` · registered in Change Management as ${ticket.crNumber}` : ''),
+          (ticket.crNumber ? ` · registered in Change Request as ${ticket.crNumber}` : ''),
       );
       if (projectId) navigate(`/projects/${projectId}?tab=tickets`);
       else navigate('/dashboard');

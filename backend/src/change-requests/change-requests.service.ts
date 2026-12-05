@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CrOptionsService } from './cr-options.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { CreateChangeRequestDto, UpdateChangeRequestDto } from './dto/change-request.dto';
-import { CHANGE_STAGES, CAB_STAGE, CAB_TYPES, stageIndex } from './change-stage';
+import { CreateChangeRequestDto, CreateCustomerChangeRequestDto, UpdateChangeRequestDto } from './dto/change-request.dto';
+import { CAB_STAGE, CAB_TYPES, stageIndex, stagesFor } from './change-stage';
+import { CrNotifyService } from './cr-notify.service';
 import { assertCrWithinContract } from './cr-limits';
 import { changedCustomerFields, CUSTOMER_SELECT, logCrActivity } from './cr-activity';
 
@@ -20,7 +21,44 @@ export class ChangeRequestsService {
     private prisma: PrismaService,
     private options: CrOptionsService,
     private notifications: NotificationsService,
+    private notify: CrNotifyService,
   ) {}
+
+  isAdmin(actor: Actor) {
+    return !!actor.roles?.includes('Admin');
+  }
+
+  /**
+   * Who on the provider's side sees a CR (client request): Admins see every
+   * one. Anyone else only once an Admin has reviewed it and named them its
+   * functional agent — plus a CR they raised themselves, and one where they
+   * hold an implementation task.
+   */
+  private staffScope(actor: Actor): Prisma.ChangeRequestWhereInput {
+    if (this.isAdmin(actor)) return {};
+    return {
+      OR: [
+        { functionalAgentUserId: actor.id, reviewedAt: { not: null } },
+        { createdBy: actor.id },
+        { tasks: { some: { assigneeUserId: actor.id } } },
+      ],
+    };
+  }
+
+  /** The quote is money: only Admins (and the customer) read it. */
+  private forViewer<T extends { commercialAmount?: unknown }>(cr: T, actor?: Actor): T {
+    return actor && !this.isAdmin(actor) ? { ...cr, commercialAmount: null } : cr;
+  }
+
+  /** Refuses a CR this staff member may not see (404, as if it weren't there). */
+  async assertVisible(id: string, clientId: string, actor: Actor) {
+    const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId, ...this.staffScope(actor) }, select: { id: true } });
+    if (!cr) throw new NotFoundException('Change request not found');
+  }
+
+  assertAdmin(actor: Actor, what: string) {
+    if (!this.isAdmin(actor)) throw new ForbiddenException(`Only an Admin can ${what}`);
+  }
 
   /** Who raised it, by full name — a username is often an employee id (client request). */
   private async actorName(actor: Actor) {
@@ -28,9 +66,9 @@ export class ChangeRequestsService {
     return u?.name?.trim() || u?.username || actor.username || null;
   }
 
-  async list(clientId: string, opts: { search?: string; status?: string; priority?: string }) {
+  async list(clientId: string, opts: { search?: string; status?: string; priority?: string }, actor?: Actor) {
     await this.options.ensureDefaults(clientId);
-    const where: Prisma.ChangeRequestWhereInput = { clientId };
+    const where: Prisma.ChangeRequestWhereInput = { clientId, ...(actor ? this.staffScope(actor) : {}) };
     if (opts.status) where.status = opts.status;
     if (opts.priority) where.priority = opts.priority;
     if (opts.search) {
@@ -42,13 +80,14 @@ export class ChangeRequestsService {
         { projectName: { contains: s, mode: 'insensitive' } },
       ];
     }
-    return this.prisma.changeRequest.findMany({ where, orderBy: { createdAt: 'desc' } });
+    const rows = await this.prisma.changeRequest.findMany({ where, orderBy: { createdAt: 'desc' } });
+    return rows.map((r) => this.forViewer(r, actor));
   }
 
-  async findOne(id: string, clientId: string) {
-    const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId } });
+  async findOne(id: string, clientId: string, actor?: Actor) {
+    const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId, ...(actor ? this.staffScope(actor) : {}) } });
     if (!cr) throw new NotFoundException('Change request not found');
-    return cr;
+    return this.forViewer(cr, actor);
   }
 
   // ---- Customer-admin approval workflow -----------------------------------
@@ -67,8 +106,6 @@ export class ChangeRequestsService {
     // A customer can't review an empty CR — require the core business content first.
     const missing: string[] = [];
     if (!cr.description?.trim()) missing.push('Description');
-    if (!cr.objective?.trim()) missing.push('Objective');
-    if (!cr.reasonForCr?.trim()) missing.push('Reason for the change');
     if (missing.length) {
       throw new BadRequestException(`Fill these in before sending for approval: ${missing.join(', ')}`);
     }
@@ -96,10 +133,26 @@ export class ChangeRequestsService {
     return updated;
   }
 
-  /** CRs a customer company admin can see (those sent to them). */
-  listForCustomer(clientId: string, customerCompanyId: string) {
+  /**
+   * What a customer company sees: every CR sent to them for approval, plus
+   * every CR one of their own people raised (from the moment it is raised —
+   * it waits with the provider until it is sent back for approval).
+   */
+  private async customerScope(clientId: string, customerCompanyId: string): Promise<Prisma.ChangeRequestWhereInput> {
+    const people = await this.prisma.user.findMany({ where: { clientId, customerCompanyId }, select: { id: true } });
+    return {
+      clientId, customerCompanyId,
+      OR: [
+        { approvalStatus: { not: 'NONE' } },
+        { createdBy: { in: people.map((p) => p.id) } },
+        { approvals: { some: {} } },
+      ],
+    };
+  }
+
+  async listForCustomer(clientId: string, customerCompanyId: string) {
     return this.prisma.changeRequest.findMany({
-      where: { clientId, customerCompanyId, approvalStatus: { in: ['PENDING', 'APPROVED', 'REJECTED'] } },
+      where: await this.customerScope(clientId, customerCompanyId),
       select: CUSTOMER_SELECT,
       orderBy: { createdAt: 'desc' },
     });
@@ -107,10 +160,38 @@ export class ChangeRequestsService {
 
   private async findOwnedByCustomer(id: string, actor: CustomerActor) {
     const cr = await this.prisma.changeRequest.findFirst({
-      where: { id, clientId: actor.clientId, customerCompanyId: actor.customerCompanyId },
+      where: { id, AND: [await this.customerScope(actor.clientId, actor.customerCompanyId)] },
     });
-    if (!cr || cr.approvalStatus === 'NONE') throw new NotFoundException('Change request not found');
+    if (!cr) throw new NotFoundException('Change request not found');
     return cr;
+  }
+
+  /**
+   * The customer raises a change themselves (the only way in now that the
+   * Change Request ticket template is retired). It is always for their own
+   * company, goes through the same contract check as a staff-raised one, and
+   * waits with the provider — who plans it and sends it back for approval.
+   */
+  async createForCustomer(dto: CreateCustomerChangeRequestDto, actor: CustomerActor) {
+    const company = await this.prisma.customerCompany.findFirst({
+      where: { id: actor.customerCompanyId, clientId: actor.clientId },
+      select: { name: true },
+    });
+    if (!company) throw new NotFoundException('Company not found');
+    const created = await this.create(
+      { ...dto, changeSource: 'CUSTOMER', customerCompanyId: actor.customerCompanyId, customer: company.name },
+      actor.clientId, actor, 'Raised by the customer',
+    );
+    // Who hears of it is the Email Configuration's CR_RAISED row (Admins by default).
+    this.notify.fire(actor.clientId, 'CR_RAISED', created.id, {
+      bellTitle: `New change request from ${company.name}`,
+      staff: {
+        subject: `[Change Request Raised] - ${created.crNumber}`,
+        intro: `${company.name} has raised a new change request. Please review it and decide whether it is commercial or free, and assign the functional agent.`,
+        sections: [{ title: 'Description', body: created.description }],
+      },
+    });
+    return this.prisma.changeRequest.findUnique({ where: { id: created.id }, select: CUSTOMER_SELECT });
   }
 
   async findOneForCustomer(id: string, actor: CustomerActor) {
@@ -188,7 +269,7 @@ export class ChangeRequestsService {
     }
   }
 
-  async create(dto: CreateChangeRequestDto, clientId: string, actor: Actor) {
+  async create(dto: CreateChangeRequestDto, clientId: string, actor: Actor, summary = 'Change request created') {
     const dates = {
       crStartDate: toDate(dto.crStartDate),
       crEndDate: toDate(dto.crEndDate),
@@ -270,7 +351,7 @@ export class ChangeRequestsService {
       });
     });
     await logCrActivity(this.prisma, {
-      clientId, changeRequestId: created.id, actorUserId: actor.id, type: 'CREATED', summary: 'Change request created',
+      clientId, changeRequestId: created.id, actorUserId: actor.id, type: 'CREATED', summary,
     });
     return created;
   }
@@ -299,6 +380,7 @@ export class ChangeRequestsService {
     if (has('title')) data.title = dto.title!.trim();
     if (has('description')) data.description = trimOrNull(dto.description);
     if (has('featureName')) data.featureName = trimOrNull(dto.featureName);
+    if (has('fsdComments')) data.fsdComments = trimOrNull(dto.fsdComments);
     // Flipping a change to INTERNAL clears its customer link (and any approval
     // already asked of them) — the two states can't both hold.
     const source = has('changeSource') ? dto.changeSource : cr.changeSource;
@@ -456,6 +538,11 @@ export class ChangeRequestsService {
 
   // ---- Stage pipeline (sequential, no jumping) ----------------------------
 
+  /** The newest request of one kind — its current state. */
+  latestApproval(changeRequestId: string, kind: string) {
+    return this.prisma.changeRequestApproval.findFirst({ where: { changeRequestId, kind }, orderBy: { requestedAt: 'desc' } });
+  }
+
   /** Whether this CR still needs CAB sign-off to leave the CAB Evaluation stage. */
   private cabRequired(cr: { changeType: string | null }) {
     return !!cr.changeType && CAB_TYPES.includes(cr.changeType);
@@ -468,11 +555,32 @@ export class ChangeRequestsService {
    */
   async advanceStage(id: string, targetStage: string, clientId: string, actor: Actor) {
     const cr = await this.findOne(id, clientId);
-    const current = stageIndex(cr.stage);
-    const target = CHANGE_STAGES.indexOf(targetStage as (typeof CHANGE_STAGES)[number]);
+    const pipeline = stagesFor(cr.billing);
+    const current = pipeline.indexOf((cr.stage ?? 'Submission') as (typeof pipeline)[number]);
+    const target = pipeline.indexOf(targetStage as (typeof pipeline)[number]);
     if (target === -1) throw new BadRequestException('Unknown stage');
     if (target !== current + 1) {
       throw new BadRequestException('Stages must be completed in order — you cannot skip or jump a stage');
+    }
+    // Leaving Submission needs the Admin's review (Commercial / Free and the
+    // functional agent); a commercial change also needs the customer to have
+    // accepted the charge, and leaves Planning only with the FSD and the quote
+    // both approved by the customer.
+    if (current === 0) {
+      if (!cr.reviewedAt || !cr.billing || !cr.functionalAgentUserId) {
+        throw new BadRequestException('Review the change first: choose Commercial or Free and the functional agent');
+      }
+      if (cr.billing === 'COMMERCIAL' && (await this.latestApproval(id, 'CHARGE'))?.status !== 'APPROVED') {
+        throw new BadRequestException('The customer has not accepted the charge yet');
+      }
+    }
+    if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning') {
+      if ((await this.latestApproval(id, 'FSD'))?.status !== 'APPROVED') {
+        throw new BadRequestException('The customer has not approved the functional specification yet');
+      }
+      if ((await this.latestApproval(id, 'QUOTE'))?.status !== 'APPROVED') {
+        throw new BadRequestException('The customer has not approved the commercial amount yet');
+      }
     }
     // Gate leaving CAB Evaluation on the board's sign-off.
     if (cr.stage === CAB_STAGE && this.cabRequired(cr) && cr.cabApprovalStatus !== 'APPROVED') {

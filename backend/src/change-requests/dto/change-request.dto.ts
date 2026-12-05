@@ -1,10 +1,27 @@
 import {
-  IsString, IsOptional, IsNotEmpty, IsDateString, IsBoolean, IsIn, IsInt, IsNumber, IsObject,
+  IsString, IsOptional, IsNotEmpty, IsDateString, IsBoolean, IsIn, IsInt, IsNumber, IsObject, Min,
 } from 'class-validator';
+import { BILLING, CR_TASK_STATUSES } from '../change-stage';
 
 // All categorical fields are free strings here — their allowed values are
 // constrained by the CR option store on the client, so admins can extend the
 // lists without a code change. Only `title` is mandatory.
+
+/**
+ * What a customer fills in on their own New Change Request form. Company,
+ * source and the rest come from who they are, never from the body.
+ */
+export class CreateCustomerChangeRequestDto {
+  @IsString() @IsNotEmpty() title!: string;
+  @IsString() @IsNotEmpty() description!: string;
+  @IsOptional() @IsString() priority?: string;
+  @IsOptional() @IsString() changeType?: string;
+  @IsOptional() @IsString() changeGroup?: string;
+  @IsOptional() @IsString() crType?: string;
+  @IsOptional() @IsString() objective?: string;
+  @IsOptional() @IsString() reasonForCr?: string;
+  @IsOptional() @IsString() benefitToCustomer?: string;
+}
 
 export class CreateChangeRequestDto {
   @IsString() @IsNotEmpty() title!: string;
@@ -129,6 +146,8 @@ export class CabDecisionDto {
 
 export class UpdateChangeRequestDto {
   @IsOptional() @IsString() customerCompanyId?: string;
+  // Sent to the customer with the FSD (Planning); saved on its own too.
+  @IsOptional() @IsString() fsdComments?: string;
   @IsOptional() @IsString() @IsNotEmpty() title?: string;
   @IsOptional() @IsString() description?: string;
   @IsOptional() @IsString() featureName?: string;
@@ -252,4 +271,40 @@ export class UpdateCrOptionDto {
   @IsOptional() @IsString() parentValue?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
   @IsOptional() @IsInt() sortOrder?: number;
+}
+
+// ---- Commercial flow ------------------------------------------------------
+
+/** The Admin's review at Submission: Commercial or Free, and the functional agent. */
+export class ReviewCrDto {
+  @IsIn(BILLING as unknown as string[]) billing!: string;
+  @IsString() @IsNotEmpty() functionalAgentUserId!: string;
+}
+
+export class SendFsdDto {
+  @IsOptional() @IsString() comments?: string;
+}
+
+export class SendQuoteDto {
+  @IsNumber() @Min(0.01) amount!: number;
+}
+
+export class CrApprovalDecisionDto {
+  @IsIn(['APPROVED', 'REJECTED']) decision!: string;
+  @IsOptional() @IsString() reason?: string;
+}
+
+export class CreateCrTaskDto {
+  @IsString() @IsNotEmpty() title!: string;
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsString() assigneeUserId?: string | null;
+  @IsOptional() @IsDateString() dueDate?: string | null;
+}
+
+export class UpdateCrTaskDto {
+  @IsOptional() @IsString() @IsNotEmpty() title?: string;
+  @IsOptional() @IsString() description?: string | null;
+  @IsOptional() @IsIn(CR_TASK_STATUSES as unknown as string[]) status?: string;
+  @IsOptional() @IsString() assigneeUserId?: string | null;
+  @IsOptional() @IsDateString() dueDate?: string | null;
 }

@@ -468,7 +468,7 @@ export default function TicketDetailPage() {
     // Change Management (the response's resolvedAt says which kind this was).
     onSuccess: (res) => {
       invalidateTicket();
-      toast.success(res.data?.resolvedAt ? 'Change request approved — ticket resolved, work continues in Change Management' : 'Ticket approved');
+      toast.success(res.data?.resolvedAt ? 'Change request approved — ticket resolved, work continues in Change Request' : 'Ticket approved');
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error approving ticket'),
   });
@@ -990,9 +990,9 @@ export default function TicketDetailPage() {
                     </div>
                     {isStaff && ticket.linkedChangeRequest && (
                       <Button asChild variant="outline" size="sm" className="ml-auto shrink-0">
-                        <Link to={`/change-requests/${ticket.linkedChangeRequest.id}`} title="Open this ticket's change request in Change Management">
+                        <Link to={`/change-requests/${ticket.linkedChangeRequest.id}`} title="Open this ticket's change request in Change Request">
                           <ExternalLink className="size-3.5" />
-                          Open in Change Management
+                          Open in Change Request
                           <span className="text-muted-foreground">· {ticket.linkedChangeRequest.crNumber}</span>
                         </Link>
                       </Button>
@@ -1321,7 +1321,7 @@ export default function TicketDetailPage() {
                         // Rejecting waits on open tasks too, but not on time or notes.
                         if ((signingOff || meaning === 'rejected') && openTasks > 0) {
                           toast.error(
-                            `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — complete or cancel ${openTasks === 1 ? 'it' : 'them'} before marking it ${meaning}`,
+                            `${openTasks} task${openTasks === 1 ? ' is' : 's are'} still open — resolve, complete or cancel ${openTasks === 1 ? 'it' : 'them'} before marking it ${meaning}`,
                           );
                           sendToOpenTasks();
                           return;
@@ -1463,10 +1463,6 @@ export default function TicketDetailPage() {
                       {priorityOptions.find((o) => o.value === ticket.priority)?.label ?? ticket.priority ?? '—'}
                     </div>
                   )}
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Template</span>
-                  <span className="text-foreground">{ticket.template.name}</span>
                 </div>
                 {ticket.ticketCategory && (
                   <div className="flex justify-between">

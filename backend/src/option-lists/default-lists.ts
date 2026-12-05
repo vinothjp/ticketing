@@ -15,7 +15,7 @@ export type OptionSource = (typeof OPTION_SOURCES)[number];
 // the `module` column; the Module column itself now reads `OptionList.module`.
 export const SOURCE_LABELS: Record<OptionSource, string> = {
   PICKLIST: 'Ticketing',
-  CHANGE_REQUEST: 'Change Mgmt',
+  CHANGE_REQUEST: 'Change Request',
 };
 
 /**
@@ -29,7 +29,7 @@ export const SOURCE_LABELS: Record<OptionSource, string> = {
  */
 export const MODULES = [
   { value: 'TICKETING', label: 'Ticketing', source: 'PICKLIST' },
-  { value: 'CHANGE_MGMT', label: 'Change Mgmt', source: 'CHANGE_REQUEST' },
+  { value: 'CHANGE_MGMT', label: 'Change Request', source: 'CHANGE_REQUEST' },
   { value: 'KNOWLEDGE_BASE', label: 'Knowledge Base', source: 'PICKLIST' },
   { value: 'PROJECTS', label: 'Projects', source: 'PICKLIST' },
   { value: 'ORGANIZATION', label: 'Organization', source: 'PICKLIST' },

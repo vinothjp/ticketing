@@ -23,6 +23,7 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
   // Both work the task, so they read the agent's wording.
   TASK_ASSIGNEE: 'agent',
   TECHNICAL_LEAD: 'agent',
+  FUNCTIONAL_AGENT: 'agent',
 };
 
 /**
@@ -30,7 +31,7 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
  * in the wording of the most specific role.
  */
 const ROLE_PRIORITY: PersonRole[] = [
-  'TASK_ASSIGNEE', 'TECHNICAL_LEAD',
+  'TASK_ASSIGNEE', 'TECHNICAL_LEAD', 'FUNCTIONAL_AGENT',
   'NEW_ASSIGNED_AGENT', 'PREVIOUS_AGENT', 'ASSIGNED_AGENT', 'REQUESTOR', 'CLIENT_ADMIN',
   'PROJECT_MANAGER', 'TENANT_ADMINS',
 ];

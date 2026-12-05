@@ -11,7 +11,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { CHANGE_STAGES, stageIndex } from './changeRequestMeta';
+import { stagesFor, stageIndexIn, latestOf, type CrApproval } from './changeRequestMeta';
+import { CustomerApprovals, CustomerDocuments } from './CustomerCommercial';
+import CrChat from './detail/CrChat';
 
 // What the server returns to a customer (CUSTOMER_SELECT, cr-activity.ts): the
 // fields of the New Change Request form — the same ones a Change Request ticket
@@ -31,7 +33,13 @@ interface CR {
   reasonForCr?: string | null;
   benefitToCustomer?: string | null;
   stage?: string | null;
-  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  billing?: 'COMMERCIAL' | 'FREE' | null;
+  reviewedAt?: string | null;
+  functionalAgentName?: string | null;
+  fsdComments?: string | null;
+  commercialAmount?: string | number | null;
+  approvals?: CrApproval[];
+  approvalStatus: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
   approvalReason?: string | null;
 }
 
@@ -57,8 +65,10 @@ const HISTORY_ICON: Record<string, typeof Circle> = {
   TICKET_REJECTED: XCircle,
 };
 
+// NONE = one the customer raised that the provider hasn't sent back for approval yet.
 const badge = (s: string) =>
-  s === 'PENDING' ? { label: 'Awaiting your approval', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
+  s === 'NONE' ? { label: 'With provider', cls: 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30' }
+  : s === 'PENDING' ? { label: 'Awaiting your approval', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
   : s === 'APPROVED' ? { label: 'Approved', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30' }
   : { label: 'Rejected', cls: 'bg-destructive/15 text-destructive border-destructive/30' };
 
@@ -73,8 +83,10 @@ function Row({ label, value }: { label: string; value?: string | number | null }
 }
 
 /** Where the change is in the fixed eight-stage pipeline. */
-function StageBar({ stage }: { stage?: string | null }) {
-  const current = Math.max(0, stageIndex(stage));
+function StageBar({ stage, billing }: { stage?: string | null; billing?: string | null }) {
+  // A free change runs six stages, a commercial one all eight.
+  const CHANGE_STAGES = stagesFor(billing);
+  const current = stageIndexIn(CHANGE_STAGES, stage);
   return (
     <Card className="mb-4">
       <CardContent className="py-4">
@@ -142,12 +154,13 @@ export default function CustomerChangeRequestDetailPage() {
   });
 
   if (isLoading || !cr) return <p className="text-muted-foreground">Loading…</p>;
-  const b = badge(cr.approvalStatus);
+  const pendingNew = (cr.approvals ?? []).some((a) => a.status === 'PENDING');
+  const b = badge(pendingNew ? 'PENDING' : cr.approvalStatus === 'NONE' && cr.billing ? (latestOf(cr.approvals ?? [], 'QUOTE')?.status === 'APPROVED' || cr.billing === 'FREE' ? 'APPROVED' : 'NONE') : cr.approvalStatus);
 
   return (
     <div className="max-w-4xl">
       <Button variant="ghost" size="sm" className="mb-3 -ml-2" onClick={() => navigate('/my-change-requests')}>
-        <ArrowLeft className="size-4" /> Change Management
+        <ArrowLeft className="size-4" /> Change Request
       </Button>
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -156,7 +169,7 @@ export default function CustomerChangeRequestDetailPage() {
           <h1 className="text-xl font-bold text-foreground">{cr.title}</h1>
           <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${b.cls}`}>{b.label}</span>
         </div>
-        {cr.approvalStatus === 'PENDING' && (
+        {cr.approvalStatus === 'PENDING' && !cr.billing && (
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => { setRejectOpen(true); setReason(''); }}>Reject</Button>
             <Button onClick={() => approve.mutate()} disabled={approve.isPending}>Approve</Button>
@@ -170,13 +183,21 @@ export default function CustomerChangeRequestDetailPage() {
         </div>
       )}
 
-      <StageBar stage={cr.stage} />
+      <StageBar stage={cr.stage} billing={cr.billing} />
+
+      {cr.billing && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          {cr.billing === 'COMMERCIAL' ? 'Commercial (chargeable)' : 'Free of charge'}
+          {cr.functionalAgentName ? ` · Functional agent: ${cr.functionalAgentName}` : ''}
+        </p>
+      )}
 
       <div className="space-y-4">
+        <CustomerApprovals crId={cr.id} approvals={cr.approvals ?? []} fsdComments={cr.fsdComments} amount={cr.commercialAmount} />
+
         <Card>
           <CardHeader><CardTitle className="text-sm">Overview</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 gap-4 pb-5 sm:grid-cols-3">
-            <Row label="Priority" value={cr.priority} />
             <Row label="Change type" value={cr.changeType} />
             <Row label="Change group" value={cr.changeGroup} />
             <Row label="CR type" value={cr.crType} />
@@ -193,6 +214,13 @@ export default function CustomerChangeRequestDetailPage() {
             <Row label="Reason for the change" value={cr.reasonForCr} />
             <div className="sm:col-span-2"><Row label="Benefit to you" value={cr.benefitToCustomer} /></div>
           </CardContent>
+        </Card>
+
+        <CustomerDocuments crId={cr.id} />
+
+        <Card>
+          <CardHeader><CardTitle className="text-sm">Chat with your provider</CardTitle></CardHeader>
+          <CardContent className="pb-5"><CrChat crId={cr.id} base={`/api/my-change-requests/${cr.id}`} /></CardContent>
         </Card>
 
         <Card>

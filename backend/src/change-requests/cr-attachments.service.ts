@@ -5,7 +5,11 @@ type Actor = { id: string };
 
 // Slots the CR module recognises. Kept small + validated so the polymorphic
 // entityType column can't be set to arbitrary values.
-export const CR_ATTACHMENT_TYPES = ['blueprint', 'supportive', 'uat'] as const;
+// `requirement` is the customer's own document on raising a CR; `fsd` the
+// functional specification sent to them at Planning.
+export const CR_ATTACHMENT_TYPES = ['blueprint', 'supportive', 'uat', 'requirement', 'fsd'] as const;
+/** The slots a customer reads on their CR. */
+export const CUSTOMER_ATTACHMENT_TYPES = ['requirement', 'fsd'];
 
 @Injectable()
 export class CrAttachmentsService {
@@ -71,6 +75,15 @@ export class CrAttachmentsService {
       },
     });
     return this.list(crId, entityType, clientId);
+  }
+
+  /** The attachment's CR, so the caller can check the viewer may see it. */
+  async crOf(attId: string, clientId: string) {
+    const att = await this.prisma.changeRequestAttachment.findFirst({
+      where: { id: attId, changeRequest: { clientId } }, select: { changeRequestId: true },
+    });
+    if (!att) throw new NotFoundException('Attachment not found');
+    return att.changeRequestId;
   }
 
   async remove(attId: string, clientId: string) {

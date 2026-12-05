@@ -3,16 +3,15 @@ import {
   UseInterceptors, UploadedFiles,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname, join } from 'path';
-import { randomUUID } from 'crypto';
 import { ChangeRequestsService } from './change-requests.service';
+import { CrFlowService } from './cr-flow.service';
+import { CR_UPLOAD } from './cr-upload';
 import { CrOptionsService } from './cr-options.service';
 import { CrAttachmentsService } from './cr-attachments.service';
 import {
   CreateChangeRequestDto, UpdateChangeRequestDto,
   CreateCrOptionDto, UpdateCrOptionDto, CrAttachmentLinkDto,
-  AdvanceStageDto, CabDecisionDto,
+  AdvanceStageDto, CabDecisionDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto,
 } from './dto/change-request.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
@@ -30,6 +29,7 @@ export class ChangeRequestsController {
     private crs: ChangeRequestsService,
     private options: CrOptionsService,
     private attachments: CrAttachmentsService,
+    private flow: CrFlowService,
   ) {}
 
   // ---- CR option store (declared before ':id' so "options" isn't a CR id) ----
@@ -58,37 +58,33 @@ export class ChangeRequestsController {
 
   // ---- Attachments (blueprint / supportive / uat slots) ----
   @Get(':id/attachments')
-  listAttachments(@Param('id') id: string, @Query('entityType') entityType: string, @Request() req: AuthedRequest) {
+  async listAttachments(@Param('id') id: string, @Query('entityType') entityType: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.attachments.list(id, entityType, req.user.clientId);
   }
 
   @Post(':id/attachments/upload')
-  @UseInterceptors(
-    FilesInterceptor('attachments', 5, {
-      storage: diskStorage({
-        destination: join(process.cwd(), 'uploads/change-requests'),
-        filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname)}`),
-      }),
-      limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB (kept in sync with frontend uploads.ts)
-    }),
-  )
-  uploadAttachment(
+  @UseInterceptors(FilesInterceptor('attachments', 5, CR_UPLOAD))
+  async uploadAttachment(
     @Param('id') id: string,
     @Body('entityType') entityType: string,
     @Body('title') title: string | undefined,
     @UploadedFiles() files: Express.Multer.File[],
     @Request() req: AuthedRequest,
   ) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.attachments.upload(id, entityType, title, files, req.user.clientId, req.user);
   }
 
   @Post(':id/attachments/link')
-  addAttachmentLink(@Param('id') id: string, @Body() dto: CrAttachmentLinkDto, @Request() req: AuthedRequest) {
+  async addAttachmentLink(@Param('id') id: string, @Body() dto: CrAttachmentLinkDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.attachments.addLink(id, dto.entityType, dto.url, dto.fileName, dto.title, req.user.clientId, req.user);
   }
 
   @Delete('attachments/:attId')
-  removeAttachment(@Param('attId') attId: string, @Request() req: AuthedRequest) {
+  async removeAttachment(@Param('attId') attId: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(await this.attachments.crOf(attId, req.user.clientId), req.user.clientId, req.user);
     return this.attachments.remove(attId, req.user.clientId);
   }
 
@@ -100,12 +96,12 @@ export class ChangeRequestsController {
     @Query('status') status?: string,
     @Query('priority') priority?: string,
   ) {
-    return this.crs.list(req.user.clientId, { search, status, priority });
+    return this.crs.list(req.user.clientId, { search, status, priority }, req.user);
   }
 
   @Get(':id')
   findOne(@Param('id') id: string, @Request() req: AuthedRequest) {
-    return this.crs.findOne(id, req.user.clientId);
+    return this.crs.findOne(id, req.user.clientId, req.user);
   }
 
   @Post()
@@ -114,25 +110,95 @@ export class ChangeRequestsController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateChangeRequestDto, @Request() req: AuthedRequest) {
+  async update(@Param('id') id: string, @Body() dto: UpdateChangeRequestDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.crs.update(id, dto, req.user.clientId, req.user);
   }
 
   // Provider sends the CR to its linked company's admin for approval.
   @Post(':id/send-approval')
-  sendForApproval(@Param('id') id: string, @Request() req: AuthedRequest) {
+  async sendForApproval(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.crs.sendForApproval(id, req.user.clientId, req.user);
   }
 
   // Move a CR to the next stage (sequential; no skipping).
   @Post(':id/advance-stage')
-  advanceStage(@Param('id') id: string, @Body() dto: AdvanceStageDto, @Request() req: AuthedRequest) {
+  async advanceStage(@Param('id') id: string, @Body() dto: AdvanceStageDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.crs.advanceStage(id, dto.targetStage, req.user.clientId, req.user);
   }
 
   // CAB (Change Approval Board) sign-off decision.
   @Post(':id/cab-decision')
-  cabDecision(@Param('id') id: string, @Body() dto: CabDecisionDto, @Request() req: AuthedRequest) {
+  async cabDecision(@Param('id') id: string, @Body() dto: CabDecisionDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.crs.cabDecision(id, dto, req.user.clientId, req.user);
+  }
+
+  // ---- Commercial flow ----
+  // Submission: an Admin decides Commercial / Free and names the functional agent.
+  @Post(':id/review')
+  review(@Param('id') id: string, @Body() dto: ReviewCrDto, @Request() req: AuthedRequest) {
+    return this.flow.review(id, dto, req.user.clientId, req.user);
+  }
+
+  @Get(':id/approvals')
+  async approvals(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.listApprovals(id);
+  }
+
+  @Post(':id/fsd/send')
+  async sendFsd(@Param('id') id: string, @Body() dto: SendFsdDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.sendFsd(id, dto, req.user.clientId, req.user);
+  }
+
+  @Post(':id/quote/send')
+  sendQuote(@Param('id') id: string, @Body() dto: SendQuoteDto, @Request() req: AuthedRequest) {
+    return this.flow.sendQuote(id, dto, req.user.clientId, req.user);
+  }
+
+  // Chat shared with the customer.
+  @Get(':id/messages')
+  async messages(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.listMessages(id);
+  }
+
+  @Post(':id/messages')
+  @UseInterceptors(FilesInterceptor('attachments', 5, CR_UPLOAD))
+  async postMessage(
+    @Param('id') id: string, @Body('body') body: string,
+    @UploadedFiles() files: Express.Multer.File[], @Request() req: AuthedRequest,
+  ) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.postMessage(id, req.user.clientId, body, files, req.user, false);
+  }
+
+  // Implementation tasks.
+  @Get(':id/tasks')
+  async tasks(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.listTasks(id);
+  }
+
+  @Post(':id/tasks')
+  async createTask(@Param('id') id: string, @Body() dto: CreateCrTaskDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.createTask(id, dto, req.user.clientId, req.user);
+  }
+
+  @Patch(':id/tasks/:taskId')
+  async updateTask(@Param('id') id: string, @Param('taskId') taskId: string, @Body() dto: UpdateCrTaskDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.updateTask(id, taskId, dto, req.user.clientId, req.user);
+  }
+
+  @Delete(':id/tasks/:taskId')
+  async removeTask(@Param('id') id: string, @Param('taskId') taskId: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.removeTask(id, taskId, req.user.clientId, req.user);
   }
 }

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  DEFAULT_RULES, EVENTS_ADDED_IN, NOTIFICATION_RULES_VERSION, NotificationEvent, NotificationRuleInput,
+  AnyNotificationEvent, DEFAULT_RULES, EVENTS_ADDED_IN, NOTIFICATION_RULES_VERSION, NotificationRuleInput,
 } from './notification-vocab';
 
 const SELECT = { id: true, event: true, recipients: true, email: true, bell: true, sortOrder: true } as const;
@@ -58,7 +58,7 @@ export class NotificationRulesService {
   }
 
   /** Every row for one event (an event may have several). Seeds a tenant that has none. */
-  async forEvent(clientId: string, event: NotificationEvent) {
+  async forEvent(clientId: string, event: AnyNotificationEvent) {
     return (await this.list(clientId)).filter((r) => r.event === event);
   }
 

@@ -621,7 +621,7 @@ export default function TasksTab({
                     {taskCode(t)}
                   </TableCell>
 
-                  <TableCell className={`w-full border-r whitespace-normal ${isSettledTask(t.status) ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
+                  <TableCell className={`w-full border-r whitespace-normal ${t.status === 'CANCELLED' ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
                     {t.title}
                     {t.technicalAssistance && (
                       <span title="Raised for technical assistance" className="ml-1.5 inline-block rounded bg-sky-100 px-1 align-middle text-[9px] leading-[14px] font-semibold tracking-wide text-sky-700 uppercase no-underline dark:bg-sky-500/15 dark:text-sky-300">
@@ -629,9 +629,6 @@ export default function TasksTab({
                       </span>
                     )}
                     {t.status === 'CANCELLED' && <span className="ml-2 text-xs no-underline">(cancelled)</span>}
-                    {t.reviewedAt && (
-                      <span className="ml-2 text-xs text-muted-foreground no-underline" title={t.reviewedByName ? `Closed by ${t.reviewedByName}` : undefined}>(closed)</span>
-                    )}
                     {isUnfinishedTask(t.status) && t.outcomeNote && (
                       <span className="block text-xs text-muted-foreground no-underline">{t.outcomeNote}</span>
                     )}
@@ -673,7 +670,7 @@ export default function TasksTab({
                     {t.assigneeName ? (
                       <span className="flex items-center gap-2">
                         <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">
-                          {t.assigneeName.slice(0, 2).toUpperCase()}
+                          {t.assigneeName.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase()}
                         </span>
                         <span className="text-foreground">{t.assigneeName}</span>
                       </span>

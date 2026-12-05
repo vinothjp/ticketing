@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { crStatusVariant, crPriorityVariant, type ChangeRequest } from './changeRequestMeta';
+import { crStatusVariant, type ChangeRequest } from './changeRequestMeta';
 import GeneralTab from './detail/GeneralTab';
 import StagePipeline from './detail/StagePipeline';
 import BusinessRequirementTab from './detail/BusinessRequirementTab';
@@ -51,15 +51,17 @@ export default function ChangeRequestDetailPage() {
 
   // An internal change has nobody outside to approve it, and one already sent or
   // approved has nothing left to ask for.
-  const canSendForApproval = cr.changeSource !== 'INTERNAL' && appr !== 'PENDING' && appr !== 'APPROVED';
+  // The old single customer approval now belongs only to an older CR already
+  // past Submission without a Commercial / Free review; every other CR goes
+  // through the review and the commercial approvals on the stage panel.
+  const canSendForApproval = cr.changeSource !== 'INTERNAL' && appr !== 'PENDING' && appr !== 'APPROVED'
+    && !cr.billing && (cr.stage ?? 'Submission') !== 'Submission';
   const sendForApproval = () => {
     // A customer can't review an empty CR — name what is missing rather than
     // sitting there disabled with no explanation.
     const missing = [
       !cr.customerCompanyId && 'a Customer name (Details)',
       !cr.description?.trim() && 'Description',
-      !cr.objective?.trim() && 'Objective',
-      !cr.reasonForCr?.trim() && 'Reason for the change (Details)',
     ].filter(Boolean) as string[];
     if (missing.length) {
       toast.error(`Add ${missing.join(', ')} before sending this for approval`);
@@ -71,20 +73,24 @@ export default function ChangeRequestDetailPage() {
   return (
     <div>
       <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/change-requests"><ArrowLeft className="size-4" /> Change Management</Link>
+        <Link to="/change-requests"><ArrowLeft className="size-4" /> Change Request</Link>
       </Button>
 
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <span className="text-sm text-muted-foreground">{cr.crNumber}</span>
         <h1 className="text-xl font-bold text-foreground">{cr.title}</h1>
         <Badge variant={crStatusVariant(cr.status)}>{cr.status}</Badge>
-        {cr.priority && <Badge variant={crPriorityVariant(cr.priority)}>{cr.priority}</Badge>}
         {/* Where the change actually is. This replaced the "Approved by customer"
             pill; the remaining approval pills only flag a state needing attention. */}
         <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
           Stage: {cr.stage ?? 'Submission'}
         </span>
         {apprBadge && <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${apprBadge.c}`}>{apprBadge.t}</span>}
+        {/* Who the change is for, beside its title (an internal one has nobody). */}
+        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <Building2 className="size-4" />
+          {cr.changeSource === 'INTERNAL' ? 'Internal change' : <span className="font-medium text-foreground">{cr.customer || 'No customer yet'}</span>}
+        </span>
         {/* The approval bar that used to carry this was removed — the badge above
             already reported the outcome. Only the action needed a home, so it
             sits beside the badge it drives. Nothing to do once sent or approved. */}

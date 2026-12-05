@@ -3,7 +3,7 @@
  * ticket notifications (`TicketsService.fireEvent`) branch on these keys.
  * Mirrored in `frontend/src/pages/email-config/notificationMeta.ts`.
  */
-export const NOTIFICATION_EVENTS = [
+export const TICKET_EVENTS = [
   'TICKET_CREATED',
   'TICKET_ASSIGNED',
   'TICKET_REASSIGNED',
@@ -21,7 +21,30 @@ export const NOTIFICATION_EVENTS = [
   'TASK_ASSIGNED',
   'TECHNICAL_ASSISTANCE_REQUESTED',
 ] as const;
-export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
+/** A ticket event — what `TicketsService.fireEvent` sends. */
+export type NotificationEvent = (typeof TICKET_EVENTS)[number];
+
+/**
+ * Change Request events (client request — nothing in the CR flow names a
+ * recipient; `CrNotifyService` reads these rows). Added in rules version 3.
+ */
+export const CR_EVENTS = [
+  'CR_RAISED',            // a customer raised a CR
+  'CR_REVIEWED',          // an Admin decided Commercial / Free
+  'CR_AGENT_ASSIGNED',    // the functional agent was named or changed
+  'CR_CHARGE_ACCEPTED',   // the customer accepted that it is chargeable
+  'CR_FSD_SENT',          // the FSD went to the customer for approval
+  'CR_FSD_APPROVED',
+  'CR_QUOTE_SENT',        // the commercial amount went to the customer
+  'CR_QUOTE_APPROVED',    // work starts
+  'CR_APPROVAL_REJECTED', // the customer rejected any of the three
+  'CR_MESSAGE_POSTED',    // a chat message
+  'CR_TASK_ASSIGNED',     // an implementation task given to someone
+] as const;
+export type CrNotificationEvent = (typeof CR_EVENTS)[number];
+export type AnyNotificationEvent = NotificationEvent | CrNotificationEvent;
+
+export const NOTIFICATION_EVENTS: readonly AnyNotificationEvent[] = [...TICKET_EVENTS, ...CR_EVENTS];
 
 export const NOTIFICATION_RECIPIENTS = [
   'REQUESTOR',
@@ -37,6 +60,8 @@ export const NOTIFICATION_RECIPIENTS = [
   // The Organization screen's technical lead for the ticket's product line
   // (Business One, or S/4HANA by the client's deployment model).
   'TECHNICAL_LEAD',
+  // A change request's functional agent — named only by the CR events.
+  'FUNCTIONAL_AGENT',
 ] as const;
 export type NotificationRecipient = (typeof NOTIFICATION_RECIPIENTS)[number];
 
@@ -53,7 +78,7 @@ export interface NotificationRuleInput {
   bell: boolean;
 }
 
-const row = (event: NotificationEvent, recipients: NotificationRecipient[], email: boolean, bell: boolean) =>
+const row = (event: AnyNotificationEvent, recipients: NotificationRecipient[], email: boolean, bell: boolean) =>
   ({ event, recipients, email, bell }) as NotificationRuleInput;
 
 /**
@@ -86,6 +111,18 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
   row('TICKET_ESCALATED', ['PROJECT_MANAGER', 'HELPDESK_EMAIL'], true, true),
   row('TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
   row('TECHNICAL_ASSISTANCE_REQUESTED', ['TECHNICAL_LEAD'], true, true),
+  row('CR_RAISED', ['TENANT_ADMINS'], true, true),
+  row('CR_REVIEWED', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_AGENT_ASSIGNED', ['FUNCTIONAL_AGENT'], true, true),
+  row('CR_CHARGE_ACCEPTED', ['TENANT_ADMINS'], true, true),
+  row('CR_CHARGE_ACCEPTED', ['FUNCTIONAL_AGENT'], false, true),
+  row('CR_FSD_SENT', ['CLIENT_ADMIN'], true, true),
+  row('CR_FSD_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_QUOTE_SENT', ['CLIENT_ADMIN'], true, true),
+  row('CR_QUOTE_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_APPROVAL_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_MESSAGE_POSTED', ['FUNCTIONAL_AGENT', 'CLIENT_ADMIN', 'TENANT_ADMINS'], false, true),
+  row('CR_TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
 ];
 
 /**
@@ -94,7 +131,8 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
  * when its version is below the one the event arrived in — never again, so an
  * admin who deletes them afterwards is not overridden.
  */
-export const NOTIFICATION_RULES_VERSION = 2;
-export const EVENTS_ADDED_IN: Record<number, NotificationEvent[]> = {
+export const NOTIFICATION_RULES_VERSION = 3;
+export const EVENTS_ADDED_IN: Record<number, AnyNotificationEvent[]> = {
   2: ['TASK_ASSIGNED', 'TECHNICAL_ASSISTANCE_REQUESTED'],
+  3: [...CR_EVENTS],
 };

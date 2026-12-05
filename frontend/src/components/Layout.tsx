@@ -112,7 +112,7 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/tickets', label: 'Tickets', icon: Ticket },
       { to: '/knowledge-base', label: 'Knowledge Base', icon: BookOpen },
       { to: '/projects', label: 'Projects', icon: FolderKanban },
-      { to: '/change-requests', label: 'Change Management', icon: GitPullRequestArrow },
+      { to: '/change-requests', label: 'Change Request', icon: GitPullRequestArrow },
       { to: '/timesheet', label: 'Timesheet', icon: Clock3 },
       { to: '/client-visits', label: 'Client Visits', icon: ClipboardList },
       // Announcements + the newsletter: every staff member reads them; only an Admin writes.
@@ -309,7 +309,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               const items = group.items.filter((i) => allowed.includes(i.to)).map((i): NavItem => ({ ...i, children: undefined }));
               if (isCustomerAdmin) {
                 items.push({ to: '/my-products', label: 'Products', icon: Boxes });
-                items.push({ to: '/my-change-requests', label: 'Change Management', icon: GitPullRequestArrow });
+                items.push({ to: '/my-change-requests', label: 'Change Request', icon: GitPullRequestArrow });
                 items.push({ to: '/my-team', label: 'Team', icon: Users });
               }
               return { ...group, items };

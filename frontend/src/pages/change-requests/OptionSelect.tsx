@@ -37,7 +37,7 @@ function CrCombobox({
 // A dropdown bound to a CR option list. A stored value that is no longer in the
 // active list is still shown so it isn't silently dropped.
 export function OptionSelect({
-  listKey, value, onChange, placeholder = 'None', className = 'w-full', disabled, parent,
+  listKey, value, onChange, placeholder = 'None', className = 'w-full', disabled, parent, customer,
 }: {
   listKey: string;
   value?: string | null;
@@ -48,8 +48,10 @@ export function OptionSelect({
   // Dependent lists (e.g. subcategory): when provided, restrict options to those
   // whose parentValue matches the chosen parent value.
   parent?: string | null;
+  /** Rendered on the customer's own form — read the lists through their route. */
+  customer?: boolean;
 }) {
-  const { data: opts = [] } = useQuery(crOptionsQuery(listKey));
+  const { data: opts = [] } = useQuery(crOptionsQuery(listKey, customer));
   const active = opts
     .filter((o) => o.isActive)
     .filter((o) => (parent === undefined ? true : (o.parentValue ?? '') === (parent ?? '')));

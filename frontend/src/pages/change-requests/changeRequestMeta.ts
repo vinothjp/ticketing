@@ -19,10 +19,12 @@ export interface CrOption {
 
 // React Query factory for one CR option list (kept under its own key prefix so
 // invalidating change-request records doesn't refetch every dropdown).
-export const crOptionsQuery = (listKey: string) => ({
-  queryKey: ['cr-options', listKey],
+// `customer` reads the same lists through the customer's own route
+// (`api/my-change-requests/options`) — the staff one refuses them.
+export const crOptionsQuery = (listKey: string, customer = false) => ({
+  queryKey: ['cr-options', listKey, customer ? 'my' : 'staff'],
   queryFn: async () =>
-    (await api.get('/api/change-requests/options', { params: { listKey } })).data as CrOption[],
+    (await api.get(customer ? '/api/my-change-requests/options' : '/api/change-requests/options', { params: { listKey } })).data as CrOption[],
 });
 
 // The list registry now lives in the backend (option-lists/default-lists.ts)
@@ -40,6 +42,47 @@ export const CAB_STAGE: ChangeStage = 'CAB Evaluation';
 export const CAB_TYPES = ['Major', 'Minor', 'Standard'];
 export const stageIndex = (stage?: string | null) =>
   CHANGE_STAGES.indexOf((stage ?? 'Submission') as ChangeStage);
+
+/**
+ * A Free change skips Planning and CAB Evaluation (mirror of the backend's
+ * `stagesFor`); a Commercial one, or one never reviewed, runs every stage.
+ */
+export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
+export const stagesFor = (billing?: string | null): readonly ChangeStage[] =>
+  billing === 'FREE' ? FREE_STAGES : CHANGE_STAGES;
+export const stageIndexIn = (stages: readonly string[], stage?: string | null) =>
+  Math.max(0, stages.indexOf(stage ?? 'Submission'));
+
+/** A customer approval on a commercial change. */
+export interface CrApproval {
+  id: string;
+  kind: 'CHARGE' | 'FSD' | 'QUOTE';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+  amount?: string | number | null;
+  reason?: string | null;
+  requestedAt: string;
+  decidedAt?: string | null;
+  decidedByName?: string | null;
+}
+export const APPROVAL_LABEL: Record<CrApproval['kind'], string> = {
+  CHARGE: 'Acceptance of the charge',
+  FSD: 'Functional specification',
+  QUOTE: 'Commercial amount',
+};
+/** The newest request of a kind — its current state (rows come newest first or in any order). */
+export const latestOf = (approvals: CrApproval[], kind: CrApproval['kind']) =>
+  [...approvals].filter((a) => a.kind === kind).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0];
+export const approvalTone = (status?: string | null) =>
+  status === 'APPROVED' ? 'text-emerald-600 dark:text-emerald-400'
+  : status === 'REJECTED' ? 'text-destructive'
+  : status === 'PENDING' ? 'text-amber-600 dark:text-amber-400'
+  : 'text-muted-foreground';
+export const approvalText = (a?: CrApproval) =>
+  !a ? 'Not sent yet'
+  : a.status === 'PENDING' ? 'Awaiting the customer'
+  : a.status === 'APPROVED' ? `Approved${a.decidedByName ? ` by ${a.decidedByName}` : ''}`
+  : a.status === 'REJECTED' ? `Rejected${a.reason ? ` — ${a.reason}` : ''}`
+  : 'Withdrawn';
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'success' | 'outline';
 
@@ -80,6 +123,7 @@ export interface ChangeRequestSummary {
   crType?: string | null;
   changeType?: string | null;
   changeOwner?: string | null;
+  functionalAgentName?: string | null;
   crCategory?: string | null;
   stage?: string | null;
   // CUSTOMER (raised for a client company) | INTERNAL (our own change, no customer)
@@ -140,6 +184,12 @@ export function crApprovalMeta(s?: string | null): { label: string; cls: string 
 
 export interface ChangeRequest extends ChangeRequestSummary {
   customerCompanyId?: string | null;
+  // Commercial flow
+  billing?: 'COMMERCIAL' | 'FREE' | null;
+  functionalAgentUserId?: string | null;
+  reviewedAt?: string | null;
+  fsdComments?: string | null;
+  commercialAmount?: string | number | null;
   approvalStatus?: string | null;
   approvalReason?: string | null;
   description?: string | null;

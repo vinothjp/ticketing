@@ -149,8 +149,8 @@ export class TasksService {
 
   private async assigneeName(userId?: string | null) {
     if (!userId) return null;
-    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
-    return u?.username ?? null;
+    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { username: true, name: true } });
+    return u ? u.name?.trim() || u.username : null;
   }
 
   /**
@@ -395,8 +395,12 @@ export class TasksService {
       }),
       this.bookedHours(ticketId),
     ]);
+    // Names resolved live (full name, else username): the stored assigneeName
+    // was a username on rows written before.
+    const names = await this.fullNames(tasks.map((t) => t.assigneeUserId));
     return tasks.map(({ _count, ...t }) => ({
       ...t,
+      assigneeName: (t.assigneeUserId && names.get(t.assigneeUserId)) || t.assigneeName,
       hoursSpent: round4(booked.get(t.id) ?? 0),
       commentCount: _count.comments,
     }));
@@ -421,8 +425,10 @@ export class TasksService {
       this.reopenRound(task.id),
       this.prisma.ticketWorklog.findMany({ where: { ticketId, taskId }, select: { hours: true, createdAt: true } }),
     ]);
+    const assignee = task.assigneeUserId ? await this.assigneeName(task.assigneeUserId) : null;
     return {
       ...task,
+      assigneeName: assignee ?? task.assigneeName,
       hoursSpent: round4(booked.get(task.id) ?? 0),
       reopenCount: round.count,
       // Start of the current time round — hours booked before it belong to earlier rounds.

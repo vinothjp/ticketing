@@ -21,3 +21,17 @@ export const CAB_TYPES = ['Major', 'Minor', 'Standard'];
 
 export const stageIndex = (stage?: string | null): number =>
   CHANGE_STAGES.indexOf((stage ?? 'Submission') as ChangeStage);
+
+/**
+ * A Free change skips Planning and CAB Evaluation (client request): reviewed at
+ * Submission, it goes straight to Implementation. A Commercial change — and an
+ * older one never reviewed (`billing` null) — runs every stage.
+ */
+export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
+export const stagesFor = (billing?: string | null): readonly ChangeStage[] =>
+  billing === 'FREE' ? FREE_STAGES : CHANGE_STAGES;
+
+export const BILLING = ['COMMERCIAL', 'FREE'] as const;
+export const APPROVAL_KINDS = ['CHARGE', 'FSD', 'QUOTE'] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
+export const CR_TASK_STATUSES = ['OPEN', 'IN_PROGRESS', 'DONE', 'CANCELLED'] as const;

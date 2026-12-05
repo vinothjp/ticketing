@@ -1826,7 +1826,7 @@ model ChangeRequest {
   // --- Change Management (ITIL model) — General section ---
   changeType           String?                                   // listKey: change_type (Emergency | Major | Minor | Standard)
   changeGroup          String?                                   // listKey: change_group (Infrastructure | Software)
-  changeOwner          String?                                   // listKey: person
+  changeOwner          String?                                   // DORMANT — replaced by functionalAgentUserId, off every screen
   subCategory          String?                                   // listKey: subcategory (dependent on crCategory)
   impact               String?                                   // listKey: impact
   servicesAffected     String?                                   // typed
@@ -1842,7 +1842,7 @@ model ChangeRequest {
   ticketId             String?                                   @unique
 
   // Roles (per-record people assignments)
-  changeCoordinator    String?                                   // listKey: person
+  changeCoordinator    String?                                   // DORMANT — replaced by functionalAgentUserId
   implementor          String?                                   // listKey: person
   lineManager          String?                                   // listKey: person
   reviewer             String?                                   // listKey: person
@@ -1935,6 +1935,19 @@ model ChangeRequest {
   deploymentDate       DateTime?
   supportWindow        String?                                   // typed
 
+  // --- Commercial flow (client request) ---
+  // An Admin reviews a raised CR at Submission: Commercial (paid — the customer
+  // accepts the charge, approves the FSD, then approves the quote, all eight
+  // stages) or Free (straight to Implementation, no Planning / CAB). Until the
+  // review only Admins see the CR; after it, Admins and the functional agent.
+  billing               String?                                  // COMMERCIAL | FREE
+  functionalAgentUserId String?                                  // staff user; replaces changeOwner / changeCoordinator
+  functionalAgentName   String?                                  // denormalised full name
+  reviewedAt            DateTime?
+  reviewedById          String?
+  fsdComments           String?                                  // sent to the customer with the FSD
+  commercialAmount      Decimal?                                 // the quote; Admins and the customer only
+
   // Audit
   createdBy            String?
   createdByName        String?
@@ -1944,6 +1957,9 @@ model ChangeRequest {
 
   attachments          ChangeRequestAttachment[]
   activities           ChangeRequestActivity[]
+  approvals            ChangeRequestApproval[]
+  messages             ChangeRequestMessage[]
+  tasks                ChangeRequestTask[]
 
   @@unique([clientId, crNumber])
   @@index([clientId, status])
@@ -1988,6 +2004,65 @@ model ChangeRequestAttachment {
   uploadedAt      DateTime      @default(now())
 
   @@index([changeRequestId, entityType])
+}
+
+// A customer approval asked on a commercial CR: CHARGE (accept that it is
+// chargeable), FSD (the functional specification) or QUOTE (the amount).
+// One row per request, so a rejection and the re-send both stay on record;
+// the newest row of a kind is its current state.
+model ChangeRequestApproval {
+  id              String        @id @default(uuid())
+  clientId        String
+  changeRequestId String
+  changeRequest   ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)
+  kind            String                                         // CHARGE | FSD | QUOTE
+  status          String        @default("PENDING")              // PENDING | APPROVED | REJECTED | WITHDRAWN
+  amount          Decimal?                                       // QUOTE: the amount asked
+  reason          String?                                        // the customer's rejection reason
+  requestedById   String?
+  requestedAt     DateTime      @default(now())
+  decidedById     String?
+  decidedByName   String?
+  decidedAt       DateTime?
+
+  @@index([changeRequestId, kind])
+}
+
+// The CR's chat — shared by the customer, the Admins and the functional agent.
+model ChangeRequestMessage {
+  id              String        @id @default(uuid())
+  clientId        String
+  changeRequestId String
+  changeRequest   ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)
+  authorUserId    String?
+  authorName      String?
+  fromCustomer    Boolean       @default(false)
+  body            String
+  attachments     Json?                                          // [{ fileName, filePath }]
+  createdAt       DateTime      @default(now())
+
+  @@index([changeRequestId, createdAt])
+}
+
+// Implementation work on a CR. Status only — no time is booked (client
+// decision); deliberately not TicketTask, which charges the support-hours pool.
+model ChangeRequestTask {
+  id              String        @id @default(uuid())
+  clientId        String
+  changeRequestId String
+  changeRequest   ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)
+  taskNumber      Int                                            // per CR, max+1, never reused
+  title           String
+  description     String?
+  status          String        @default("OPEN")                 // OPEN | IN_PROGRESS | DONE | CANCELLED
+  assigneeUserId  String?
+  dueDate         DateTime?
+  createdBy       String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([changeRequestId, taskNumber])
+  @@index([assigneeUserId])
 }
 
 // ---------------------------------------------------------------------------

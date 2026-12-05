@@ -195,6 +195,8 @@ export default function DashboardPage() {
     [myTasks, month],
   );
 
+  // The task tiles open the task list on the same month and agent they count.
+  const taskScope = `${monthRange(month)}${isAdmin && agentId !== 'all' ? `&assignee=${agentId}` : ''}`;
   const resolvedTaskCount = scopedTasks.filter((t) => t.status === 'RESOLVED').length;
   const completedTaskCount = useMemo(
     () => doneTasks.filter((t) => monthKey(new Date(t.createdAt)) === month).length,
@@ -334,16 +336,16 @@ export default function DashboardPage() {
         {/* Resolved = the assignee has finished, awaiting the lead's review;
             Completed = reviewed and done. Same assignee + month scope as Open tasks. */}
         {!isCustomer && (
-          <div className={`rounded-lg p-4 ${TONES.amber.tile}`}>
+          <Link to={`/tickets?view=tasks&taskStatus=RESOLVED&${taskScope}`} className={tileCls(TONES.amber)}>
             <div className="text-sm text-muted-foreground">Resolved tasks</div>
             <div className={countCls(TONES.amber)}>{resolvedTaskCount}</div>
-          </div>
+          </Link>
         )}
         {!isCustomer && (
-          <div className={`rounded-lg p-4 ${TONES.green.tile}`}>
+          <Link to={`/tickets?view=tasks&taskStatus=DONE&${taskScope}`} className={tileCls(TONES.green)}>
             <div className="text-sm text-muted-foreground">Completed tasks</div>
             <div className={countCls(TONES.green)}>{completedTaskCount}</div>
-          </div>
+          </Link>
         )}
         <Link to="/tickets" className={tileCls(TONES.cyan)}>
           <div className="text-sm text-muted-foreground">Due today</div>

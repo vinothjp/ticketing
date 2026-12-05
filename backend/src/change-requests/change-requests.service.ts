@@ -4,9 +4,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CrOptionsService } from './cr-options.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChangeRequestDto, CreateCustomerChangeRequestDto, UpdateChangeRequestDto } from './dto/change-request.dto';
-import { CAB_STAGE, CAB_TYPES, stageIndex, stagesFor } from './change-stage';
+import { CAB_STAGE, stagesFor } from './change-stage';
 import { CrNotifyService } from './cr-notify.service';
 import { assertCrWithinContract } from './cr-limits';
+import { crAgentCandidates, crProductsFor, resolveCrProduct } from './cr-product';
 import { changedCustomerFields, CUSTOMER_SELECT, logCrActivity } from './cr-activity';
 
 type Actor = { id: string; username?: string; roles?: string[] };
@@ -41,7 +42,6 @@ export class ChangeRequestsService {
         { functionalAgentUserId: actor.id, reviewedAt: { not: null } },
         { createdBy: actor.id },
         { tasks: { some: { assigneeUserId: actor.id } } },
-        { changeApproverUserId: actor.id },
       ],
     };
   }
@@ -103,6 +103,24 @@ export class ChangeRequestsService {
     const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId, ...(actor ? this.staffScope(actor) : {}) } });
     if (!cr) throw new NotFoundException('Change request not found');
     return this.forViewer(cr, actor);
+  }
+
+  // ---- The product a CR is on ---------------------------------------------
+
+  /** The client's products a CR may be raised on (New CR forms). */
+  crProducts(clientId: string, customerCompanyId: string) {
+    return crProductsFor(this.prisma, clientId, customerCompanyId);
+  }
+
+  /**
+   * Who the Submission review may name as functional agent: the client's own
+   * Functional consultants for the CR's product / module. `null` for an older
+   * CR with no product — any active staff member, as before.
+   */
+  async agentCandidates(id: string, clientId: string) {
+    const cr = await this.findOne(id, clientId);
+    const users = await crAgentCandidates(this.prisma, clientId, cr);
+    return { scoped: users !== null, users: users ?? [] };
   }
 
   // ---- Customer-admin approval workflow -----------------------------------
@@ -297,10 +315,21 @@ export class ChangeRequestsService {
     // form may still have been holding when the radio was flipped.
     const changeSource = dto.changeSource === 'INTERNAL' ? 'INTERNAL' : 'CUSTOMER';
     const internal = changeSource === 'INTERNAL';
+    // A customer CR is on one of the client's products that has CRs applicable
+    // (client request); the module is optional.
+    const companyId = internal ? null : trimOrNull(dto.customerCompanyId);
+    let product: Awaited<ReturnType<typeof resolveCrProduct>> | null = null;
+    if (!internal) {
+      if (!companyId) throw new BadRequestException('Pick the customer');
+      const productId = trimOrNull(dto.productId);
+      if (!productId) throw new BadRequestException('Pick the product');
+      product = await resolveCrProduct(this.prisma, clientId, companyId, productId, trimOrNull(dto.moduleId));
+    }
     // The client's contract may not cover CRs, or this month's may be used up.
     await assertCrWithinContract(this.prisma, clientId, null, {
       changeSource,
-      customerCompanyId: internal ? null : trimOrNull(dto.customerCompanyId),
+      customerCompanyId: companyId,
+      productId: product?.productId ?? null,
       status: trimOrNull(dto.status) ?? 'New',
       approvalStatus: 'NONE',
       cabApprovalStatus: 'NONE',
@@ -324,7 +353,9 @@ export class ChangeRequestsService {
           customerCompanyId: internal ? null : trimOrNull(dto.customerCompanyId),
           customer: internal ? null : trimOrNull(dto.customer),
           projectName: trimOrNull(dto.projectName),
-          moduleName: trimOrNull(dto.moduleName),
+          ...(product
+            ? product
+            : { moduleName: trimOrNull(dto.moduleName) }),
           crType: trimOrNull(dto.crType),
           priority: trimOrNull(dto.priority),
           crCategory: trimOrNull(dto.crCategory),
@@ -341,8 +372,6 @@ export class ChangeRequestsService {
           implementor: trimOrNull(dto.implementor),
           lineManager: trimOrNull(dto.lineManager),
           reviewer: trimOrNull(dto.reviewer),
-          changeApprover: trimOrNull(dto.changeApprover),
-          changeApproverUserId: trimOrNull(dto.changeApproverUserId),
           requestedBy: trimOrNull(dto.requestedBy),
           businessOwner: trimOrNull(dto.businessOwner),
           functionalConsultant: trimOrNull(dto.functionalConsultant),
@@ -410,6 +439,11 @@ export class ChangeRequestsService {
         data.decidedAt = null;
       }
     } else {
+      // The product picked on the New CR form is that client's: the CR can't
+      // move to another client under it.
+      if (has('customerCompanyId') && cr.productId && trimOrNull(dto.customerCompanyId) !== cr.customerCompanyId) {
+        throw new BadRequestException("This change is on one of its client's products — its customer can't be changed");
+      }
       if (has('customerCompanyId')) data.customerCompanyId = trimOrNull(dto.customerCompanyId);
       if (has('customer')) data.customer = trimOrNull(dto.customer);
     }
@@ -420,18 +454,6 @@ export class ChangeRequestsService {
     if (has('crCategory')) data.crCategory = trimOrNull(dto.crCategory);
     if (has('status')) data.status = trimOrNull(dto.status) ?? 'New';
     // Change Management (ITIL) — General section
-    // Guard against reclassifying a change in a way that bypasses the CAB gate:
-    // once past CAB Evaluation the type is frozen, and any change to it before then
-    // invalidates a prior CAB decision so fresh sign-off is required.
-    if (has('changeType') && trimOrNull(dto.changeType) !== cr.changeType) {
-      if (stageIndex(cr.stage) > stageIndex(CAB_STAGE)) {
-        throw new BadRequestException('Change Type cannot be changed after the CAB Evaluation stage');
-      }
-      data.cabApprovalStatus = 'NONE';
-      data.cabReason = null;
-      data.cabDecidedById = null;
-      data.cabDecidedAt = null;
-    }
     if (has('changeType')) data.changeType = trimOrNull(dto.changeType);
     if (has('changeGroup')) data.changeGroup = trimOrNull(dto.changeGroup);
     if (has('changeOwner')) data.changeOwner = trimOrNull(dto.changeOwner);
@@ -443,23 +465,6 @@ export class ChangeRequestsService {
     if (has('implementor')) data.implementor = trimOrNull(dto.implementor);
     if (has('lineManager')) data.lineManager = trimOrNull(dto.lineManager);
     if (has('reviewer')) data.reviewer = trimOrNull(dto.reviewer);
-    // The Change Approver is a real staff user: store the id (authoritative for the
-    // CAB decision) and denormalise their full name for display on the record.
-    if (has('changeApproverUserId')) {
-      const uid = trimOrNull(dto.changeApproverUserId);
-      if (uid) {
-        const approver = await this.prisma.user.findFirst({
-          where: { id: uid, clientId, customerCompanyId: null },
-          select: { id: true, username: true, name: true },
-        });
-        if (!approver) throw new BadRequestException('The selected Change Approver is not a valid staff user');
-        data.changeApproverUserId = approver.id;
-        data.changeApprover = approver.name?.trim() || approver.username;
-      } else {
-        data.changeApproverUserId = null;
-        data.changeApprover = null;
-      }
-    }
     if (has('stageNotes')) data.stageNotes = (dto.stageNotes ?? {}) as Prisma.InputJsonValue;
     if (has('requestedBy')) data.requestedBy = trimOrNull(dto.requestedBy);
     if (has('businessOwner')) data.businessOwner = trimOrNull(dto.businessOwner);
@@ -474,6 +479,7 @@ export class ChangeRequestsService {
       customerCompanyId: source === 'INTERNAL'
         ? null
         : has('customerCompanyId') ? trimOrNull(dto.customerCompanyId) : cr.customerCompanyId,
+      productId: cr.productId,
       status: has('status') ? trimOrNull(dto.status) ?? 'New' : cr.status,
       approvalStatus: source === 'INTERNAL' ? 'NONE' : cr.approvalStatus,
       cabApprovalStatus: data.cabApprovalStatus === 'NONE' ? 'NONE' : cr.cabApprovalStatus,
@@ -558,11 +564,6 @@ export class ChangeRequestsService {
     return this.prisma.changeRequestApproval.findFirst({ where: { changeRequestId, kind }, orderBy: { requestedAt: 'desc' } });
   }
 
-  /** Whether this CR still needs CAB sign-off to leave the CAB Evaluation stage. */
-  private cabRequired(cr: { changeType: string | null }) {
-    return !!cr.changeType && CAB_TYPES.includes(cr.changeType);
-  }
-
   /**
    * Move a CR to the next stage. `targetStage` must be exactly the stage after
    * the current one — no skipping and no jumping backwards. Leaving CAB Evaluation
@@ -579,8 +580,8 @@ export class ChangeRequestsService {
     }
     // Leaving Submission needs the Admin's review (Commercial / Free and the
     // functional agent); a commercial change also needs the customer to have
-    // accepted the charge, and leaves Planning only with the FSD and the quote
-    // both approved by the customer.
+    // accepted the charge, leaves Planning only with the FSD approved, and
+    // CAB Evaluation only with the commercial amount approved.
     if (current === 0) {
       if (!cr.reviewedAt || !cr.billing) {
         throw new BadRequestException('Review the change first: choose Commercial or Free');
@@ -592,11 +593,15 @@ export class ChangeRequestsService {
         throw new BadRequestException('Pick the functional agent first');
       }
     }
-    if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning') {
-      if ((await this.latestApproval(id, 'FSD'))?.status !== 'APPROVED') {
-        throw new BadRequestException('The customer has not approved the functional specification yet');
-      }
-      if ((await this.latestApproval(id, 'QUOTE'))?.status !== 'APPROVED') {
+    if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning'
+      && (await this.latestApproval(id, 'FSD'))?.status !== 'APPROVED') {
+      throw new BadRequestException('The customer has not approved the functional specification yet');
+    }
+    // CAB Evaluation is where the money is settled, and it is the Admins' alone
+    // (client request — hidden from every other member of staff).
+    if (cr.stage === CAB_STAGE) {
+      this.assertAdmin(actor, 'move a change on from this stage');
+      if (cr.billing === 'COMMERCIAL' && (await this.latestApproval(id, 'QUOTE'))?.status !== 'APPROVED') {
         throw new BadRequestException('The customer has not approved the commercial amount yet');
       }
     }
@@ -610,61 +615,12 @@ export class ChangeRequestsService {
         throw new BadRequestException(`${open} task${open === 1 ? ' is' : 's are'} still open — complete or cancel ${open === 1 ? 'it' : 'them'} before leaving Implementation`);
       }
     }
-    // Gate leaving CAB Evaluation on the board's sign-off.
-    if (cr.stage === CAB_STAGE && this.cabRequired(cr) && cr.cabApprovalStatus !== 'APPROVED') {
-      throw new BadRequestException('CAB approval is required before leaving the CAB Evaluation stage');
-    }
     const updated = await this.prisma.changeRequest.update({
       where: { id }, data: { stage: targetStage, updatedBy: actor.id },
     });
     await logCrActivity(this.prisma, {
       clientId, changeRequestId: id, actorUserId: actor.id, type: 'STAGE_CHANGED',
       summary: `Moved from ${cr.stage} to ${targetStage}`, meta: { from: cr.stage, to: targetStage },
-    });
-    return updated;
-  }
-
-  // ---- CAB (Change Approval Board) sign-off -------------------------------
-
-  private mayDecideCab(cr: { changeApproverUserId: string | null }, actor: Actor) {
-    if (actor.roles?.includes('Admin')) return true;
-    // The approver is matched by real user identity, not a free-text name.
-    return !!cr.changeApproverUserId && cr.changeApproverUserId === actor.id;
-  }
-
-  async cabDecision(id: string, dto: { decision: string; reason?: string }, clientId: string, actor: Actor) {
-    const cr = await this.findOne(id, clientId);
-    if (!this.mayDecideCab(cr, actor)) {
-      throw new BadRequestException('Only the assigned Change Approver or a tenant Admin can decide CAB approval');
-    }
-    if (!this.cabRequired(cr)) {
-      throw new BadRequestException('This change type does not require CAB approval');
-    }
-    // A CAB decision is only meaningful at the CAB Evaluation stage — this stops a
-    // sign-off being flipped after the change has already advanced (or closed).
-    if (cr.stage !== CAB_STAGE) {
-      throw new BadRequestException('CAB decisions can only be made during the CAB Evaluation stage');
-    }
-    const decision = dto.decision === 'APPROVED' ? 'APPROVED' : dto.decision === 'REJECTED' ? 'REJECTED' : null;
-    if (!decision) throw new BadRequestException('Decision must be APPROVED or REJECTED');
-    const reason = decision === 'REJECTED' ? trimOrNull(dto.reason) : null;
-    if (decision === 'REJECTED' && !reason) throw new BadRequestException('A rejection reason is required');
-    await assertCrWithinContract(this.prisma, clientId, cr, { ...cr, cabApprovalStatus: decision }, { createdAt: cr.createdAt, excludeId: id });
-    const updated = await this.prisma.changeRequest.update({
-      where: { id },
-      data: { cabApprovalStatus: decision, cabReason: reason, cabDecidedById: actor.id, cabDecidedAt: new Date(), updatedBy: actor.id },
-    });
-    if (cr.createdBy) {
-      await this.notifications.notify({
-        clientId, userId: cr.createdBy, type: 'CR_CAB_DECISION',
-        title: `CAB ${decision === 'APPROVED' ? 'approved' : 'rejected'} a change`,
-        body: `${cr.crNumber} — ${cr.title}${reason ? ` · ${reason}` : ''}`,
-      });
-    }
-    // The board is internal: the history says how it decided, never its reason.
-    await logCrActivity(this.prisma, {
-      clientId, changeRequestId: id, actorUserId: actor.id, type: decision === 'APPROVED' ? 'CAB_APPROVED' : 'CAB_REJECTED',
-      summary: decision === 'APPROVED' ? 'Approved by the Change Approval Board' : 'Rejected by the Change Approval Board',
     });
     return updated;
   }

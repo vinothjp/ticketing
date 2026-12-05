@@ -17,6 +17,7 @@ import {
 import { CR_LIST_ROWS } from '../OptionSelect';
 import { Field } from './section';
 import CrAttachments from './CrAttachments';
+import FsdHistoryGrid from './FsdHistoryGrid';
 
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
 
@@ -32,6 +33,7 @@ function useRefresh(crId: string) {
   return () => {
     qc.invalidateQueries({ queryKey: ['change-requests'] });
     qc.invalidateQueries({ queryKey: ['cr-approvals', crId] });
+    qc.invalidateQueries({ queryKey: ['cr-fsd-history', crId] });
   };
 }
 
@@ -75,8 +77,18 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
   const { data: staff = [] } = useQuery<StaffUser[]>({
     queryKey: ['users'],
     queryFn: async () => (await api.get('/api/users')).data,
-    enabled: isAdmin,
+    enabled: isAdmin && !cr.productId,
   });
+  // A CR on a product takes its agent from the client's own Functional
+  // consultants for that product / module (client request); an older CR with
+  // no product still offers every active staff member.
+  const { data: candidates } = useQuery<{ scoped: boolean; users: StaffUser[] }>({
+    queryKey: ['change-requests', cr.id, 'agent-candidates'],
+    queryFn: async () => (await api.get(`/api/change-requests/${cr.id}/agent-candidates`)).data,
+    enabled: isAdmin && !!cr.productId,
+  });
+  const agentOptions = (cr.productId ? candidates?.users ?? [] : staff.filter((u) => u.isActive !== false))
+    .map((u) => ({ value: u.id, label: u.name?.trim() || u.username }));
 
   const atSubmission = (cr.stage ?? 'Submission') === 'Submission';
   // Once the customer has accepted the charge it stays commercial.
@@ -113,8 +125,9 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
       <div className="space-y-3 rounded-lg border p-3">
         <Field label="Commercial / Free"><p className="text-sm">{cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : 'Not reviewed yet'}</p></Field>
         <Field label="Functional agent"><p className="text-sm">{cr.functionalAgentName || '—'}</p></Field>
-        {cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
-        {cr.billing === 'COMMERCIAL' && <ApprovalComments a={charge} />}
+        {/* The charge is money: Admins only (the server sends nobody else its row). */}
+        {isAdmin && cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
+        {isAdmin && cr.billing === 'COMMERCIAL' && <ApprovalComments a={charge} />}
       </div>
     );
   }
@@ -146,12 +159,17 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
       {showAgent && <Field label="Functional agent">
         <Combobox
           value={agentId}
-          options={staff.filter((u) => u.isActive !== false).map((u) => ({ value: u.id, label: u.name?.trim() || u.username }))}
+          options={agentOptions}
           onChange={(v) => { if (v && v !== agentId) setAgentId(v); }}
           placeholder="Select the functional agent"
           maxRows={CR_LIST_ROWS}
           className="w-full"
         />
+        {cr.productId && candidates && candidates.users.length === 0 && (
+          <p className="text-xs text-amber-700">
+            {cr.customer || 'This client'} has no functional consultant for {cr.productName}{cr.moduleName ? ` · ${cr.moduleName}` : ''} — add one on the client's product page.
+          </p>
+        )}
       </Field>}
       {asksCharge && (
         <Field label="Comment (optional)">
@@ -178,96 +196,107 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
 
 /**
  * Planning on a commercial change: the functional agent's FSD (optional file +
- * comments) goes to the customer for approval; once approved, an Admin enters
- * the commercial amount and sends that for approval. Both approved → the
- * change moves on and work starts. The amount is the Admins' (and the customer's) only.
+ * comments) goes to the customer for approval. The amount follows at CAB
+ * Evaluation (`CabApprovals`).
  */
 export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnly: boolean }) {
   const { user } = useAuth();
-  const { currency } = useDateFormat();
   const isAdmin = !!user?.roles.includes('Admin');
   const mayFsd = isAdmin || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user?.id);
   const refresh = useRefresh(cr.id);
   const { data: approvals = [] } = useCrApprovals(cr.id);
   const fsd = latestOf(approvals, 'FSD');
-  const quote = latestOf(approvals, 'QUOTE');
   const [comments, setComments] = useState(cr.fsdComments ?? '');
-  const [amount, setAmount] = useState(cr.commercialAmount != null ? String(Number(cr.commercialAmount)) : '');
-  const [quoteComment, setQuoteComment] = useState('');
   useEffect(() => { setComments(cr.fsdComments ?? ''); }, [cr.fsdComments]);
 
   const fsdOpen = !fsd || fsd.status === 'REJECTED' || fsd.status === 'WITHDRAWN';
-  const quoteOpen = fsd?.status === 'APPROVED' && (!quote || quote.status === 'REJECTED' || quote.status === 'WITHDRAWN');
-  const err = (e: any) => toast.error(e.response?.data?.message || 'Could not send');
 
   const sendFsd = useMutation({
     mutationFn: () => api.post(`/api/change-requests/${cr.id}/fsd/send`, { comments }),
     onSuccess: () => { refresh(); toast.success('FSD sent to the customer for approval'); },
-    onError: err,
-  });
-  const sendQuote = useMutation({
-    mutationFn: () => api.post(`/api/change-requests/${cr.id}/quote/send`, { amount: Number(amount), comment: quoteComment }),
-    onSuccess: () => { refresh(); setQuoteComment(''); toast.success('Commercial amount sent to the customer for approval'); },
-    onError: err,
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not send'),
   });
 
   return (
-    <div className="space-y-3">
-      <div className="space-y-3 rounded-lg border p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-sm font-semibold">Functional specification (FSD)</span>
-          <Status a={fsd} by={cr.customer} />
+    <div className="space-y-3 rounded-lg border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">Functional specification (FSD)</span>
+        <Status a={fsd} by={cr.customer} />
+      </div>
+      <Field label="FSD document (optional)">
+        <CrAttachments crId={cr.id} entityType="fsd" canEdit={!readOnly && mayFsd && fsdOpen} />
+      </Field>
+      {/* The comment sent lives in the box below; only the customer's reply is extra. */}
+      {fsd?.reason?.trim() && <p className="whitespace-pre-wrap text-sm"><span className="text-muted-foreground">Customer's comment: </span>{fsd.reason}</p>}
+      <Field label="Comments (optional)">
+        <Textarea rows={2} value={comments} disabled={readOnly || !mayFsd || !fsdOpen}
+          onChange={(e) => setComments(e.target.value)} placeholder="Sent to the customer with the FSD" />
+      </Field>
+      {!readOnly && mayFsd && fsdOpen && (
+        <div className="flex justify-end">
+          <Button size="sm" disabled={sendFsd.isPending} onClick={() => sendFsd.mutate()}>
+            <Send className="size-3.5" /> {fsd?.status === 'REJECTED' ? 'Resend FSD for approval' : 'Send FSD for customer approval'}
+          </Button>
         </div>
-        <Field label="FSD document (optional)">
-          <CrAttachments crId={cr.id} entityType="fsd" canEdit={!readOnly && mayFsd && fsdOpen} />
-        </Field>
-        {/* The comment sent lives in the box below; only the customer's reply is extra. */}
-        {fsd?.reason?.trim() && <p className="whitespace-pre-wrap text-sm"><span className="text-muted-foreground">Customer's comment: </span>{fsd.reason}</p>}
-        <Field label="Comments (optional)">
-          <Textarea rows={2} value={comments} disabled={readOnly || !mayFsd || !fsdOpen}
-            onChange={(e) => setComments(e.target.value)} placeholder="Sent to the customer with the FSD" />
-        </Field>
-        {!readOnly && mayFsd && fsdOpen && (
+      )}
+      {/* Every FSD sent and what became of it — Admin and the functional agent only. */}
+      {mayFsd && <FsdHistoryGrid crId={cr.id} />}
+    </div>
+  );
+}
+
+/**
+ * CAB Evaluation on a commercial change (client request): an Admin enters the
+ * commercial amount and sends it to the customer, again until approved. The
+ * stage is shown to Admins only, and the server keeps the amount from
+ * everyone else.
+ */
+export function CabApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnly: boolean }) {
+  const { user } = useAuth();
+  const { currency } = useDateFormat();
+  const isAdmin = !!user?.roles.includes('Admin');
+  const refresh = useRefresh(cr.id);
+  const { data: approvals = [] } = useCrApprovals(cr.id);
+  const quote = latestOf(approvals, 'QUOTE');
+  const [amount, setAmount] = useState(cr.commercialAmount != null ? String(Number(cr.commercialAmount)) : '');
+  const [quoteComment, setQuoteComment] = useState('');
+  const quoteOpen = !quote || quote.status === 'REJECTED' || quote.status === 'WITHDRAWN';
+
+  const sendQuote = useMutation({
+    mutationFn: () => api.post(`/api/change-requests/${cr.id}/quote/send`, { amount: Number(amount), comment: quoteComment }),
+    onSuccess: () => { refresh(); setQuoteComment(''); toast.success('Commercial amount sent to the customer for approval'); },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not send'),
+  });
+
+  if (!isAdmin) return null;
+  return (
+    <div className="space-y-3 rounded-lg border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">Commercial amount</span>
+        <Status a={quote} by={cr.customer} />
+      </div>
+      {quote?.amount != null && !quoteOpen && (
+        <p className="text-sm">Amount sent: <span className="font-semibold">{formatMoney(Number(quote.amount), currency)}</span></p>
+      )}
+      <ApprovalComments a={quote} />
+      {!readOnly && quoteOpen && (
+        <>
+          <Field label={`Amount (${currency})`}>
+            <Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+          </Field>
+          <Field label="Comment (optional)">
+            <Textarea rows={2} value={quoteComment} onChange={(e) => setQuoteComment(e.target.value)} placeholder="Sent to the customer with the amount" />
+          </Field>
           <div className="flex justify-end">
-            <Button size="sm" disabled={sendFsd.isPending} onClick={() => sendFsd.mutate()}>
-              <Send className="size-3.5" /> {fsd?.status === 'REJECTED' ? 'Resend FSD for approval' : 'Send FSD for customer approval'}
+            <Button size="sm" disabled={!(Number(amount) > 0) || sendQuote.isPending} onClick={() => sendQuote.mutate()}>
+              <Send className="size-3.5" /> {quote?.status === 'REJECTED' ? 'Resend amount for approval' : 'Send amount for customer approval'}
             </Button>
           </div>
-        )}
-      </div>
-
-      <div className="space-y-3 rounded-lg border p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-sm font-semibold">Commercial amount</span>
-          <Status a={quote} by={cr.customer} />
-        </div>
-        {isAdmin ? (
-          <>
-            {quote?.amount != null && !quoteOpen && (
-              <p className="text-sm">Amount sent: <span className="font-semibold">{formatMoney(Number(quote.amount), currency)}</span></p>
-            )}
-            <ApprovalComments a={quote} />
-            {!readOnly && quoteOpen && (
-              <>
-                <Field label={`Amount (${currency})`}>
-                  <Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
-                </Field>
-                <Field label="Comment (optional)">
-                  <Textarea rows={2} value={quoteComment} onChange={(e) => setQuoteComment(e.target.value)} placeholder="Sent to the customer with the amount" />
-                </Field>
-                <div className="flex justify-end">
-                  <Button size="sm" disabled={!(Number(amount) > 0) || sendQuote.isPending} onClick={() => sendQuote.mutate()}>
-                    <Send className="size-3.5" /> {quote?.status === 'REJECTED' ? 'Resend amount for approval' : 'Send amount for customer approval'}
-                  </Button>
-                </div>
-              </>
-            )}
-            {fsd?.status !== 'APPROVED' && <p className="text-xs text-muted-foreground">Entered once the customer has approved the FSD.</p>}
-          </>
-        ) : (
-          <p className="text-xs text-muted-foreground">Entered by an Admin once the customer has approved the FSD.</p>
-        )}
-      </div>
+        </>
+      )}
+      {quote?.status === 'APPROVED' && (
+        <p className="text-xs text-muted-foreground">Approved — move the change to Implementation when ready.</p>
+      )}
     </div>
   );
 }

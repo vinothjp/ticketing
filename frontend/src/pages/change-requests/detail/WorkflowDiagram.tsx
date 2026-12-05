@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 import { Check, CircleDot, Layers, ShieldCheck } from 'lucide-react';
-import { CAB_STAGE, CAB_TYPES, CHANGE_STAGES, stageIndex, type ChangeRequest } from '../changeRequestMeta';
+import { CAB_STAGE, CHANGE_STAGES, stageIndex, type ChangeRequest } from '../changeRequestMeta';
 import { cn } from '@/lib/utils';
 
 /**
  * A read-only picture of the whole change lifecycle: the fixed CHANGE_STAGES
- * spine, the "is CAB required?" branch and the CAB sign-off node, with the
- * record's own state (current stage, change type, CAB decision) painted on top.
+ * spine, the Commercial / Free branch and the customer's approval of the
+ * amount at CAB Evaluation, with the record's own state painted on top.
  *
  * Deliberately hand-laid on a fixed canvas — the pipeline is a constant, so the
  * coordinates below are the layout. Nothing here advances a stage; the General
@@ -83,7 +83,7 @@ const START = { x: 40, y: 75, w: 120, h: 40 };
 const SUB_STATUSES: Record<string, string[]> = {
   'Submission': ['Requested', 'Accepted', 'Rejected'],
   'Planning': ['Planning in progress', 'Submit for review'],
-  'CAB Evaluation': ['Approval pending', 'Approved', 'Rejected'],
+  'CAB Evaluation': ['Amount sent', 'Approved by the customer'],
   'Implementation': ['In progress', 'Completed', 'Back out'],
   'UAT': ['In testing', 'Passed', 'Failed'],
   'Release': ['Scheduled', 'Released'],
@@ -165,10 +165,12 @@ function StageCard({
 
 export default function WorkflowDiagram({ cr }: { cr: ChangeRequest }) {
   const current = stageIndex(cr.stage);
-  // Mirrors the server rule: Major / Minor / Standard need CAB sign-off;
-  // Emergency (and an unset type) skips straight to Implementation.
-  const cabRequired = CAB_TYPES.includes(cr.changeType ?? '');
-  const cab = (cr.cabApprovalStatus ?? '').toUpperCase();
+  // CAB Evaluation is where the customer approves the amount (client request):
+  // a commercial change goes through it, a free one skips it. There is no
+  // internal board decision any more — leaving the stage means it was approved.
+  const cabRequired = cr.billing !== 'FREE';
+  const cabIdx = stageIndex(CAB_STAGE);
+  const cab = !cabRequired ? '' : current > cabIdx ? 'APPROVED' : '';
 
   const cabTone: EdgeTone = cabRequired ? 'on' : 'off';
   const skipTone: EdgeTone = cabRequired ? 'off' : 'on';
@@ -180,7 +182,6 @@ export default function WorkflowDiagram({ cr }: { cr: ChangeRequest }) {
 
   const cabRowTone = (row: 'Approved' | 'Denied') => {
     if (cab === 'APPROVED') return row === 'Approved' ? 'bg-emerald-500' : 'bg-muted-foreground/30';
-    if (cab === 'REJECTED') return row === 'Denied' ? 'bg-destructive' : 'bg-muted-foreground/30';
     return 'bg-amber-500/70';
   };
 
@@ -255,7 +256,7 @@ export default function WorkflowDiagram({ cr }: { cr: ChangeRequest }) {
             <Edge points={[[870, 153], [870, 250]]} tone={cabTone} />
             <Edge points={[[870, 362], [870, 420]]} tone={cabTone} />
             <Edge points={[[870, 532], [870, 584], [190, 584], [190, 620]]} tone={cabTone} />
-            {/* No — Emergency skips CAB entirely */}
+            {/* No — a free change skips CAB entirely */}
             <Edge points={[[928, 95], [1190, 95], [1190, 556], [110, 556], [110, 620]]} tone={skipTone} />
             {/* row 3 spine */}
             <Edge points={[[260, 676], [320, 676]]} tone="spine" />
@@ -294,7 +295,7 @@ export default function WorkflowDiagram({ cr }: { cr: ChangeRequest }) {
               className="absolute inset-0 shadow-sm"
               style={{ background: 'hsl(214 84% 56%)', clipPath: 'polygon(50% 0, 100% 50%, 50% 100%, 0 50%)' }}
             />
-            <span className="relative px-3 text-center text-[11px] font-semibold leading-tight text-white">CAB required?</span>
+            <span className="relative px-3 text-center text-[11px] font-semibold leading-tight text-white">Commercial?</span>
           </div>
 
           {/* Branch labels */}
@@ -302,35 +303,35 @@ export default function WorkflowDiagram({ cr }: { cr: ChangeRequest }) {
             className="absolute z-10 rounded-full border bg-card px-2 py-0.5 text-[10px] font-medium shadow-sm"
             style={{ left: 884, top: 170 }}
           >
-            Yes · {CAB_TYPES.join(' / ')}
+            Yes · Commercial
           </span>
           <span
             className="absolute z-10 rounded-full border bg-card px-2 py-0.5 text-[10px] font-medium shadow-sm"
             style={{ left: 960, top: 62 }}
           >
-            No · Emergency
+            No · Free
           </span>
 
-          {/* CAB sign-off node */}
+          {/* The customer's approval of the amount */}
           <div
             className="absolute z-10 overflow-hidden rounded-md border bg-card shadow-sm"
             style={{ left: CAB_BOARD.x, top: CAB_BOARD.y, width: CARD_W, height: CARD_H, opacity: cabRequired ? 1 : 0.45 }}
           >
             <div className="flex items-center gap-1.5 bg-emerald-600 px-2.5 py-1.5 text-[12px] font-semibold text-white">
               <ShieldCheck className="size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">CAB Board</span>
+              <span className="min-w-0 flex-1 truncate">Customer approves amount</span>
             </div>
             <div className="py-1">
               <SubRow label="Approved" dot={cabRowTone('Approved')} />
-              <SubRow label="Denied" dot={cabRowTone('Denied')} />
+              <SubRow label="Rejected — sent again" dot={cabRowTone('Denied')} />
               <div className="px-2.5 pt-0.5 text-[10px] text-muted-foreground">
-                {cab === 'APPROVED'
-                  ? 'Approved'
-                  : cab === 'REJECTED'
-                    ? 'Rejected'
-                    : cabRequired
-                      ? 'Awaiting decision'
-                      : 'Not required'}
+                {!cabRequired
+                  ? 'Not required (free)'
+                  : cab === 'APPROVED'
+                    ? 'Approved'
+                    : current === cabIdx
+                      ? 'Awaiting the customer'
+                      : 'Not reached yet'}
               </div>
             </div>
           </div>

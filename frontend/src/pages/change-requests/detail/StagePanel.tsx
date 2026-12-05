@@ -1,30 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Check, Gavel, Lock } from 'lucide-react';
+import { Check, Lock } from 'lucide-react';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { DateField } from '@/components/ui/date-field';
-import { Combobox } from '@/components/ui/combobox';
-import { OptionSelect, EntitySelect, CR_LIST_ROWS } from '../OptionSelect';
+import { OptionSelect, EntitySelect } from '../OptionSelect';
 import { useAuth } from '../../../context/AuthContext';
 import {
-  CAB_STAGE, CAB_TYPES, stagesFor, stageIndexIn, dateVal, type ChangeRequest,
+  CAB_STAGE, stagesFor, stageIndexIn, dateVal, hidesCab, shownStage, type ChangeRequest,
 } from '../changeRequestMeta';
 import { Field, ROLE_HINTS, InfoTip } from './section';
 import CrAttachments from './CrAttachments';
 import CrChat from './CrChat';
 import CrTasksPanel from './CrTasksPanel';
-import { PlanningApprovals, ReviewSection } from './CommercialPanels';
+import { CabApprovals, PlanningApprovals, ReviewSection } from './CommercialPanels';
 
 // What each stage is for — shown on hover of the ⓘ beside the stage's name,
 // never as a line in the panel (client request).
 const STAGE_HINTS: Record<string, string> = {
   Submission: 'An Admin reviews the change: Commercial or Free, and the functional agent. A commercial change waits for the customer to accept the charge; a free one goes straight to Implementation.',
-  Planning: 'The functional agent sends the FSD for the customer’s approval, then an Admin sends the commercial amount. Both approved, the change moves on and work starts.',
-  'CAB Evaluation': 'Pick the change approver. Major, Minor and Standard changes need their CAB decision before this stage can complete; Emergency changes are exempt.',
+  Planning: 'The functional agent sends the FSD for the customer’s approval. Once it is approved, Planning can be completed.',
+  'CAB Evaluation': 'Admins only: send the commercial amount for the customer’s approval; once they approve it, move the change to Implementation.',
   Implementation: 'The work itself, as tasks — added by the functional agent or an Admin.',
   UAT: 'Record testing — who tested, the status, who performed UAT, any retest and the approval.',
   Release: 'Record how and when the change was released to production.',
@@ -40,13 +39,12 @@ const seed = (cr: ChangeRequest) => ({
   risk: cr.risk ?? '',
   benefitToCustomer: cr.benefitToCustomer ?? '',
   servicesAffected: cr.servicesAffected ?? '',
+  // Implementation: the schedule and the estimate (client request — moved here
+  // from Planning / Impact Analysis; the customer sees them too).
   crStartDate: dateVal(cr.crStartDate),
   crEndDate: dateVal(cr.crEndDate),
-  implementor: cr.implementor ?? '',
-  lineManager: cr.lineManager ?? '',
-  reviewer: cr.reviewer ?? '',
+  estimatedHours: cr.estimatedHours != null && cr.estimatedHours !== '' ? String(Number(cr.estimatedHours)) : '',
   // CAB Evaluation
-  changeApproverUserId: cr.changeApproverUserId ?? '',
   // Implementation (formerly the Development section)
   developer: cr.developer ?? '',
   developmentStatus: cr.developmentStatus ?? '',
@@ -73,16 +71,15 @@ const seed = (cr: ChangeRequest) => ({
 });
 
 type FormKey = keyof ReturnType<typeof seed>;
-type StaffUser = { id: string; username: string; name?: string | null };
-const staffLabel = (u: StaffUser) => (u.name?.trim() ? u.name : u.username);
 
 // Which form keys each stage owns (persisted on Save/Done for that stage).
 const OWNED: Record<string, FormKey[]> = {
   Submission: [],
-  Planning: ['impact', 'risk', 'benefitToCustomer', 'servicesAffected', 'crStartDate', 'crEndDate', 'implementor', 'lineManager', 'reviewer'],
-  'CAB Evaluation': ['changeApproverUserId'],
+  Planning: ['impact', 'risk', 'benefitToCustomer', 'servicesAffected'],
+  // The amount approval saves itself; CAB has no other fields (client request).
+  'CAB Evaluation': [],
   // The tasks grid replaced the build fields here (client request); they save themselves.
-  Implementation: [],
+  Implementation: ['crStartDate', 'crEndDate', 'estimatedHours'],
   UAT: ['testCase', 'testingPerson', 'testingStatus', 'uatPerformedBy', 'defectCount', 'retest', 'testApproval'],
   Release: ['deploymentPlan', 'goLiveChecklist', 'rollbackPlan', 'transportList', 'deploymentDate', 'supportWindow'],
   Review: [],
@@ -92,43 +89,39 @@ const OWNED: Record<string, FormKey[]> = {
 // Keys that must reach the API as a date-or-null rather than an empty string.
 const DATE_KEYS: FormKey[] = ['crStartDate', 'crEndDate', 'developmentStartDate', 'completionDate', 'deploymentDate'];
 
-// `viewOnly`: the CAB approver who doesn't handle the CR sees the CAB panel to
-// decide, but saves and moves nothing else.
-export default function StagePanel({ cr, stage, viewOnly = false }: { cr: ChangeRequest; stage: string; viewOnly?: boolean }) {
+export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: string }) {
   const qc = useQueryClient();
   const { user } = useAuth();
   const [form, setForm] = useState(() => seed(cr));
   const [note, setNote] = useState((cr.stageNotes ?? {})[stage] ?? '');
-  const [rejecting, setRejecting] = useState(false);
-  const [cabReason, setCabReason] = useState('');
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
 
-  useEffect(() => { setForm(seed(cr)); setNote((cr.stageNotes ?? {})[stage] ?? ''); setRejecting(false); }, [cr.id, stage]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setForm(seed(cr)); setNote((cr.stageNotes ?? {})[stage] ?? ''); }, [cr.id, stage]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data: staff = [] } = useQuery<StaffUser[]>({
-    queryKey: ['users'],
-    queryFn: async () => (await api.get('/api/users')).data,
-    enabled: stage === CAB_STAGE,
-  });
-
-  // A Free change runs six stages, a Commercial one all eight.
-  const STAGES = stagesFor(cr.billing);
-  const current = stageIndexIn(STAGES, cr.stage);
+  // A Free change runs six stages, a Commercial one all eight — seven for
+  // anyone but an Admin, who never sees CAB Evaluation (client request).
+  const hideCab = hidesCab(user?.roles);
+  const STAGES = stagesFor(cr.billing, hideCab);
+  const current = stageIndexIn(STAGES, shownStage(cr.stage, hideCab));
   const idx = stageIndexIn(STAGES, stage);
   const relation = idx < current ? 'done' : idx === current ? 'current' : 'future';
-  const nextStage = STAGES[current + 1];
-  const cabRequired = !!cr.changeType && CAB_TYPES.includes(cr.changeType);
-  const readOnly = relation === 'future';
-  const canAdvance = relation === 'current' && !!nextStage;
-  const canDecideCab = !!user && (user.roles.includes('Admin') || (!!cr.changeApproverUserId && cr.changeApproverUserId === user.id));
+  // Where Move actually takes the change: the real next stage, CAB included.
+  const ALL = stagesFor(cr.billing);
+  const nextStage = ALL[stageIndexIn(ALL, cr.stage) + 1];
+  // Hidden from this viewer: the change has left Planning for CAB, where only
+  // an Admin moves it on — Planning stays "current" for them, without Move.
+  const waitingOnAdmin = hideCab && cr.stage === CAB_STAGE;
+  const readOnly = relation === 'future' || waitingOnAdmin;
+  const canAdvance = relation === 'current' && !!nextStage && !waitingOnAdmin;
+  // From Planning a non-Admin hands over to the (hidden) CAB stage.
+  const moveLabel = hideCab && nextStage === CAB_STAGE ? 'Complete Planning' : `Move to ${nextStage}`;
 
   const buildPayload = () => {
     const payload: Record<string, unknown> = {};
     for (const k of OWNED[stage] ?? []) {
       const v = form[k];
-      if (k === 'changeApproverUserId') payload[k] = v || null;
-      else if (DATE_KEYS.includes(k)) payload[k] = v || null;
-      else if (k === 'defectCount') payload[k] = String(v).trim() ? Number(v) : null;
+      if (DATE_KEYS.includes(k)) payload[k] = v || null;
+      else if (k === 'defectCount' || k === 'estimatedHours') payload[k] = String(v).trim() ? Number(v) : null;
       else payload[k] = v;
     }
     payload.stageNotes = { ...(cr.stageNotes ?? {}), [stage]: note };
@@ -148,15 +141,8 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
       await api.patch(`/api/change-requests/${cr.id}`, buildPayload());
       await api.post(`/api/change-requests/${cr.id}/advance-stage`, { targetStage: nextStage });
     },
-    onSuccess: () => { invalidate(); toast.success(`Completed ${stage} → ${nextStage}`); },
+    onSuccess: () => { invalidate(); toast.success(hideCab && nextStage === CAB_STAGE ? 'Planning completed' : `Completed ${stage} → ${nextStage}`); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not complete the stage'),
-  });
-
-  const decide = useMutation({
-    mutationFn: (payload: { decision: 'APPROVED' | 'REJECTED'; reason?: string }) =>
-      api.post(`/api/change-requests/${cr.id}/cab-decision`, payload),
-    onSuccess: (_d, v) => { invalidate(); setRejecting(false); setCabReason(''); toast.success(`CAB ${v.decision === 'APPROVED' ? 'approved' : 'rejected'}`); },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not record the CAB decision'),
   });
 
   const busy = save.isPending || done.isPending;
@@ -177,16 +163,21 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
           {STAGE_HINTS[stage] && <InfoTip hint={STAGE_HINTS[stage]} label={`About the ${stage} stage`} />}
           {relationBadge}
         </div>
-        {!readOnly && !viewOnly && (canAdvance ? (
-          <Button size="sm" disabled={busy} title={`Save this stage and move the change to ${nextStage}`} onClick={() => done.mutate()}>
-            <Check className="mr-1 h-3.5 w-3.5" />Move to {nextStage}
+        {!readOnly && (canAdvance ? (
+          <Button size="sm" disabled={busy} title={hideCab && nextStage === CAB_STAGE ? 'Save this stage and complete it' : `Save this stage and move the change to ${nextStage}`} onClick={() => done.mutate()}>
+            <Check className="mr-1 h-3.5 w-3.5" />{moveLabel}
           </Button>
         ) : (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => save.mutate()}>Save</Button>
         ))}
       </div>
       <div className="space-y-4 p-4">
-        {readOnly && (
+        {waitingOnAdmin && stage === 'Planning' && (
+          <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            Planning is complete. An Admin will move the change to Implementation.
+          </p>
+        )}
+        {readOnly && !(waitingOnAdmin && stage === 'Planning') && (
           <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
             This stage becomes active once the previous stage is completed. You can view it, but not edit or complete it yet.
           </p>
@@ -194,8 +185,8 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
 
         {stage === 'Submission' && <ReviewSection cr={cr} />}
 
-        {/* Planning on a commercial change: the FSD and the amount go to the
-            customer, with the chat beside them. */}
+        {/* Planning on a commercial change: the FSD goes to the customer, with
+            the chat beside it. */}
         {stage === 'Planning' && cr.billing === 'COMMERCIAL' && (
           <>
             <PlanningApprovals cr={cr} readOnly={readOnly} />
@@ -203,10 +194,24 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
           </>
         )}
 
+        {/* CAB Evaluation on a commercial change: the amount (Admins only — the
+            stage is hidden from everyone else). */}
+        {stage === CAB_STAGE && cr.billing === 'COMMERCIAL' && <CabApprovals cr={cr} readOnly={readOnly} />}
+
         {/* Implementation: the tasks grid heads the stage. A free change has no
             Planning stage, so its chat lives here too. */}
         {stage === 'Implementation' && (
-          <Field label="Tasks"><CrTasksPanel cr={cr} readOnly={readOnly} /></Field>
+          <>
+            {/* Saved with the stage's Save / Move; the customer sees them on their screen. */}
+            <fieldset disabled={readOnly} className="grid grid-cols-1 gap-3 disabled:opacity-70 sm:grid-cols-3">
+              <Field label="Scheduled Start Date"><DateField value={form.crStartDate} onChange={(v) => set({ crStartDate: v })} /></Field>
+              <Field label="Scheduled End Date"><DateField value={form.crEndDate} onChange={(v) => set({ crEndDate: v })} min={form.crStartDate || undefined} /></Field>
+              <Field label="Estimated hours">
+                <Input type="number" min="0" step="0.5" value={form.estimatedHours} onChange={(e) => set({ estimatedHours: e.target.value })} placeholder="0" />
+              </Field>
+            </fieldset>
+            <Field label="Tasks"><CrTasksPanel cr={cr} readOnly={readOnly} /></Field>
+          </>
         )}
         {stage === 'Implementation' && cr.billing === 'FREE' && (
           <Field label="Chat with the customer"><CrChat crId={cr.id} base={`/api/change-requests/${cr.id}`} /></Field>
@@ -219,61 +224,6 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
               <Field label="Risk"><OptionSelect listKey="risk" value={form.risk} onChange={(v) => set({ risk: v })} /></Field>
               <Field label="Benefit to business of the change"><Textarea rows={2} value={form.benefitToCustomer} onChange={(e) => set({ benefitToCustomer: e.target.value })} /></Field>
               <Field label="Services Affected"><Textarea rows={2} value={form.servicesAffected} onChange={(e) => set({ servicesAffected: e.target.value })} /></Field>
-              <Field label="Scheduled Start Date"><DateField value={form.crStartDate} onChange={(v) => set({ crStartDate: v })} /></Field>
-              <Field label="Scheduled End Date"><DateField value={form.crEndDate} onChange={(v) => set({ crEndDate: v })} min={form.crStartDate || undefined} /></Field>
-              <Field label="Implementor" hint={ROLE_HINTS.implementor}><EntitySelect source="person" value={form.implementor} onChange={(v) => set({ implementor: v })} /></Field>
-              <Field label="Line Manager" hint={ROLE_HINTS.lineManager}><EntitySelect source="person" value={form.lineManager} onChange={(v) => set({ lineManager: v })} /></Field>
-              <Field label="Reviewer" hint={ROLE_HINTS.reviewer}><EntitySelect source="person" value={form.reviewer} onChange={(v) => set({ reviewer: v })} /></Field>
-            </>
-          )}
-
-          {stage === CAB_STAGE && (
-            <>
-              <Field label="Change Approver" hint={ROLE_HINTS.changeApprover}>
-                {/* A real staff user (shown by full name), not a free-text name —
-                    this identity is what authorises the CAB decision below. */}
-                {viewOnly ? <p className="text-sm">{cr.changeApprover || '—'}</p> : <Combobox
-                  value={form.changeApproverUserId}
-                  options={staff.map((u) => ({ value: u.id, label: staffLabel(u) }))}
-                  onChange={(v) => { if (v && v !== form.changeApproverUserId) set({ changeApproverUserId: v }); }}
-                  placeholder="Select a staff member"
-                  maxRows={CR_LIST_ROWS}
-                  className="w-full"
-                />}
-              </Field>
-              <Field label="CAB approval status">
-                <div className="flex min-h-9 items-center text-sm">
-                  {cr.cabApprovalStatus === 'APPROVED' ? <span className="font-medium text-emerald-600 dark:text-emerald-400">Approved</span>
-                    : cr.cabApprovalStatus === 'REJECTED' ? <span className="font-medium text-destructive">Rejected{cr.cabReason ? ` · ${cr.cabReason}` : ''}</span>
-                    : cabRequired ? <span className="font-medium text-amber-600 dark:text-amber-400">Pending decision</span>
-                    : <span className="text-muted-foreground">Not required for {cr.changeType || 'this change'}</span>}
-                </div>
-              </Field>
-              {cabRequired && (
-                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
-                    <Gavel className="h-4 w-4 shrink-0" />CAB decision — required before this stage can complete
-                  </span>
-                  {canDecideCab && cr.cabApprovalStatus !== 'APPROVED' && !rejecting && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ decision: 'APPROVED' })}>Approve</Button>
-                      <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => setRejecting(true)}>Reject</Button>
-                    </div>
-                  )}
-                  {!canDecideCab && cr.cabApprovalStatus !== 'APPROVED' && cr.cabApprovalStatus !== 'REJECTED' && (
-                    <p className="mt-2 text-xs text-muted-foreground">Awaiting the Change Approver's decision.</p>
-                  )}
-                  {canDecideCab && rejecting && (
-                    <div className="mt-2 space-y-2">
-                      <Textarea rows={2} placeholder="Reason for rejection" value={cabReason} onChange={(e) => setCabReason(e.target.value)} />
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button size="sm" variant="ghost" onClick={() => { setRejecting(false); setCabReason(''); }}>Cancel</Button>
-                        <Button size="sm" variant="destructive" disabled={!cabReason.trim() || decide.isPending} onClick={() => decide.mutate({ decision: 'REJECTED', reason: cabReason.trim() })}>Confirm reject</Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
             </>
           )}
 
@@ -300,7 +250,7 @@ export default function StagePanel({ cr, stage, viewOnly = false }: { cr: Change
             </>
           )}
 
-          {!viewOnly && <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>}
+          <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>
         </fieldset>
 
         {/* The UAT sign-off document belongs to the UAT stage, so it travelled

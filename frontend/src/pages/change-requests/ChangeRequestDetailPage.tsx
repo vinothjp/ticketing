@@ -7,7 +7,7 @@ import api from '../../lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { crStatusVariant, type ChangeRequest } from './changeRequestMeta';
+import { crStatusVariant, hidesCab, shownStage, type ChangeRequest } from './changeRequestMeta';
 import GeneralTab from './detail/GeneralTab';
 import StagePipeline from './detail/StagePipeline';
 import BusinessRequirementTab from './detail/BusinessRequirementTab';
@@ -41,12 +41,14 @@ export default function ChangeRequestDetailPage() {
   });
 
   // Open the current stage by default, and follow it when the stage advances.
-  const crStage = cr?.stage;
+  // CAB Evaluation is hidden from everyone but Admins (client request).
+  const hideCab = hidesCab(user?.roles);
+  const crStage = cr?.stage ? shownStage(cr.stage, hideCab) : undefined;
   useEffect(() => { if (crStage) setSelectedStage(crStage); }, [crStage]);
 
   if (isLoading || !cr) return <p className="text-muted-foreground">Loading...</p>;
 
-  const stage = selectedStage ?? cr.stage ?? 'Submission';
+  const stage = selectedStage ?? shownStage(cr.stage, hideCab);
   // Only an Admin and the functional agent handle a CR; anyone else who can
   // see it (a task assignee, the CAB approver) gets the read-only task view.
   const handler = !!user && (user.roles.includes('Admin') || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id));
@@ -89,7 +91,7 @@ export default function ChangeRequestDetailPage() {
         {/* Where the change actually is. This replaced the "Approved by customer"
             pill; the remaining approval pills only flag a state needing attention. */}
         <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-          Stage: {cr.stage ?? 'Submission'}
+          Stage: {shownStage(cr.stage, hideCab)}
         </span>
         {apprBadge && <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${apprBadge.c}`}>{apprBadge.t}</span>}
         {/* Who the change is for, beside its title (an internal one has nobody). */}
@@ -128,7 +130,7 @@ export default function ChangeRequestDetailPage() {
         {/* The pipeline spans the full width so every stage label fits. */}
         {tab === 'general' && (
           <div className="pt-4">
-            <StagePipeline cr={cr} selected={stage} onSelect={setSelectedStage} />
+            <StagePipeline cr={cr} selected={stage} onSelect={setSelectedStage} hideCab={hideCab} />
           </div>
         )}
 

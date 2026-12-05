@@ -40,6 +40,7 @@ export const CUSTOMER_SELECT = {
   changeGroup: true,
   crType: true,
   projectName: true,
+  productName: true,
   moduleName: true,
   objective: true,
   reasonForCr: true,
@@ -57,6 +58,10 @@ export const CUSTOMER_SELECT = {
   functionalAgentName: true,
   fsdComments: true,
   commercialAmount: true,
+  // The Implementation schedule and estimate — shown to the customer (client request).
+  crStartDate: true,
+  crEndDate: true,
+  estimatedHours: true,
   approvals: {
     select: { id: true, kind: true, status: true, amount: true, requestComment: true, reason: true, requestedAt: true, decidedAt: true, decidedByName: true },
     orderBy: { requestedAt: 'desc' },

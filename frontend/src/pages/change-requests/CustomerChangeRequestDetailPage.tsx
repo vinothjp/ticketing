@@ -31,6 +31,7 @@ interface CR {
   changeGroup?: string | null;
   crType?: string | null;
   projectName?: string | null;
+  productName?: string | null;
   moduleName?: string | null;
   objective?: string | null;
   reasonForCr?: string | null;
@@ -41,6 +42,9 @@ interface CR {
   functionalAgentName?: string | null;
   fsdComments?: string | null;
   commercialAmount?: string | number | null;
+  crStartDate?: string | null;
+  crEndDate?: string | null;
+  estimatedHours?: string | number | null;
   approvals?: CrApproval[];
   approvalStatus: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
   approvalReason?: string | null;
@@ -90,7 +94,7 @@ function Row({ label, value, className = '' }: { label: string; value?: string |
 const STAGE_TEXT: Record<string, string> = {
   Submission: 'Your provider is reviewing the change request.',
   Planning: 'Your provider is preparing the functional specification (FSD).',
-  'CAB Evaluation': 'Your provider is evaluating the change before work starts.',
+  'CAB Evaluation': 'Your provider is preparing the commercial amount for your approval.',
   Implementation: 'Your provider is building the change.',
   UAT: 'The change is being tested — your provider may ask you to try it.',
   Release: 'The change is being released to your live system.',
@@ -101,7 +105,9 @@ const STAGE_TEXT: Record<string, string> = {
 // Which of the customer's decisions belong to which stage.
 const STAGE_APPROVALS: Record<string, string[]> = {
   Submission: ['CHARGE'],
-  Planning: ['FSD', 'QUOTE'],
+  Planning: ['FSD'],
+  // The commercial amount is asked at CAB Evaluation (client request).
+  'CAB Evaluation': ['QUOTE'],
 };
 
 /**
@@ -109,6 +115,7 @@ const STAGE_APPROVALS: Record<string, string[]> = {
  * state, what is happening there, and any decision waiting for them in it.
  */
 function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
+  const { fmtDate } = useDateFormat();
   const stages = stagesFor(cr.billing);
   const current = stageIndexIn(stages, cr.stage);
   const idx = stages.indexOf(stage as (typeof stages)[number]);
@@ -143,6 +150,13 @@ function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
               <p className="text-sm text-muted-foreground">This stage is complete.</p>
             )}
             {stage === 'Planning' && <FsdDocs crId={cr.id} />}
+            {stage === 'Implementation' && (cr.crStartDate || cr.crEndDate || cr.estimatedHours != null) && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <Row label="Scheduled start" value={cr.crStartDate ? fmtDate(cr.crStartDate) : null} />
+                <Row label="Scheduled end" value={cr.crEndDate ? fmtDate(cr.crEndDate) : null} />
+                <Row label="Estimated hours" value={cr.estimatedHours != null ? Number(cr.estimatedHours) : null} />
+              </div>
+            )}
             <CustomerApprovals crId={cr.id} approvals={cr.approvals ?? []} kinds={kinds} fsdComments={cr.fsdComments} amount={cr.commercialAmount} />
           </>
         )}
@@ -235,12 +249,14 @@ export default function CustomerChangeRequestDetailPage() {
 
           <DetailsCard summary={detailsSummary(cr.title, cr.changeType, cr.changeGroup)}>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <Row label="Title" value={cr.title} className="md:col-span-2" />
+              {cr.productName && <Row label="Product" value={cr.productName} />}
+              {cr.productName && <Row label="Module" value={cr.moduleName} />}
+              <Row label="Title" value={cr.title} className={cr.productName ? 'md:col-span-2 xl:col-start-1' : 'md:col-span-2'} />
               <Row label="Change type" value={cr.changeType} />
               <Row label="Change group" value={cr.changeGroup} />
               <Row label="CR type" value={cr.crType} />
               {cr.projectName && <Row label="Project" value={cr.projectName} />}
-              {cr.moduleName && <Row label="Module" value={cr.moduleName} />}
+              {!cr.productName && cr.moduleName && <Row label="Module" value={cr.moduleName} />}
               <Row label="Description" value={cr.description} className="md:col-span-2 xl:col-span-4" />
               <Row label="Objective" value={cr.objective} className="md:col-span-2" />
               <Row label="Reason for the change" value={cr.reasonForCr} className="md:col-span-2" />

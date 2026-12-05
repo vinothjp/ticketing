@@ -30,6 +30,12 @@ export class MyChangeRequestsController {
     return this.options.findAll(req.user.clientId, listKey);
   }
 
+  // Their products a CR may be raised on (declared before ':id').
+  @Get('products')
+  products(@Request() req: AuthedRequest) {
+    return this.crs.crProducts(req.user.clientId, req.user.customerCompanyId);
+  }
+
   @Post()
   create(@Body() dto: CreateCustomerChangeRequestDto, @Request() req: AuthedRequest) {
     return this.crs.createForCustomer(dto, req.user);

@@ -1817,7 +1817,13 @@ model ChangeRequest {
   // --- General / header (dropdown values from the CR option store) ---
   customer             String?                                   // listKey: customer
   projectName          String?                                   // listKey: project
-  moduleName           String?                                   // listKey: module
+  moduleName           String?                                   // the module's name (denormalised from moduleId when picked on the New CR form)
+  // The client product the change is on (client request) — picked on both New CR
+  // forms from the client's CR-applicable products; drives the per-product CR
+  // limit and the functional-agent picker. Plain ids, no FK; null on older CRs.
+  productId            String?
+  productName          String?
+  moduleId             String?
   crType               String?                                   // listKey: type
   priority             String?                                   // listKey: priority
   crCategory           String?                                   // listKey: category
@@ -2032,6 +2038,7 @@ model ChangeRequestApproval {
 // The CR's chat — shared by the customer, the Admins and the functional agent.
 model ChangeRequestMessage {
   id              String        @id @default(uuid())
+  files           Json          @default("[]")                  // FSD: the files sent with this request [{fileName, filePath, url}] — a snapshot, so the FSD audit grid keeps each version
   clientId        String
   changeRequestId String
   changeRequest   ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)

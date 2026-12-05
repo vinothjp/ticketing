@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Paperclip } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
@@ -8,9 +8,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { OptionSelect } from './OptionSelect';
+import { CrProductFields } from './CrProductFields';
+import type { CrProductOption } from './changeRequestMeta';
 
 const emptyDraft = {
-  title: '', description: '', changeType: '', changeGroup: 'Software', crType: '',
+  productId: '', moduleId: '', title: '', description: '', changeType: '', changeGroup: 'Software', crType: '',
   objective: '', reasonForCr: '', benefitToCustomer: '',
 };
 
@@ -29,12 +31,20 @@ export default function CustomerChangeRequestCreatePage() {
   const [files, setFiles] = useState<File[]>([]);
   const set = (patch: Partial<typeof emptyDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
-  const canSave = !!(draft.title.trim() && draft.description.trim());
+  // Their products with CRs applicable (client request).
+  const products = useQuery<CrProductOption[]>({
+    queryKey: ['my-change-requests', 'products'],
+    queryFn: async () => (await api.get('/api/my-change-requests/products')).data,
+  });
+
+  const canSave = !!(draft.productId && draft.title.trim() && draft.description.trim());
 
   const create = useMutation({
     mutationFn: async () => {
       const opt = (v: string) => v.trim() || undefined;
       const res = await api.post('/api/my-change-requests', {
+        productId: draft.productId,
+        moduleId: opt(draft.moduleId),
         title: draft.title.trim(),
         description: draft.description.trim(),
         changeType: opt(draft.changeType),
@@ -74,6 +84,16 @@ export default function CustomerChangeRequestCreatePage() {
       </div>
 
       <div className="space-y-6">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <CrProductFields
+            products={products.data ?? []}
+            ready={products.isSuccess}
+            productId={draft.productId}
+            moduleId={draft.moduleId}
+            onChange={(next) => set(next)}
+            emptyText="None of your products covers change requests — please contact us."
+          />
+        </div>
         <div className="space-y-1.5">
           <label className="text-sm font-medium">Title <Req /></label>
           <Input value={draft.title} onChange={(e) => set({ title: e.target.value })} placeholder="Short summary of the change" />

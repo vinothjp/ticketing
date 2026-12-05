@@ -48,8 +48,18 @@ export const stageIndex = (stage?: string | null) =>
  * `stagesFor`); a Commercial one, or one never reviewed, runs every stage.
  */
 export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
-export const stagesFor = (billing?: string | null): readonly ChangeStage[] =>
-  billing === 'FREE' ? FREE_STAGES : CHANGE_STAGES;
+/**
+ * `hideCab`: CAB Evaluation is where the commercial amount is settled, and it
+ * is hidden entirely from everyone on the provider's side but Admins (client
+ * request) — their pipeline reads Submission › Planning › Implementation › …
+ */
+export const stagesFor = (billing?: string | null, hideCab = false): readonly ChangeStage[] =>
+  billing === 'FREE' ? FREE_STAGES : hideCab ? CHANGE_STAGES.filter((s) => s !== CAB_STAGE) : CHANGE_STAGES;
+/** The stage as a viewer may see it: a CR sitting at CAB reads as Planning to those it is hidden from. */
+export const shownStage = (stage: string | null | undefined, hideCab = false) =>
+  hideCab && stage === CAB_STAGE ? 'Planning' : stage ?? 'Submission';
+/** Whether this provider-side viewer has the CAB stage hidden — everyone but Admins. */
+export const hidesCab = (roles?: string[] | null) => !roles?.includes('Admin');
 export const stageIndexIn = (stages: readonly string[], stage?: string | null) =>
   Math.max(0, stages.indexOf(stage ?? 'Submission'));
 
@@ -171,8 +181,9 @@ export function crBuckets(c: ChangeRequestSummary): CrBucket[] {
   if (c.status === 'Rejected' || c.status === 'Cancelled'
     || c.approvalStatus === 'REJECTED' || c.cabApprovalStatus === 'REJECTED') return ['REJECTED'];
   if (c.status === 'Completed' || c.stage === 'Close') return ['COMPLETED'];
-  const awaitingCab = c.stage === CAB_STAGE && CAB_TYPES.includes(c.changeType ?? '')
-    && c.cabApprovalStatus !== 'APPROVED';
+  // CAB Evaluation is where the customer approves the amount — a change sitting
+  // there is waiting on them (the internal CAB decision is gone, client request).
+  const awaitingCab = c.stage === CAB_STAGE;
   return c.approvalStatus === 'PENDING' || awaitingCab ? ['OPEN', 'AWAITING'] : ['OPEN'];
 }
 
@@ -198,6 +209,10 @@ export interface ChangeRequest extends ChangeRequestSummary {
   approvalReason?: string | null;
   description?: string | null;
   featureName?: string | null;
+  // The client product it is on (null on older CRs), and its module.
+  productId?: string | null;
+  productName?: string | null;
+  moduleId?: string | null;
   moduleName?: string | null;
   crCategory?: string | null;
   // Change Management (ITIL) — General section
@@ -282,3 +297,10 @@ export interface ChangeRequest extends ChangeRequestSummary {
 // API returns ISO datetimes; DateField and <input> want "YYYY-MM-DD".
 export const dateVal = (v?: string | null) => (v ? v.slice(0, 10) : '');
 export const fmtDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString() : '—');
+
+/** A client product a CR may be raised on, with its modules (New CR forms). */
+export interface CrProductOption {
+  id: string;
+  name: string;
+  modules: { id: string; name: string }[];
+}

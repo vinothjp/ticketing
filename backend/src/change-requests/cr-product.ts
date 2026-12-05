@@ -1,0 +1,97 @@
+import { BadRequestException } from '@nestjs/common';
+import type { PrismaService } from '../prisma/prisma.service';
+import { productOffForClient } from '../customer-companies/module-switch';
+
+/**
+ * The client product a change request is on (client request). Plain functions
+ * over Prisma, like `cr-limits.ts`.
+ */
+
+export interface CrProductOption {
+  id: string;
+  name: string;
+  modules: { id: string; name: string }[];
+}
+
+/**
+ * The products a client may raise a CR on: their active products, less those
+ * every module of which is switched off for them, whose contract has CR
+ * applicable on — the product's own setting on per-product contracts, the
+ * client-level one for a shared contract or an Implementation client.
+ */
+export async function crProductsFor(prisma: PrismaService, clientId: string, customerCompanyId: string): Promise<CrProductOption[]> {
+  const company = await prisma.customerCompany.findFirst({
+    where: { id: customerCompanyId, clientId },
+    select: { clientType: true, contractScope: true, contractCrApplicable: true },
+  });
+  if (!company) return [];
+  const perProduct = company.clientType === 'AMC' && company.contractScope !== 'CUSTOMER';
+  if (!perProduct && !company.contractCrApplicable) return [];
+  const links = await prisma.customerCompanyProduct.findMany({
+    where: { customerCompanyId, status: 'ACTIVE', ...(perProduct ? { amcCrApplicable: true } : {}) },
+    select: { productId: true, inactiveModuleIds: true },
+  });
+  if (!links.length) return [];
+  const off = new Map(links.map((l) => [l.productId, l.inactiveModuleIds]));
+  const products = await prisma.product.findMany({
+    where: { clientId, isActive: true, id: { in: links.map((l) => l.productId) } },
+    orderBy: [{ sortOrder: 'asc' }],
+    select: { id: true, name: true, modules: { select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }] } },
+  });
+  return products
+    .filter((p) => !productOffForClient(p.modules.map((m) => m.id), off.get(p.id) ?? []))
+    .map((p) => ({ ...p, modules: p.modules.filter((m) => !off.get(p.id)?.includes(m.id)) }));
+}
+
+/**
+ * Checks a product (and module) picked on a New CR form against what the client
+ * may raise one on, and returns the names to store beside the ids.
+ */
+export async function resolveCrProduct(
+  prisma: PrismaService, clientId: string, customerCompanyId: string, productId: string, moduleId?: string | null,
+) {
+  const product = (await crProductsFor(prisma, clientId, customerCompanyId)).find((p) => p.id === productId);
+  if (!product) throw new BadRequestException("Pick one of the client's products that has CRs applicable");
+  const module = moduleId ? product.modules.find((m) => m.id === moduleId) : null;
+  if (moduleId && !module) throw new BadRequestException('Pick a module of that product');
+  return { productId: product.id, productName: product.name, moduleId: module?.id ?? null, moduleName: module?.name ?? null };
+}
+
+/**
+ * Who may be a CR's functional agent: the client's own Functional consultants
+ * for its product — that module's row (or every module's, when none was picked)
+ * for a product assigned per module, the whole-product row otherwise. With
+ * nobody there, the client's default Functional consultants. Primary first;
+ * active staff only.
+ */
+export async function crAgentCandidates(
+  prisma: PrismaService, clientId: string,
+  cr: { customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+) {
+  if (!cr.customerCompanyId || !cr.productId) return null; // older CR — any staff member
+  const product = await prisma.product.findFirst({ where: { id: cr.productId, clientId }, select: { consultantMode: true } });
+  const perModule = product?.consultantMode === 'MODULES';
+  const base = { clientId, customerCompanyId: cr.customerCompanyId, track: 'FUNCTIONAL' };
+  const order = [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }];
+  let rows = await prisma.customerConsultant.findMany({
+    where: {
+      ...base, productId: cr.productId,
+      moduleId: perModule ? (cr.moduleId ?? { not: null }) : null,
+    },
+    orderBy: order,
+    select: { userId: true },
+  });
+  if (!rows.length) {
+    rows = await prisma.customerConsultant.findMany({
+      where: { ...base, productId: null, moduleId: null }, orderBy: order, select: { userId: true },
+    });
+  }
+  const ids = [...new Set(rows.map((r) => r.userId))];
+  if (!ids.length) return [];
+  const users = await prisma.user.findMany({
+    where: { id: { in: ids }, clientId, customerCompanyId: null, isActive: true },
+    select: { id: true, name: true, username: true },
+  });
+  const byId = new Map(users.map((u) => [u.id, u]));
+  return ids.map((id) => byId.get(id)).filter((u): u is NonNullable<typeof u> => !!u);
+}

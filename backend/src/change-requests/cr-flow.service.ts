@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrNotifyService } from './cr-notify.service';
 import { logCrActivity } from './cr-activity';
-import type { ApprovalKind } from './change-stage';
+import { crAgentCandidates } from './cr-product';
+import { CAB_STAGE, type ApprovalKind } from './change-stage';
 import type { CreateCrTaskDto, UpdateCrTaskDto } from './dto/change-request.dto';
 
 type Actor = { id: string; username?: string; roles?: string[] };
@@ -20,9 +21,10 @@ const KIND_LABEL: Record<ApprovalKind, string> = {
  * The commercial flow on a change request (client request):
  *   Submission — an Admin reviews it: Commercial or Free, and the functional
  *     agent. Commercial asks the customer to accept the charge.
- *   Planning — the functional agent sends the FSD for the customer's approval;
- *     then an Admin sends the commercial amount for approval. Both approved →
- *     work starts.
+ *   Planning — the functional agent sends the FSD for the customer's approval.
+ *   CAB Evaluation — an Admin sends the commercial amount for approval.
+ * Money is the Admins' and the customer's only: a non-Admin never reads the
+ * charge or amount approvals, and money notices skip them (`money` on fire()).
  * Plus the CR's chat and its implementation tasks. Every notice goes through
  * the Email Configuration (`CrNotifyService`).
  */
@@ -82,6 +84,12 @@ export class CrFlowService {
         select: { id: true, name: true, username: true },
       });
       if (!agent) throw new BadRequestException('Pick an active staff member as the functional agent');
+      // A CR on a product takes its agent from the client's own Functional
+      // consultants for it (client request); an older CR, any staff member.
+      const candidates = await crAgentCandidates(this.prisma, clientId, cr);
+      if (candidates && !candidates.some((c) => c.id === agent!.id) && agent.id !== cr.functionalAgentUserId) {
+        throw new BadRequestException("Pick one of the client's functional consultants for this product");
+      }
     }
     const agentChanged = !!agent && agent.id !== cr.functionalAgentUserId;
     // The review belongs to Submission: once the CR has moved on, the agent is fixed too.
@@ -130,6 +138,7 @@ export class CrFlowService {
       if (cr.changeSource !== 'INTERNAL') {
         this.notify.fire(clientId, 'CR_REVIEWED', id, {
           actorId: actor.id,
+          money: commercial,
           bellTitle: commercial ? 'Change request is chargeable — please accept' : 'Change request accepted free of charge',
           client: commercial
             ? {
@@ -171,8 +180,37 @@ export class CrFlowService {
 
   // ---- Approvals asked of the customer -------------------------------------
 
-  listApprovals(id: string) {
-    return this.prisma.changeRequestApproval.findMany({ where: { changeRequestId: id }, orderBy: { requestedAt: 'desc' } });
+  /**
+   * The approvals asked of the customer. A non-Admin (the functional agent, a
+   * task assignee) gets the FSD alone — the charge and the amount are money.
+   */
+  listApprovals(id: string, actor?: Actor) {
+    const moneyHidden = !!actor && !this.crs.isAdmin(actor);
+    return this.prisma.changeRequestApproval.findMany({
+      where: { changeRequestId: id, ...(moneyHidden ? { kind: 'FSD' } : {}) },
+      orderBy: { requestedAt: 'desc' },
+    });
+  }
+
+  /**
+   * The FSD audit grid (provider side; Admin + functional agent): every FSD
+   * sent, oldest first, with its files, both comments and the decision.
+   */
+  async fsdHistory(id: string) {
+    const rows = await this.prisma.changeRequestApproval.findMany({
+      where: { changeRequestId: id, kind: 'FSD' },
+      orderBy: { requestedAt: 'asc' },
+      select: {
+        id: true, status: true, files: true, requestComment: true, reason: true,
+        requestedById: true, requestedAt: true, decidedByName: true, decidedAt: true,
+      },
+    });
+    const ids = [...new Set(rows.map((r) => r.requestedById).filter((v): v is string => !!v))];
+    const users = ids.length
+      ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, username: true } })
+      : [];
+    const nameOf = new Map(users.map((u) => [u.id, u.name?.trim() || u.username]));
+    return rows.map((r) => ({ ...r, sentByName: r.requestedById ? nameOf.get(r.requestedById) ?? null : null }));
   }
 
   private async assertCanAsk(id: string, kind: ApprovalKind) {
@@ -189,9 +227,19 @@ export class CrFlowService {
     }
     await this.assertCanAsk(id, 'FSD');
     const comments = dto.comments?.trim() || null;
+    // What is attached right now is the version being sent — kept on the row, so
+    // a later re-upload never rewrites what an earlier decision was made on.
+    // (Removing an attachment leaves its file on disk, so these links hold.)
+    const files = (await this.prisma.changeRequestAttachment.findMany({
+      where: { changeRequestId: id, entityType: 'fsd' },
+      select: { fileName: true, filePath: true, url: true },
+      orderBy: { uploadedAt: 'asc' },
+    })).map((f) => ({ fileName: f.fileName, filePath: f.filePath, url: f.url }));
     await this.prisma.$transaction([
       this.prisma.changeRequest.update({ where: { id }, data: { fsdComments: comments, updatedBy: actor.id } }),
-      this.prisma.changeRequestApproval.create({ data: { clientId, changeRequestId: id, kind: 'FSD', requestedById: actor.id, requestComment: comments } }),
+      this.prisma.changeRequestApproval.create({
+        data: { clientId, changeRequestId: id, kind: 'FSD', requestedById: actor.id, requestComment: comments, files },
+      }),
     ]);
     await logCrActivity(this.prisma, {
       clientId, changeRequestId: id, actorUserId: actor.id, type: 'FSD_SENT', summary: 'Functional specification sent for approval',
@@ -209,14 +257,15 @@ export class CrFlowService {
         intro: 'The functional specification has been sent to the customer for approval.',
       },
     });
-    return this.listApprovals(id);
+    return this.listApprovals(id, actor);
   }
 
   async sendQuote(id: string, dto: { amount: number; comment?: string }, clientId: string, actor: Actor) {
     this.crs.assertAdmin(actor, 'enter the commercial amount');
     const cr = await this.crs.findOne(id, clientId);
-    if (cr.billing !== 'COMMERCIAL' || cr.stage !== 'Planning') {
-      throw new BadRequestException('The commercial amount is sent at the Planning stage of a commercial change');
+    // The amount is asked at CAB Evaluation (client request), after the FSD.
+    if (cr.billing !== 'COMMERCIAL' || cr.stage !== CAB_STAGE) {
+      throw new BadRequestException('The commercial amount is sent at the CAB Evaluation stage of a commercial change');
     }
     if ((await this.crs.latestApproval(id, 'FSD'))?.status !== 'APPROVED') {
       throw new BadRequestException('The customer must approve the functional specification first');
@@ -233,10 +282,11 @@ export class CrFlowService {
     });
     this.notify.fire(clientId, 'CR_QUOTE_SENT', id, {
       actorId: actor.id,
+      money: true,
       bellTitle: 'Commercial amount needs your approval',
       client: {
         subject: `[Commercial Approval] - ${cr.crNumber}`,
-        intro: 'The commercial amount for your change request is ready. Please open the change request to review and approve it; work starts once it is approved.',
+        intro: 'The commercial amount for your change request is ready. Please open the change request to review and approve it.',
         sections: [{ title: 'Comments', body: comment }],
       },
       staff: {
@@ -274,6 +324,7 @@ export class CrFlowService {
     if (!approved) {
       this.notify.fire(actor.clientId, 'CR_APPROVAL_REJECTED', id, {
         actorId: actor.id,
+        money: kind !== 'FSD',
         bellTitle: `Customer rejected the ${KIND_LABEL[kind]}`,
         staff: {
           subject: `[Change Request - Rejected by Customer] - ${cr.crNumber}`,
@@ -284,6 +335,7 @@ export class CrFlowService {
     } else if (kind === 'CHARGE') {
       this.notify.fire(actor.clientId, 'CR_CHARGE_ACCEPTED', id, {
         actorId: actor.id,
+        money: true,
         bellTitle: 'Customer accepted the charge',
         staff: {
           subject: `[Change Request - Charge Accepted] - ${cr.crNumber}`,
@@ -297,17 +349,18 @@ export class CrFlowService {
         bellTitle: 'Customer approved the functional specification',
         staff: {
           subject: `[Functional Specification Approved] - ${cr.crNumber}`,
-          intro: 'The customer has approved the functional specification. The commercial amount can now be sent for approval.',
+          intro: 'The customer has approved the functional specification. The change can move on.',
           sections: [{ title: "Customer's comment", body: reason }],
         },
       });
     } else {
       this.notify.fire(actor.clientId, 'CR_QUOTE_APPROVED', id, {
         actorId: actor.id,
-        bellTitle: 'Commercial approved — work can start',
+        money: true,
+        bellTitle: 'Commercial amount approved',
         staff: {
           subject: `[Commercial Approved] - ${cr.crNumber}`,
-          intro: 'The customer has approved the commercial amount. Work on this change can start.',
+          intro: 'The customer has approved the commercial amount. An Admin can now move the change to Implementation.',
           sections: [{ title: "Customer's comment", body: reason }],
         },
       });

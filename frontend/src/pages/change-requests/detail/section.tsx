@@ -33,7 +33,6 @@ export const ROLE_HINTS: Record<string, string> = {
   implementor: 'Carries out the change — builds, configures and deploys it.',
   lineManager: "The implementor's manager, who frees up their time and signs off on the plan.",
   reviewer: 'Checks the plan and the finished work before the change moves on.',
-  changeApprover: 'The CAB member who approves or rejects the change. Only they or an Admin can record the CAB decision.',
   developer: 'Builds the change — writes the code or configuration and records the transport.',
   testingPerson: 'Tests the change against its test cases and records the result and any defects.',
   uatPerformedBy: 'The business user who runs user acceptance testing and confirms the change works for them.',

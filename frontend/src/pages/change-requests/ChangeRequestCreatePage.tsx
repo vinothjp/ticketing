@@ -9,9 +9,11 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Combobox } from '@/components/ui/combobox';
 import { OptionSelect, EntitySelect, CR_LIST_ROWS } from './OptionSelect';
+import { CrProductFields } from './CrProductFields';
+import type { CrProductOption } from './changeRequestMeta';
 
 const emptyDraft = {
-  changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '',
+  changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '', productId: '', moduleId: '',
   objective: '', reasonForCr: '', benefitToCustomer: '',
   projectName: '', crType: '',
   changeType: '', changeGroup: 'Software',
@@ -31,8 +33,14 @@ export default function ChangeRequestCreatePage() {
 
   // An internal change has no customer to review it, so it needs no company.
   const internal = draft.changeSource === 'INTERNAL';
+  // The picked client's products with CRs applicable (client request).
+  const products = useQuery<CrProductOption[]>({
+    queryKey: ['change-requests', 'products', draft.customerCompanyId],
+    queryFn: async () => (await api.get('/api/change-requests/products', { params: { customerCompanyId: draft.customerCompanyId } })).data,
+    enabled: !internal && !!draft.customerCompanyId,
+  });
   const canSave = !!(
-    draft.title.trim() && draft.description.trim() && (internal || draft.customerCompanyId)
+    draft.title.trim() && draft.description.trim() && (internal || (draft.customerCompanyId && draft.productId))
   );
 
   const createMutation = useMutation({
@@ -43,6 +51,8 @@ export default function ChangeRequestCreatePage() {
         changeSource: draft.changeSource,
         customerCompanyId: internal ? undefined : draft.customerCompanyId || undefined,
         customer: internal ? undefined : draft.customer || undefined,
+        productId: internal ? undefined : draft.productId || undefined,
+        moduleId: internal ? undefined : draft.moduleId || undefined,
         objective: draft.objective.trim() || undefined,
         reasonForCr: draft.reasonForCr.trim() || undefined,
         benefitToCustomer: draft.benefitToCustomer.trim() || undefined,
@@ -77,29 +87,39 @@ export default function ChangeRequestCreatePage() {
       </div>
 
       <div className="space-y-6">
-        {/* Title and the customer it is for share the top row. (The Customer /
-            Internal choice was removed — client request.) */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <label className="text-sm font-medium">Title <Req /></label>
-            <Input value={draft.title} onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))} placeholder="Short summary of the change" />
-          </div>
-          {!internal && (
-            <div className="min-w-0 space-y-1.5 sm:w-64 sm:shrink-0">
+        {/* The customer, then the product the change is on and its module,
+            above the title (client request). Changing the customer clears the
+            product; the combobox emits on a re-pick too, so that is ignored. */}
+        {!internal && (
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="min-w-0 space-y-1.5">
               <label className="text-sm font-medium">Customer name <Req /></label>
               <Combobox
                 value={draft.customerCompanyId}
                 options={companies.map((c) => ({ value: c.id, label: c.name }))}
                 onChange={(v) => {
+                  if (!v || v === draft.customerCompanyId) return;
                   const co = companies.find((c) => c.id === v);
-                  setDraft((d) => ({ ...d, customerCompanyId: v, customer: co?.name ?? '' }));
+                  setDraft((d) => ({ ...d, customerCompanyId: v, customer: co?.name ?? '', productId: '', moduleId: '' }));
                 }}
                 placeholder="Select the customer"
                 maxRows={CR_LIST_ROWS}
                 className="w-full"
               />
             </div>
-          )}
+            <CrProductFields
+              products={draft.customerCompanyId ? products.data ?? [] : []}
+              ready={!!draft.customerCompanyId && products.isSuccess}
+              productId={draft.productId}
+              moduleId={draft.moduleId}
+              onChange={(next) => setDraft((d) => ({ ...d, ...next }))}
+              emptyText="None of this client's products has CRs applicable — turn it on in the client's contract services."
+            />
+          </div>
+        )}
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">Title <Req /></label>
+          <Input value={draft.title} onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))} placeholder="Short summary of the change" />
         </div>
 
         <div className="space-y-1.5">

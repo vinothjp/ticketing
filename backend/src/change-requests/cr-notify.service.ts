@@ -8,6 +8,7 @@ import {
   planDelivery, rolesNamed, type Audience, type NotifyPerson, type PersonRole,
 } from '../tickets/ticket-notify';
 import { portalLink, renderLetter } from '../lib/letter-email';
+import { CAB_STAGE } from './change-stage';
 
 /** What one audience reads in the email. */
 export interface CrWording {
@@ -26,6 +27,12 @@ export interface CrEventContext {
   staff?: CrWording;
   agent?: CrWording;
   bellTitle: string;
+  /**
+   * A money notice — the charge or the commercial amount (client request).
+   * Only Admins and the customer's side hear of it, whatever the Email
+   * Configuration rows name: never the functional agent or other staff.
+   */
+  money?: boolean;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -75,6 +82,22 @@ export class CrNotifyService {
 
     const people: Partial<Record<PersonRole, NotifyPerson[]>> = {};
     for (const role of rolesNamed(rows)) people[role] = ctx.people?.[role] ?? (await this.peopleFor(clientId, role, cr));
+    // Money notices: drop every non-Admin member of staff, in any role.
+    if (ctx.money) {
+      const ids = [...new Set(Object.values(people).flat().map((p) => p?.id).filter((id): id is string => !!id))];
+      const allowed = new Set(
+        (await this.prisma.user.findMany({
+          where: {
+            id: { in: ids },
+            OR: [{ customerCompanyId: { not: null } }, { userRoles: { some: { role: { name: 'Admin' } } } }],
+          },
+          select: { id: true },
+        })).map((u) => u.id),
+      );
+      for (const role of Object.keys(people) as PersonRole[]) {
+        people[role] = people[role]!.filter((p) => !p.id || allowed.has(p.id));
+      }
+    }
     const { deliveries, helpdesk } = planDelivery(rows, people, (p) => !!p.id && p.id === ctx.actorId);
     const label = `${cr.crNumber} — ${cr.title}`;
     const pathFor = (a: Audience) => (a === 'client' ? `/my-change-requests/${cr.id}` : `/change-requests/${cr.id}`);
@@ -108,7 +131,8 @@ export class CrNotifyService {
         ['Change Request', cr.crNumber],
         ['Title', cr.title],
         ['Customer', cr.customer],
-        ['Stage', cr.stage],
+        // The CAB stage is the Admins' only (client request): other staff read Planning.
+        ['Stage', cr.stage === CAB_STAGE && audience !== 'client' && role !== 'TENANT_ADMINS' ? 'Planning' : cr.stage],
         ['Type', cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : null],
         ['Functional agent', cr.functionalAgentName],
         ...(showAmount ? [['Commercial amount', amount] as [string, string]] : []),

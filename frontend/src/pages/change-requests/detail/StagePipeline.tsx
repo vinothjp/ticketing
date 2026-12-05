@@ -1,5 +1,5 @@
 import { Check, Workflow } from 'lucide-react';
-import { stagesFor, stageIndexIn, type ChangeRequest } from '../changeRequestMeta';
+import { shownStage, stagesFor, stageIndexIn, type ChangeRequest } from '../changeRequestMeta';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import WorkflowDiagram from './WorkflowDiagram';
 
@@ -48,7 +48,7 @@ function lookFor(done: boolean, current: boolean, open: boolean): Look {
  * Purely presentational; stage state comes from the record (stageIndex).
  */
 export default function StagePipeline({
-  cr, selected, onSelect, showWorkflow = true,
+  cr, selected, onSelect, showWorkflow = true, hideCab = false,
 }: {
   // The customer's screen passes its own, narrower CR — the pipeline itself
   // needs only these; the Workflow diagram (staff only) needs the full record.
@@ -57,10 +57,12 @@ export default function StagePipeline({
   onSelect: (stage: string) => void;
   /** The read-only workflow diagram shows internal steps — off for customers. */
   showWorkflow?: boolean;
+  /** Non-Admin staff: CAB Evaluation is left out, and a CR sitting there reads as Planning. */
+  hideCab?: boolean;
 }) {
   // A Free change shows only its six stages.
-  const STAGES = stagesFor(cr.billing);
-  const current = stageIndexIn(STAGES, cr.stage);
+  const STAGES = stagesFor(cr.billing, hideCab);
+  const current = stageIndexIn(STAGES, shownStage(cr.stage, hideCab));
 
   return (
     <div>
@@ -69,7 +71,8 @@ export default function StagePipeline({
         <div className="flex items-center gap-3">
           <span className="text-xs text-muted-foreground">Stage {current + 1} of {STAGES.length}</span>
           {/* The whole lifecycle at a glance — one button for the change, not per stage. */}
-          {showWorkflow && <Dialog>
+          {/* The diagram draws the CAB steps, so it goes where CAB is hidden. */}
+          {showWorkflow && !hideCab && <Dialog>
             <DialogTrigger className="inline-flex h-7 items-center gap-1.5 rounded-md border border-input bg-background px-2.5 text-xs font-medium shadow-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
               <Workflow className="size-3.5" />
               Workflow

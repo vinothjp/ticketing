@@ -420,12 +420,13 @@ export class TicketsService {
     let crDraft: Awaited<ReturnType<typeof changeRequestDraft>> | null = null;
     if (registersChange(template)) {
       const companyId = dto.customerCompanyId ?? null;
-      await assertChangeAllowed(this.prisma, clientId, companyId);
+      await assertChangeAllowed(this.prisma, clientId, companyId, dto.productId ?? null);
       const me = await this.prisma.user.findUnique({ where: { id: actorId }, select: { username: true, name: true } });
       crDraft = await changeRequestDraft(this.prisma, clientId, template, {
         subject: dto.subject ?? '',
         description: dto.description ?? '',
         customerCompanyId: companyId,
+        productId: dto.productId ?? null,
         moduleId: dto.moduleId ?? null,
         priority: dto.priority ?? null,
         requestorName: dto.requestorName ?? requestorDefaults.name ?? null,

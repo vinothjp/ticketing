@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils';
 import {
   crStatusVariant, crApprovalMeta, crOptionsQuery, crBuckets, CR_TILE_TONE,
   type ChangeRequestSummary, type CrOption, type CrBucket, type CrTileTone,
+  hidesCab, shownStage,
 } from './changeRequestMeta';
 
 const PAGE_SIZE = 10;
@@ -57,6 +58,8 @@ function StatCard({ label, value, active, onClick, tone }: { label: string; valu
 export default function ChangeRequestListPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  // CAB Evaluation is the Admins' only — anyone else reads Planning (client request).
+  const hideCab = hidesCab(user?.roles);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   // The summary tile picked, if any — applied on top of the Status dropdown.
@@ -193,7 +196,7 @@ export default function ChangeRequestListPage() {
                   </TableCell>
                   <TableCell className="overflow-hidden border-r">
                     {c.stage
-                      ? <span className="inline-block max-w-full truncate rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary" title={c.stage}>{c.stage}</span>
+                      ? <span className="inline-block max-w-full truncate rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary" title={shownStage(c.stage, hideCab)}>{shownStage(c.stage, hideCab)}</span>
                       : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell className="overflow-hidden border-r">

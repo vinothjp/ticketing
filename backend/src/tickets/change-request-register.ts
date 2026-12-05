@@ -46,10 +46,11 @@ const CR_FIELDS: { key: string; column: 'changeType' | 'changeGroup' | 'crType' 
  * ticket is written, so a client whose contract does not cover CRs is refused
  * the ticket rather than left with one that has no CR behind it.
  */
-export function assertChangeAllowed(prisma: PrismaService, clientId: string, customerCompanyId: string | null) {
+export function assertChangeAllowed(prisma: PrismaService, clientId: string, customerCompanyId: string | null, productId?: string | null) {
   return assertCrWithinContract(prisma, clientId, null, {
     changeSource: customerCompanyId ? 'CUSTOMER' : 'INTERNAL',
     customerCompanyId,
+    productId: customerCompanyId ? productId ?? null : null,
     status: 'New',
     approvalStatus: 'NONE',
     cabApprovalStatus: 'NONE',
@@ -74,15 +75,16 @@ export async function changeRequestDraft(
   clientId: string,
   template: ChangeTemplate,
   t: {
-    subject: string; description: string; customerCompanyId: string | null; moduleId: string | null;
+    subject: string; description: string; customerCompanyId: string | null; productId?: string | null; moduleId: string | null;
     priority: string | null; requestorName: string | null; customFields: Record<string, unknown>;
   },
   actor: { id: string; name: string | null },
 ) {
-  const [company, module, ticketPriority] = await Promise.all([
+  const [company, product, module, ticketPriority] = await Promise.all([
     t.customerCompanyId
       ? prisma.customerCompany.findFirst({ where: { id: t.customerCompanyId, clientId }, select: { name: true } })
       : null,
+    t.productId ? prisma.product.findFirst({ where: { id: t.productId, clientId }, select: { name: true } }) : null,
     t.moduleId ? prisma.productModule.findUnique({ where: { id: t.moduleId }, select: { name: true } }) : null,
     t.priority
       ? prisma.picklistOption.findFirst({ where: { clientId, listKey: 'priority', value: t.priority }, select: { label: true } })
@@ -137,6 +139,10 @@ export async function changeRequestDraft(
     changeSource: t.customerCompanyId ? 'CUSTOMER' : 'INTERNAL',
     customerCompanyId: t.customerCompanyId,
     customer: company?.name ?? null,
+    // The ticket's product rides along, so the CR counts against it (client request).
+    productId: product ? t.productId : null,
+    productName: product?.name ?? null,
+    moduleId: module ? t.moduleId : null,
     moduleName: module?.name ?? null,
     priority: crPriority?.value ?? null,
     ...columns,

@@ -12,6 +12,10 @@ import { BILLING, CR_TASK_STATUSES } from '../change-stage';
  * source and the rest come from who they are, never from the body.
  */
 export class CreateCustomerChangeRequestDto {
+  // The product the change is on (one of theirs with CRs applicable), and
+  // optionally its module.
+  @IsString() @IsNotEmpty() productId!: string;
+  @IsOptional() @IsString() moduleId?: string;
   @IsString() @IsNotEmpty() title!: string;
   @IsString() @IsNotEmpty() description!: string;
   @IsOptional() @IsString() priority?: string;
@@ -31,6 +35,9 @@ export class CreateChangeRequestDto {
 
   // Customer company this CR belongs to — its admin approves the CR.
   @IsOptional() @IsString() customerCompanyId?: string;
+  // The client product it is on (required for a customer CR), and optionally its module.
+  @IsOptional() @IsString() productId?: string;
+  @IsOptional() @IsString() moduleId?: string;
 
   // Whether the change is raised for a customer or is one of our own. INTERNAL
   // clears the customer link entirely (see ChangeRequestsService).
@@ -63,8 +70,6 @@ export class CreateChangeRequestDto {
   @IsOptional() @IsString() implementor?: string;
   @IsOptional() @IsString() lineManager?: string;
   @IsOptional() @IsString() reviewer?: string;
-  @IsOptional() @IsString() changeApprover?: string;
-  @IsOptional() @IsString() changeApproverUserId?: string;
 
   // Dates
   @IsOptional() @IsDateString() crDate?: string;
@@ -139,11 +144,6 @@ export class AdvanceStageDto {
 }
 
 // CAB (Change Approval Board) sign-off decision on a CR.
-export class CabDecisionDto {
-  @IsString() @IsNotEmpty() decision!: string; // 'APPROVED' | 'REJECTED'
-  @IsOptional() @IsString() reason?: string;
-}
-
 export class UpdateChangeRequestDto {
   @IsOptional() @IsString() customerCompanyId?: string;
   // Sent to the customer with the FSD (Planning); saved on its own too.
@@ -178,8 +178,6 @@ export class UpdateChangeRequestDto {
   @IsOptional() @IsString() implementor?: string;
   @IsOptional() @IsString() lineManager?: string;
   @IsOptional() @IsString() reviewer?: string;
-  @IsOptional() @IsString() changeApprover?: string;
-  @IsOptional() @IsString() changeApproverUserId?: string;
   @IsOptional() @IsObject() stageNotes?: Record<string, string>;
   @IsOptional() @IsIn(['CUSTOMER', 'INTERNAL']) changeSource?: string;
 

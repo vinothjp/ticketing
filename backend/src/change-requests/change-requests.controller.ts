@@ -11,7 +11,7 @@ import { CrAttachmentsService } from './cr-attachments.service';
 import {
   CreateChangeRequestDto, UpdateChangeRequestDto,
   CreateCrOptionDto, UpdateCrOptionDto, CrAttachmentLinkDto,
-  AdvanceStageDto, CabDecisionDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto,
+  AdvanceStageDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto,
 } from './dto/change-request.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
@@ -54,6 +54,19 @@ export class ChangeRequestsController {
   @Roles('Admin')
   removeOption(@Param('optId') optId: string, @Request() req: AuthedRequest) {
     return this.options.remove(optId, req.user.clientId);
+  }
+
+  // The client's products a CR may be raised on (New CR form; before ':id').
+  @Get('products')
+  products(@Request() req: AuthedRequest, @Query('customerCompanyId') customerCompanyId?: string) {
+    return customerCompanyId ? this.crs.crProducts(req.user.clientId, customerCompanyId) : [];
+  }
+
+  // Who the Submission review may name as functional agent (null = any staff).
+  @Get(':id/agent-candidates')
+  @Roles('Admin')
+  agentCandidates(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.crs.agentCandidates(id, req.user.clientId);
   }
 
   // ---- Attachments (blueprint / supportive / uat slots) ----
@@ -139,11 +152,6 @@ export class ChangeRequestsController {
   }
 
   // CAB (Change Approval Board) sign-off decision.
-  @Post(':id/cab-decision')
-  async cabDecision(@Param('id') id: string, @Body() dto: CabDecisionDto, @Request() req: AuthedRequest) {
-    await this.crs.assertVisible(id, req.user.clientId, req.user);
-    return this.crs.cabDecision(id, dto, req.user.clientId, req.user);
-  }
 
   // ---- Commercial flow ----
   // Submission: an Admin decides Commercial / Free and names the functional agent.
@@ -152,10 +160,18 @@ export class ChangeRequestsController {
     return this.flow.review(id, dto, req.user.clientId, req.user);
   }
 
+  // FSD audit grid — Admin and the functional agent only.
+  @Get(':id/fsd-history')
+  async fsdHistory(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
+    return this.flow.fsdHistory(id);
+  }
+
   @Get(':id/approvals')
   async approvals(@Param('id') id: string, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
-    return this.flow.listApprovals(id);
+    return this.flow.listApprovals(id, req.user);
   }
 
   @Post(':id/fsd/send')

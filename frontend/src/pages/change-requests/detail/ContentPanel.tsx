@@ -73,7 +73,15 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
       {/* Full width now, so the long text sits side by side. The customer it is
           for is in the page header, beside the CR title. */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <Field label="Title" className="md:col-span-2"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
+        {/* Picked on the New CR form and fixed after it: it decides the CR
+            limit and the functional-agent list (older CRs have none). */}
+        {cr.productId && (
+          <>
+            <Field label="Product"><p className="flex h-9 items-center text-sm">{cr.productName || '—'}</p></Field>
+            <Field label="Module"><p className="flex h-9 items-center text-sm">{cr.moduleName || '—'}</p></Field>
+          </>
+        )}
+        <Field label="Title" className={cr.productId ? 'md:col-span-2 xl:col-start-1' : 'md:col-span-2'}><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
         <Field label="Change Group"><OptionSelect listKey="change_group" value={form.changeGroup} onChange={(v) => set({ changeGroup: v })} /></Field>
         <Field label="Change Type"><OptionSelect listKey="change_type" value={form.changeType} onChange={(v) => set({ changeType: v })} placeholder="Select a change type" /></Field>
         <Field label="Description" className="md:col-span-2"><Textarea rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>

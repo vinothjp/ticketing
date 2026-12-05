@@ -5,11 +5,14 @@ import type { PrismaService } from '../prisma/prisma.service';
 /**
  * Blocks a customer CR its client's contract does not allow — the "CR
  * applicable" and "Max CRs per month" contract services set on the client
- * screens. A CR records no product, so:
- *  - one shared contract → that contract's settings;
- *  - per-product contracts → the client's products together: CRs are covered if
- *    any product says so, and the monthly limit is the sum of those products'
- *    limits (any one of them left blank means no limit).
+ * screens. A CR records the client product it is on (client request), so:
+ *  - one shared contract, or an Implementation client → the client-level
+ *    settings, counted across all the client's CRs;
+ *  - per-product contracts → that product's own CR applicable / Max CRs per
+ *    month, counted over that client's CRs on the same product;
+ *  - an older CR with no product, on per-product contracts → the client's
+ *    products together: covered if any product says so, the limit the sum of
+ *    those products' limits (any one left blank means no limit).
  *
  * A CR stops counting once it is turned down — its status Rejected or Cancelled,
  * or rejected by the customer or the CAB. Internal changes never count. The month
@@ -23,6 +26,7 @@ import type { PrismaService } from '../prisma/prisma.service';
 export interface CrLimitState {
   changeSource: string;
   customerCompanyId: string | null;
+  productId?: string | null;
   status: string;
   approvalStatus: string;
   cabApprovalStatus: string;
@@ -45,20 +49,32 @@ export function countsTowardLimit(cr: CrLimitState) {
   return cr.approvalStatus !== 'REJECTED' && cr.cabApprovalStatus !== 'REJECTED';
 }
 
-/** Whether a client's contract covers CRs, and how many a month (null = no limit). */
-async function crTerms(prisma: PrismaService, clientId: string, customerCompanyId: string) {
+/**
+ * Whether a client's contract covers CRs, and how many a month (null = no
+ * limit). `perProduct` says the limit is counted per product.
+ */
+async function crTerms(prisma: PrismaService, clientId: string, customerCompanyId: string, productId?: string | null) {
   const company = await prisma.customerCompany.findFirst({
     where: { id: customerCompanyId, clientId },
     select: {
       name: true, clientType: true, contractScope: true, contractCrApplicable: true, contractCrMaxPerMonth: true,
-      products: { select: { amcCrApplicable: true, amcCrMaxPerMonth: true } },
+      products: { select: { productId: true, amcCrApplicable: true, amcCrMaxPerMonth: true, product: { select: { name: true } } } },
     },
   });
   if (!company) return null;
   // An Implementation client has no contract, but keeps its contract services at
   // client level — the same columns a shared contract uses.
   if (company.contractScope === 'CUSTOMER' || company.clientType !== 'AMC') {
-    return { name: company.name, applicable: company.contractCrApplicable, maxPerMonth: company.contractCrMaxPerMonth };
+    return { name: company.name, applicable: company.contractCrApplicable, maxPerMonth: company.contractCrMaxPerMonth, perProduct: false };
+  }
+  if (productId) {
+    const p = company.products.find((x) => x.productId === productId);
+    return {
+      name: `${company.name} (${p?.product.name ?? 'this product'})`,
+      applicable: !!p?.amcCrApplicable,
+      maxPerMonth: p?.amcCrMaxPerMonth ?? null,
+      perProduct: true,
+    };
   }
   const covered = company.products.filter((p) => p.amcCrApplicable);
   return {
@@ -67,6 +83,7 @@ async function crTerms(prisma: PrismaService, clientId: string, customerCompanyI
     maxPerMonth: covered.some((p) => p.amcCrMaxPerMonth == null)
       ? null
       : covered.reduce((sum, p) => sum + (p.amcCrMaxPerMonth ?? 0), 0),
+    perProduct: false,
   };
 }
 
@@ -84,9 +101,13 @@ export async function assertCrWithinContract(
   opts: { createdAt: Date; excludeId?: string },
 ) {
   if (!countsTowardLimit(after)) return;
-  if (before && countsTowardLimit(before) && before.customerCompanyId === after.customerCompanyId) return;
+  if (
+    before && countsTowardLimit(before)
+    && before.customerCompanyId === after.customerCompanyId
+    && (before.productId ?? null) === (after.productId ?? null)
+  ) return;
 
-  const terms = await crTerms(prisma, clientId, after.customerCompanyId!);
+  const terms = await crTerms(prisma, clientId, after.customerCompanyId!, after.productId);
   if (!terms) return;
   if (!terms.applicable) {
     throw new BadRequestException(`CRs are not covered by ${terms.name}'s contract.`);
@@ -99,6 +120,7 @@ export async function assertCrWithinContract(
     where: {
       clientId,
       customerCompanyId: after.customerCompanyId,
+      ...(terms.perProduct ? { productId: after.productId } : {}),
       changeSource: { not: 'INTERNAL' },
       createdAt: { gte: from, lt: to },
       ...(opts.excludeId ? { id: { not: opts.excludeId } } : {}),

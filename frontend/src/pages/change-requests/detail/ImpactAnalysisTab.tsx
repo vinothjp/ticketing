@@ -1,17 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { OptionSelect, EntitySelect } from '../OptionSelect';
 import { type ChangeRequest } from '../changeRequestMeta';
 import { Field, Section, useCrSaver } from './section';
 
-const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
 const fromCr = (cr: ChangeRequest) => ({
   affectedModule: cr.affectedModule ?? '',
   complexity: cr.complexity ?? '',
-  estimatedHours: str(cr.estimatedHours),
   affectedTables: cr.affectedTables ?? '',
   impactReports: cr.impactReports ?? '',
   impactInterfaces: cr.impactInterfaces ?? '',
@@ -32,7 +29,6 @@ export default function ImpactAnalysisTab({ cr }: { cr: ChangeRequest }) {
   const save = () => saver.mutate({
     affectedModule: form.affectedModule,
     complexity: form.complexity,
-    estimatedHours: form.estimatedHours.trim() ? Number(form.estimatedHours) : null,
     affectedTables: form.affectedTables,
     impactReports: form.impactReports,
     impactInterfaces: form.impactInterfaces,
@@ -59,10 +55,7 @@ export default function ImpactAnalysisTab({ cr }: { cr: ChangeRequest }) {
       }>
         <Field label="Affected Module"><EntitySelect source="module" value={form.affectedModule} onChange={(v) => set({ affectedModule: v })} /></Field>
         <Field label="Complexity"><OptionSelect listKey="complexity" value={form.complexity} onChange={(v) => set({ complexity: v })} /></Field>
-        <Field label="Estimated Hours">
-          <Input type="number" min="0" step="0.5" value={form.estimatedHours} onChange={(e) => set({ estimatedHours: e.target.value })} />
-        </Field>
-        <div className="hidden sm:block" />
+        {/* Estimated hours moved to the Implementation stage (client request). */}
         {area('Affected Tables', 'affectedTables')}
         {area('Reports', 'impactReports')}
         {area('Interfaces', 'impactInterfaces')}

@@ -42,6 +42,9 @@ interface CR {
   functionalAgentName?: string | null;
   fsdComments?: string | null;
   commercialAmount?: string | number | null;
+  customerReview?: string | null;
+  customerReviewAt?: string | null;
+  reviewAcknowledgedAt?: string | null;
   crStartDate?: string | null;
   crEndDate?: string | null;
   estimatedHours?: string | number | null;
@@ -98,7 +101,7 @@ const STAGE_TEXT: Record<string, string> = {
   Implementation: 'Your provider is building the change.',
   UAT: 'The change is being tested — your provider may ask you to try it.',
   Release: 'The change is being released to your live system.',
-  Review: 'The change is live and being reviewed.',
+  Review: 'The change is live — please write your review of it.',
   Close: 'This change request is closed.',
 };
 
@@ -109,6 +112,48 @@ const STAGE_APPROVALS: Record<string, string[]> = {
   // The commercial amount is asked at CAB Evaluation (client request).
   'CAB Evaluation': ['QUOTE'],
 };
+
+/**
+ * The Review stage is theirs (client request): they write the review here, and
+ * may rewrite it until their provider acknowledges it — which closes the change.
+ */
+function ReviewBox({ cr, current }: { cr: CR; current: boolean }) {
+  const qc = useQueryClient();
+  const { fmtDateTime } = useDateFormat();
+  const [notes, setNotes] = useState(cr.customerReview ?? '');
+  const open = current && !cr.reviewAcknowledgedAt;
+  const submit = useMutation({
+    mutationFn: () => api.post(`/api/my-change-requests/${cr.id}/review`, { notes: notes.trim() }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['my-change-requests'] });
+      toast.success(cr.customerReview ? 'Review updated' : 'Review sent to your provider');
+    },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not send your review'),
+  });
+  if (!open) {
+    return cr.customerReview ? (
+      <div className="space-y-1">
+        <div className="text-xs text-muted-foreground">Your review</div>
+        <p className="whitespace-pre-wrap text-sm">{cr.customerReview}</p>
+        {cr.reviewAcknowledgedAt && <p className="text-xs text-muted-foreground">Acknowledged {fmtDateTime(cr.reviewAcknowledgedAt)}</p>}
+      </div>
+    ) : null;
+  }
+  return (
+    <div className="space-y-2">
+      <label className="text-sm font-medium">Your review <span className="text-destructive">*</span></label>
+      <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="How did the change work out for you?" />
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">
+          {cr.customerReviewAt ? `Sent ${fmtDateTime(cr.customerReviewAt)} — waiting for your provider to acknowledge it.` : 'Your provider closes the change request once they acknowledge it.'}
+        </span>
+        <Button size="sm" disabled={!notes.trim() || notes.trim() === (cr.customerReview ?? '').trim() || submit.isPending} onClick={() => submit.mutate()}>
+          {submit.isPending ? 'Sending…' : cr.customerReview ? 'Update review' : 'Submit review'}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * The customer's twin of the provider's stage panel: the open stage's name and
@@ -143,11 +188,17 @@ function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
               </p>
             )}
             {/* Once the stage is behind them, the decisions say what happened. */}
-            {relation === 'current' && approvals.length === 0 && !(stage === 'Submission' && cr.billing) && (
+            {relation === 'current' && approvals.length === 0 && !(stage === 'Submission' && cr.billing) && stage !== 'Review' && stage !== 'Close' && (
               <p className="text-sm text-muted-foreground">{STAGE_TEXT[stage]}</p>
             )}
             {relation === 'done' && approvals.length === 0 && !(stage === 'Submission' && cr.billing) && (
               <p className="text-sm text-muted-foreground">This stage is complete.</p>
+            )}
+            {stage === 'Review' && <ReviewBox cr={cr} current={relation === 'current'} />}
+            {stage === 'Close' && relation === 'current' && (
+              <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+                {cr.crNumber} {cr.title} has been closed successfully
+              </p>
             )}
             {stage === 'Planning' && <FsdDocs crId={cr.id} />}
             {stage === 'Implementation' && (cr.crStartDate || cr.crEndDate || cr.estimatedHours != null) && (

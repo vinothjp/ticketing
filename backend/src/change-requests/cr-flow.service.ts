@@ -28,6 +28,19 @@ const KIND_LABEL: Record<ApprovalKind, string> = {
  * Plus the CR's chat and its implementation tasks. Every notice goes through
  * the Email Configuration (`CrNotifyService`).
  */
+/**
+ * A parent task's status, read off its children (the Projects WBS rule, client
+ * request). Cancelled children don't count; all of them cancelled → Cancelled;
+ * all the rest Completed → Completed; none started → Open; else In progress.
+ */
+export const crTaskRollup = (children: string[]) => {
+  const live = children.filter((s) => s !== 'CANCELLED');
+  if (!live.length) return 'CANCELLED';
+  if (live.every((s) => s === 'DONE')) return 'DONE';
+  if (live.every((s) => s === 'OPEN')) return 'OPEN';
+  return 'IN_PROGRESS';
+};
+
 @Injectable()
 export class CrFlowService {
   constructor(
@@ -368,6 +381,54 @@ export class CrFlowService {
     return { ok: true };
   }
 
+  // ---- Review (the customer's) and Close -----------------------------------
+
+  /**
+   * The customer writes the Review stage (client request) — while the change
+   * sits at Review and until the provider acknowledges it; they may rewrite it
+   * until then.
+   */
+  async customerReview(id: string, dto: { notes: string }, actor: CustomerActor) {
+    const cr = await this.prisma.changeRequest.findFirst({
+      where: { id, clientId: actor.clientId, customerCompanyId: actor.customerCompanyId },
+      select: { stage: true, customerReview: true, reviewAcknowledgedAt: true },
+    });
+    if (!cr) throw new NotFoundException('Change request not found');
+    if (cr.stage !== 'Review') throw new BadRequestException('The review is written at the Review stage');
+    if (cr.reviewAcknowledgedAt) throw new BadRequestException('Your review has already been acknowledged');
+    const notes = dto.notes?.trim();
+    if (!notes) throw new BadRequestException('Write your review first');
+    const who = await this.nameOf(actor.id);
+    await this.prisma.changeRequest.update({
+      where: { id },
+      data: { customerReview: notes, customerReviewAt: new Date(), customerReviewByName: who },
+    });
+    await logCrActivity(this.prisma, {
+      clientId: actor.clientId, changeRequestId: id, actorUserId: actor.id, type: 'CUSTOMER_REVIEWED',
+      summary: cr.customerReview ? 'Review updated' : 'Review submitted',
+    });
+    return { ok: true };
+  }
+
+  /**
+   * An Admin or the functional agent acknowledges the customer's review, which
+   * closes the change (client request) — the only way out of Review.
+   */
+  async acknowledgeReview(id: string, clientId: string, actor: Actor) {
+    const cr = await this.crs.findOne(id, clientId);
+    if (cr.stage !== 'Review') throw new BadRequestException('Only a change at the Review stage can be acknowledged');
+    if (!cr.customerReview?.trim()) throw new BadRequestException('The customer has not written their review yet');
+    await this.prisma.changeRequest.update({
+      where: { id },
+      data: { stage: 'Close', reviewAcknowledgedAt: new Date(), reviewAcknowledgedById: actor.id, updatedBy: actor.id },
+    });
+    await logCrActivity(this.prisma, {
+      clientId, changeRequestId: id, actorUserId: actor.id, type: 'STAGE_CHANGED',
+      summary: 'Review acknowledged — change request closed', meta: { from: 'Review', to: 'Close' },
+    });
+    return this.crs.findOne(id, clientId, actor);
+  }
+
   // ---- Chat ------------------------------------------------------------------
 
   listMessages(id: string) {
@@ -409,7 +470,9 @@ export class CrFlowService {
   }
 
   async listTasks(id: string) {
-    return this.withNames(await this.prisma.changeRequestTask.findMany({ where: { changeRequestId: id }, orderBy: { taskNumber: 'asc' } }));
+    return this.withNames(await this.prisma.changeRequestTask.findMany({
+      where: { changeRequestId: id }, orderBy: [{ sortOrder: 'asc' }, { taskNumber: 'asc' }],
+    }));
   }
 
   private async assertAssignee(clientId: string, userId?: string | null) {
@@ -419,20 +482,72 @@ export class CrFlowService {
     return u.id;
   }
 
+  /**
+   * Re-derive `parentId`'s status from its children, then walk up (the Projects
+   * WBS rule, client request). Cancelled children are ignored; a parent whose
+   * children are all cancelled is cancelled too. Stops at the first ancestor
+   * that doesn't change. A task left with no children keeps its last status.
+   */
+  private async syncTaskAncestors(parentId: string | null) {
+    let id = parentId;
+    const seen = new Set<string>();
+    while (id && !seen.has(id)) {
+      seen.add(id);
+      const [node, children] = await Promise.all([
+        this.prisma.changeRequestTask.findUnique({ where: { id }, select: { status: true, parentTaskId: true } }),
+        this.prisma.changeRequestTask.findMany({ where: { parentTaskId: id }, select: { status: true } }),
+      ]);
+      if (!node || !children.length) return;
+      const status = crTaskRollup(children.map((c) => c.status));
+      if (status === node.status) return;
+      await this.prisma.changeRequestTask.update({ where: { id }, data: { status } });
+      id = node.parentTaskId;
+    }
+  }
+
+  /** Move a task up or down among its siblings — the Admin's or the functional agent's. */
+  async moveTask(id: string, taskId: string, direction: 'up' | 'down', clientId: string, actor: Actor) {
+    const cr = await this.crs.findOne(id, clientId);
+    if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can reorder tasks');
+    const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id }, select: { parentTaskId: true } });
+    if (!task) throw new NotFoundException('Task not found');
+    const siblings = await this.prisma.changeRequestTask.findMany({
+      where: { changeRequestId: id, parentTaskId: task.parentTaskId },
+      select: { id: true }, orderBy: [{ sortOrder: 'asc' }, { taskNumber: 'asc' }],
+    });
+    const order = siblings.map((x) => x.id);
+    const idx = order.indexOf(taskId);
+    const swap = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swap < 0 || swap >= order.length) return { ok: true };
+    [order[idx], order[swap]] = [order[swap], order[idx]];
+    // Renumber the whole sibling group, so ties left by older rows can't stick.
+    await this.prisma.$transaction(order.map((tid, i) => this.prisma.changeRequestTask.update({ where: { id: tid }, data: { sortOrder: i + 1 } })));
+    return { ok: true };
+  }
+
   async createTask(id: string, dto: CreateCrTaskDto, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can add tasks');
     const assignee = await this.assertAssignee(clientId, dto.assigneeUserId);
+    // A sub-task hangs off a task of the same CR.
+    const parentTaskId = dto.parentTaskId || null;
+    if (parentTaskId && !(await this.prisma.changeRequestTask.findFirst({ where: { id: parentTaskId, changeRequestId: id }, select: { id: true } }))) {
+      throw new BadRequestException('The parent task is not on this change request');
+    }
     const task = await this.prisma.$transaction(async (tx) => {
       const last = await tx.changeRequestTask.aggregate({ where: { changeRequestId: id }, _max: { taskNumber: true } });
+      const lastSibling = await tx.changeRequestTask.aggregate({ where: { changeRequestId: id, parentTaskId }, _max: { sortOrder: true } });
       return tx.changeRequestTask.create({
         data: {
           clientId, changeRequestId: id, taskNumber: (last._max.taskNumber ?? 0) + 1,
+          parentTaskId, sortOrder: (lastSibling._max.sortOrder ?? 0) + 1,
           title: dto.title.trim(), description: dto.description?.trim() || null,
           assigneeUserId: assignee, dueDate: dto.dueDate ? new Date(dto.dueDate) : null, createdBy: actor.id,
         },
       });
     });
+    // Its parent gains a child: the parent's status is now read off its children.
+    await this.syncTaskAncestors(parentTaskId);
     // The email needs the assignee's address — resolve it once here.
     if (task.assigneeUserId) {
       const u = await this.prisma.user.findUnique({ where: { id: task.assigneeUserId }, select: { id: true, email: true, name: true, username: true } });
@@ -460,10 +575,16 @@ export class CrFlowService {
     if (assigneeOnly && dto.status === 'CANCELLED') {
       throw new ForbiddenException('Only the functional agent or an Admin can cancel a task');
     }
+    // A task with sub-tasks takes its status from them (the WBS rule) — a re-pick
+    // of the current value is a no-op, any real change is refused.
+    const statusMoves = dto.status !== undefined && dto.status !== task.status;
+    if (statusMoves && (await this.prisma.changeRequestTask.count({ where: { parentTaskId: taskId } })) > 0) {
+      throw new BadRequestException('A task with sub-tasks takes its status from them — change the sub-tasks instead');
+    }
     const data: Prisma.ChangeRequestTaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title.trim();
     if (dto.description !== undefined) data.description = dto.description?.trim() || null;
-    if (dto.status !== undefined) data.status = dto.status;
+    if (statusMoves) data.status = dto.status;
     if (dto.dueDate !== undefined) data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
     let newAssignee: string | null | undefined;
     if (dto.assigneeUserId !== undefined) {
@@ -471,6 +592,7 @@ export class CrFlowService {
       data.assigneeUserId = newAssignee;
     }
     const updated = await this.prisma.changeRequestTask.update({ where: { id: taskId }, data });
+    if (statusMoves) await this.syncTaskAncestors(task.parentTaskId);
     if (newAssignee && newAssignee !== task.assigneeUserId) {
       const u = await this.prisma.user.findUnique({ where: { id: newAssignee }, select: { id: true, email: true, name: true, username: true } });
       if (u && u.id !== actor.id) {
@@ -486,9 +608,14 @@ export class CrFlowService {
   async removeTask(id: string, taskId: string, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can delete tasks');
-    const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id }, select: { id: true } });
+    const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id }, select: { id: true, parentTaskId: true } });
     if (!task) throw new NotFoundException('Task not found');
-    await this.prisma.changeRequestTask.delete({ where: { id: taskId } });
+    // Its sub-tasks move up a level, to where it stood (the WBS rule).
+    await this.prisma.$transaction([
+      this.prisma.changeRequestTask.updateMany({ where: { parentTaskId: taskId }, data: { parentTaskId: task.parentTaskId } }),
+      this.prisma.changeRequestTask.delete({ where: { id: taskId } }),
+    ]);
+    await this.syncTaskAncestors(task.parentTaskId);
     return { ok: true };
   }
 }

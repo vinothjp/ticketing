@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Check, Lock } from 'lucide-react';
+import { useDateFormat } from '@/lib/dateFormat';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,8 +28,8 @@ const STAGE_HINTS: Record<string, string> = {
   Implementation: 'The work itself, as tasks — added by the functional agent or an Admin.',
   UAT: 'Record testing — who tested, the status, who performed UAT, any retest and the approval.',
   Release: 'Record how and when the change was released to production.',
-  Review: 'Review the change after release and note what was learned.',
-  Close: 'The final stage — add any closing notes. A closed change cannot move further.',
+  Review: 'The customer writes their review of the change. Acknowledging it closes the change request.',
+  Close: 'The change request is closed. A closed change cannot move further.',
 };
 
 // Only the fields a stage owns live here — the change's own content sits in the
@@ -92,6 +93,7 @@ const DATE_KEYS: FormKey[] = ['crStartDate', 'crEndDate', 'developmentStartDate'
 export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: string }) {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const { fmtDateTime } = useDateFormat();
   const [form, setForm] = useState(() => seed(cr));
   const [note, setNote] = useState((cr.stageNotes ?? {})[stage] ?? '');
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
@@ -145,7 +147,17 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not complete the stage'),
   });
 
-  const busy = save.isPending || done.isPending;
+  // Review is the customer's (client request): its one action is Acknowledge,
+  // which closes the change once they have written their review.
+  const acknowledge = useMutation({
+    mutationFn: () => api.post(`/api/change-requests/${cr.id}/review/acknowledge`),
+    onSuccess: () => { invalidate(); toast.success(`${cr.crNumber} ${cr.title} has been closed successfully`); },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not acknowledge the review'),
+  });
+  const atReview = stage === 'Review' && relation === 'current';
+  const reviewWritten = !!cr.customerReview?.trim();
+
+  const busy = save.isPending || done.isPending || acknowledge.isPending;
   const relationBadge = useMemo(() => {
     if (relation === 'done') return <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Completed</span>;
     if (relation === 'current') return <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground">Current stage</span>;
@@ -163,7 +175,13 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           {STAGE_HINTS[stage] && <InfoTip hint={STAGE_HINTS[stage]} label={`About the ${stage} stage`} />}
           {relationBadge}
         </div>
-        {!readOnly && (canAdvance ? (
+        {!readOnly && atReview ? (
+          <Button size="sm" disabled={busy || !reviewWritten}
+            title={reviewWritten ? "Acknowledge the customer's review and close the change request" : 'Waiting for the customer to write their review'}
+            onClick={() => acknowledge.mutate()}>
+            <Check className="mr-1 h-3.5 w-3.5" />Acknowledge
+          </Button>
+        ) : !readOnly && (canAdvance ? (
           <Button size="sm" disabled={busy} title={hideCab && nextStage === CAB_STAGE ? 'Save this stage and complete it' : `Save this stage and move the change to ${nextStage}`} onClick={() => done.mutate()}>
             <Check className="mr-1 h-3.5 w-3.5" />{moveLabel}
           </Button>
@@ -181,6 +199,30 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
             This stage becomes active once the previous stage is completed. You can view it, but not edit or complete it yet.
           </p>
+        )}
+
+        {/* Closed: the one line that says so (client request). */}
+        {stage === 'Close' && cr.stage === 'Close' && (
+          <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+            {cr.crNumber} {cr.title} has been closed successfully
+          </p>
+        )}
+
+        {/* Review: written by the customer, read here. */}
+        {stage === 'Review' && (
+          reviewWritten ? (
+            <Field label="Customer's review">
+              <p className="whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-sm">{cr.customerReview}</p>
+              <p className="text-xs text-muted-foreground">
+                {cr.customerReviewByName ? `${cr.customerReviewByName} · ` : ''}{cr.customerReviewAt ? fmtDateTime(cr.customerReviewAt) : ''}
+                {cr.reviewAcknowledgedAt ? ` · acknowledged ${fmtDateTime(cr.reviewAcknowledgedAt)}` : ''}
+              </p>
+            </Field>
+          ) : relation !== 'future' && (
+            <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              Waiting for the customer to write their review. Acknowledge it to close the change request.
+            </p>
+          )
         )}
 
         {stage === 'Submission' && <ReviewSection cr={cr} />}
@@ -250,7 +292,8 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
             </>
           )}
 
-          <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>
+          {/* Review's notes are the customer's own review, shown above. */}
+          {stage !== 'Review' && <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>}
         </fieldset>
 
         {/* The UAT sign-off document belongs to the UAT stage, so it travelled

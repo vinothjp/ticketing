@@ -5,7 +5,7 @@ import { CrAttachmentsService, CUSTOMER_ATTACHMENT_TYPES } from './cr-attachment
 import { CR_UPLOAD } from './cr-upload';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrOptionsService } from './cr-options.service';
-import { CreateCustomerChangeRequestDto, CrApprovalDecisionDto, CrRejectDto } from './dto/change-request.dto';
+import { CreateCustomerChangeRequestDto, CrApprovalDecisionDto, CrRejectDto, CustomerReviewDto } from './dto/change-request.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { CustomerAdminGuard } from '../auth/customer-admin.guard';
@@ -64,6 +64,12 @@ export class MyChangeRequestsController {
   @Post(':id/reject')
   reject(@Param('id') id: string, @Body() dto: CrRejectDto, @Request() req: AuthedRequest) {
     return this.crs.customerReject(id, dto, req.user);
+  }
+
+  // The Review stage is theirs: they write the review (client request).
+  @Post(':id/review')
+  review(@Param('id') id: string, @Body() dto: CustomerReviewDto, @Request() req: AuthedRequest) {
+    return this.flow.customerReview(id, dto, req.user);
   }
 
   // The commercial flow: the customer's decision on a charge / FSD / quote asked of them.

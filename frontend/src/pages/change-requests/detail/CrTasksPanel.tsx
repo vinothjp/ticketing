@@ -1,8 +1,9 @@
-import { useState, type ReactNode, type SyntheticEvent } from 'react';
+import { useMemo, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  AlignLeft, AtSign, Calendar, CircleDot, Hash, Pencil, Plus, Trash2, type LucideIcon,
+  AlignLeft, ArrowDown, ArrowUp, AtSign, Calendar, ChevronDown, ChevronRight, CircleDot, ListTree, Pencil, Plus, Trash2,
+  type LucideIcon,
 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useAuth } from '../../../context/AuthContext';
@@ -27,6 +28,8 @@ interface CrTask {
   assigneeUserId?: string | null;
   assigneeName?: string | null;
   dueDate?: string | null;
+  parentTaskId?: string | null;
+  sortOrder?: number;
 }
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
 
@@ -44,15 +47,44 @@ const statusPill = (s: string) =>
   : s === 'IN_PROGRESS' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
   : s === 'CANCELLED' ? 'bg-muted text-muted-foreground line-through'
   : 'bg-muted text-foreground';
-const code = (n: number) => `T-${String(n).padStart(3, '0')}`;
-const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
-const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN' };
+type Row = { task: CrTask; depth: number; wbs: string; hasChildren: boolean; first: boolean; last: boolean };
 
 /**
- * The Implementation stage's tasks — the ticket Tasks grid's design (Task ID ·
- * task · status · assignee · due, Edit / Delete, Add task at the foot). The
- * functional agent and Admins add and edit; an assignee moves their own task's status.
+ * The tasks as a WBS tree, flattened in pre-order (1, 1.1, 1.1.1, 1.2, 2 …) —
+ * the Projects WBS numbering. Siblings sort by sortOrder, then task number; a
+ * task whose parent is gone is treated as top-level.
+ */
+function wbsRows(tasks: CrTask[]): Row[] {
+  const ids = new Set(tasks.map((t) => t.id));
+  const kids = new Map<string | null, CrTask[]>();
+  for (const t of tasks) {
+    const p = t.parentTaskId && ids.has(t.parentTaskId) ? t.parentTaskId : null;
+    if (!kids.has(p)) kids.set(p, []);
+    kids.get(p)!.push(t);
+  }
+  const out: Row[] = [];
+  const walk = (parent: string | null, depth: number, prefix: string) => {
+    const list = (kids.get(parent) ?? []).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.taskNumber - b.taskNumber);
+    list.forEach((t, i) => {
+      const wbs = prefix ? `${prefix}.${i + 1}` : String(i + 1);
+      out.push({ task: t, depth, wbs, hasChildren: (kids.get(t.id)?.length ?? 0) > 0, first: i === 0, last: i === list.length - 1 });
+      walk(t.id, depth + 1, wbs);
+    });
+  };
+  walk(null, 0, '');
+  return out;
+}
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN', parentTaskId: '' };
+
+/**
+ * The Implementation stage's tasks as a WBS tree (client request — the Projects
+ * WBS rules): WBS · task · assignee · due · status, with expand / collapse and
+ * ↑ ↓ + ✎ 🗑 per row. A parent's status is derived from its sub-tasks (never
+ * set by hand). The functional agent and Admins add, edit, reorder and delete;
+ * an assignee moves their own task's status.
  */
 export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeRequest; readOnly?: boolean }) {
   const qc = useQueryClient();
@@ -61,6 +93,7 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
   const { confirm, ConfirmDialog } = useConfirm();
   const [editing, setEditing] = useState<CrTask | 'new' | null>(null);
   const [form, setForm] = useState(blank);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const key = ['cr-tasks', cr.id];
 
   const isAdmin = !!user?.roles.includes('Admin');
@@ -75,6 +108,15 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
     queryFn: async () => (await api.get('/api/users')).data,
     enabled: manager,
   });
+  const rows = useMemo(() => wbsRows(tasks), [tasks]);
+  const rowOf = useMemo(() => new Map(rows.map((r) => [r.task.id, r])), [rows]);
+  // A row is shown unless one of its ancestors is collapsed.
+  const visible = rows.filter((r) => {
+    let p = r.task.parentTaskId;
+    while (p) { if (collapsed.has(p)) return false; p = rowOf.get(p)?.task.parentTaskId ?? null; }
+    return true;
+  });
+  const toggle = (id: string) => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const staffOptions = staff.filter((u) => u.isActive !== false).map((u) => ({ value: u.id, label: u.name?.trim() || u.username }));
 
   const invalidate = () => qc.invalidateQueries({ queryKey: key });
@@ -88,8 +130,10 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
         assigneeUserId: form.assigneeUserId || null,
         dueDate: form.dueDate || null,
       };
-      if (editing === 'new') return api.post(`/api/change-requests/${cr.id}/tasks`, payload);
-      return api.patch(`/api/change-requests/${cr.id}/tasks/${(editing as CrTask).id}`, { ...payload, status: form.status });
+      if (editing === 'new') return api.post(`/api/change-requests/${cr.id}/tasks`, { ...payload, parentTaskId: form.parentTaskId || null });
+      // A parent's status is derived — never sent from here.
+      const t = editing as CrTask;
+      return api.patch(`/api/change-requests/${cr.id}/tasks/${t.id}`, rowOf.get(t.id)?.hasChildren ? payload : { ...payload, status: form.status });
     },
     onSuccess: () => { invalidate(); setEditing(null); toast.success(editing === 'new' ? 'Task added' : 'Task saved'); },
     onError: err,
@@ -99,68 +143,72 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
     onSuccess: invalidate,
     onError: err,
   });
+  const move = useMutation({
+    mutationFn: (v: { id: string; direction: 'up' | 'down' }) => api.post(`/api/change-requests/${cr.id}/tasks/${v.id}/move`, { direction: v.direction }),
+    onSuccess: invalidate,
+    onError: err,
+  });
   const remove = useMutation({
     mutationFn: (id: string) => api.delete(`/api/change-requests/${cr.id}/tasks/${id}`),
     onSuccess: () => { invalidate(); toast.success('Task deleted'); },
     onError: err,
   });
 
-  const open = (t: CrTask | 'new') => {
-    setForm(t === 'new' ? blank : {
+  const open = (t: CrTask | 'new', parentTaskId = '') => {
+    setForm(t === 'new' ? { ...blank, parentTaskId } : {
       title: t.title, description: t.description ?? '', assigneeUserId: t.assigneeUserId ?? '',
-      dueDate: dateVal(t.dueDate), status: t.status,
+      dueDate: dateVal(t.dueDate), status: t.status, parentTaskId: t.parentTaskId ?? '',
     });
     setEditing(t);
   };
-  const confirmRemove = async (t: CrTask) => {
-    if (await confirm({ title: `Delete ${code(t.taskNumber)}?`, description: t.title, confirmText: 'Delete', destructive: true })) remove.mutate(t.id);
+  const confirmRemove = async (r: Row) => {
+    if (await confirm({
+      title: `Delete ${r.wbs} ${r.task.title}?`,
+      description: r.hasChildren ? 'Its sub-tasks move up a level, to where it stands.' : r.task.title,
+      confirmText: 'Delete', destructive: true,
+    })) remove.mutate(r.task.id);
   };
   const stop = { onClick: (e: SyntheticEvent) => e.stopPropagation(), onKeyDown: (e: SyntheticEvent) => e.stopPropagation() };
-  const mayMove = (t: CrTask) => !readOnly && (manager || t.assigneeUserId === user?.id);
+  const mayMove = (r: Row) => !readOnly && !r.hasChildren && (manager || r.task.assigneeUserId === user?.id);
+  const editingRow = editing && editing !== 'new' ? rowOf.get(editing.id) : undefined;
+  const parentRow = form.parentTaskId ? rowOf.get(form.parentTaskId) : undefined;
 
   return (
     <div className="space-y-2">
       {/* Scrolls sideways when the column is narrower than the grid. */}
       <div className="overflow-x-auto rounded-lg border">
-        <Table className="min-w-[36rem]">
+        <Table className="min-w-[44rem]">
           <TableHeader>
             <TableRow className="bg-muted/50 hover:bg-muted/50">
-              <TableHead className="border-r"><HeadLabel icon={Hash}>Task ID</HeadLabel></TableHead>
+              <TableHead className="border-r"><HeadLabel icon={ListTree}>WBS</HeadLabel></TableHead>
               <TableHead className="w-full border-r"><HeadLabel icon={AlignLeft}>Task</HeadLabel></TableHead>
-              <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={AtSign}>Assignee</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={Calendar}>Due</HeadLabel></TableHead>
+              <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
               <TableHead className="w-px" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {tasks.length === 0 ? (
+            {rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={6} className="text-center text-muted-foreground">No tasks yet.</TableCell>
               </TableRow>
-            ) : tasks.map((t) => (
+            ) : visible.map((r) => {
+              const t = r.task;
+              return (
               <TableRow key={t.id} className={manager && !readOnly ? 'cursor-pointer' : undefined} onClick={() => manager && !readOnly && open(t)}>
-                <TableCell className="border-r font-mono text-xs whitespace-nowrap text-muted-foreground">{code(t.taskNumber)}</TableCell>
-                <TableCell className={`w-full min-w-40 border-r ${t.status === 'CANCELLED' ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
-                  <span className="block max-w-80 truncate" title={t.title}>{t.title}</span>
+                <TableCell className="border-r whitespace-nowrap" {...stop}>
+                  <span className="flex items-center gap-1 font-mono text-xs text-muted-foreground" style={{ paddingLeft: r.depth * 16 }}>
+                    {r.hasChildren ? (
+                      <button type="button" className="rounded p-0.5 hover:bg-muted" title={collapsed.has(t.id) ? 'Expand' : 'Collapse'} onClick={() => toggle(t.id)}>
+                        {collapsed.has(t.id) ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                      </button>
+                    ) : <span className="inline-block w-[18px]" />}
+                    {r.wbs}
+                  </span>
                 </TableCell>
-                <TableCell className="border-r" {...stop}>
-                  <Select
-                    value={t.status}
-                    disabled={!mayMove(t)}
-                    onValueChange={(v) => { if (v && v !== t.status) setStatus.mutate({ id: t.id, status: v }); }}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-auto gap-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 disabled:opacity-100 [&>svg]:opacity-0 [&>svg]:transition-opacity hover:[&>svg]:opacity-60 data-[state=open]:[&>svg]:opacity-60"
-                    >
-                      <span className={`rounded px-1.5 py-0.5 text-xs font-bold whitespace-nowrap uppercase ${statusPill(t.status)}`}>{statusLabel(t.status)}</span>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {/* Cancelling is the functional agent's or an Admin's; the assignee moves it up to Completed. */}
-                      {STATUSES.filter((s) => manager || s.value !== 'CANCELLED').map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                <TableCell className={`w-full min-w-40 border-r ${t.status === 'CANCELLED' ? 'text-muted-foreground line-through' : 'text-foreground'} ${r.hasChildren ? 'font-semibold' : ''}`}>
+                  <span className="block max-w-80 truncate" title={t.title}>{t.title}</span>
                 </TableCell>
                 <TableCell className="border-r whitespace-nowrap">
                   {t.assigneeName ? (
@@ -168,23 +216,50 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
                       <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">{initials(t.assigneeName)}</span>
                       <span className="max-w-28 truncate text-foreground">{t.assigneeName}</span>
                     </span>
-                  ) : <span className="text-muted-foreground">Unassigned</span>}
+                  ) : <span className="text-muted-foreground">—</span>}
                 </TableCell>
                 <TableCell className="border-r whitespace-nowrap">
                   {t.dueDate ? <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">{fmtDate(t.dueDate)}</span> : <span className="text-muted-foreground">—</span>}
                 </TableCell>
+                <TableCell className="border-r" {...stop}>
+                  {r.hasChildren ? (
+                    // A parent's status is read off its sub-tasks — shown, never picked.
+                    <span title="Taken from its sub-tasks" className={`rounded px-1.5 py-0.5 text-xs font-bold whitespace-nowrap uppercase ${statusPill(t.status)}`}>{statusLabel(t.status)}</span>
+                  ) : (
+                    <Select
+                      value={t.status}
+                      disabled={!mayMove(r)}
+                      onValueChange={(v) => { if (v && v !== t.status) setStatus.mutate({ id: t.id, status: v }); }}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="w-auto gap-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 disabled:opacity-100 [&>svg]:opacity-0 [&>svg]:transition-opacity hover:[&>svg]:opacity-60 data-[state=open]:[&>svg]:opacity-60"
+                      >
+                        <span className={`rounded px-1.5 py-0.5 text-xs font-bold whitespace-nowrap uppercase ${statusPill(t.status)}`}>{statusLabel(t.status)}</span>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {/* Cancelling is the functional agent's or an Admin's; the assignee moves it up to Completed. */}
+                        {STATUSES.filter((x) => manager || x.value !== 'CANCELLED').map((x) => <SelectItem key={x.value} value={x.value}>{x.label}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </TableCell>
                 <TableCell className="w-px whitespace-nowrap" {...stop}>
                   {manager && !readOnly && (
                     <div className="flex items-center justify-end">
+                      <Button size="icon" variant="ghost" className="size-8" title="Move up" disabled={r.first || move.isPending} onClick={() => move.mutate({ id: t.id, direction: 'up' })}><ArrowUp className="size-4" /></Button>
+                      <Button size="icon" variant="ghost" className="size-8" title="Move down" disabled={r.last || move.isPending} onClick={() => move.mutate({ id: t.id, direction: 'down' })}><ArrowDown className="size-4" /></Button>
+                      <Button size="icon" variant="ghost" className="size-8" title="Add sub-task" onClick={() => open('new', t.id)}><Plus className="size-4" /></Button>
                       <Button size="icon" variant="ghost" className="size-8" title="Edit task" onClick={() => open(t)}><Pencil className="size-4" /></Button>
-                      <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Delete task" onClick={() => confirmRemove(t)}>
+                      <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Delete task" onClick={() => confirmRemove(r)}>
                         <Trash2 className="size-4" />
                       </Button>
                     </div>
                   )}
                 </TableCell>
               </TableRow>
-            ))}
+              );
+            })}
             <TableRow className="hover:bg-transparent">
               <TableCell colSpan={6} className="p-0">
                 {manager && !readOnly ? (
@@ -203,7 +278,13 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
 
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>{editing === 'new' ? 'Add task' : `Edit ${code((editing as CrTask | null)?.taskNumber ?? 0)}`}</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>
+              {editing === 'new'
+                ? (parentRow ? `Add sub-task under ${parentRow.wbs} ${parentRow.task.title}` : 'Add task')
+                : `Edit ${editingRow?.wbs ?? ''} ${editingRow?.task.title ?? ''}`}
+            </DialogTitle>
+          </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Title <span className="text-destructive">*</span></label>
@@ -230,7 +311,10 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
                 <DateField value={form.dueDate} onChange={(v) => setForm((f) => ({ ...f, dueDate: v }))} />
               </div>
             </div>
-            {editing !== 'new' && (
+            {editing !== 'new' && editingRow?.hasChildren && (
+              <p className="text-xs text-muted-foreground">Status: {statusLabel(form.status)} — taken from its sub-tasks.</p>
+            )}
+            {editing !== 'new' && !editingRow?.hasChildren && (
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">Status</label>
                 <Select value={form.status} onValueChange={(v) => { if (v) setForm((f) => ({ ...f, status: v })); }}>

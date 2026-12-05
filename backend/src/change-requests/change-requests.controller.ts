@@ -11,7 +11,7 @@ import { CrAttachmentsService } from './cr-attachments.service';
 import {
   CreateChangeRequestDto, UpdateChangeRequestDto,
   CreateCrOptionDto, UpdateCrOptionDto, CrAttachmentLinkDto,
-  AdvanceStageDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto,
+  AdvanceStageDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto, MoveCrTaskDto,
 } from './dto/change-request.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
@@ -160,6 +160,14 @@ export class ChangeRequestsController {
     return this.flow.review(id, dto, req.user.clientId, req.user);
   }
 
+  // Acknowledging the customer's review closes the change — Admin or functional agent.
+  @Post(':id/review/acknowledge')
+  async acknowledgeReview(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
+    return this.flow.acknowledgeReview(id, req.user.clientId, req.user);
+  }
+
   // FSD audit grid — Admin and the functional agent only.
   @Get(':id/fsd-history')
   async fsdHistory(@Param('id') id: string, @Request() req: AuthedRequest) {
@@ -221,6 +229,12 @@ export class ChangeRequestsController {
   async updateTask(@Param('id') id: string, @Param('taskId') taskId: string, @Body() dto: UpdateCrTaskDto, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
     return this.flow.updateTask(id, taskId, dto, req.user.clientId, req.user);
+  }
+
+  @Post(':id/tasks/:taskId/move')
+  async moveTask(@Param('id') id: string, @Param('taskId') taskId: string, @Body() dto: MoveCrTaskDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.moveTask(id, taskId, dto.direction, req.user.clientId, req.user);
   }
 
   @Delete(':id/tasks/:taskId')

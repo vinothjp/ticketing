@@ -578,6 +578,10 @@ export class ChangeRequestsService {
     if (target !== current + 1) {
       throw new BadRequestException('Stages must be completed in order — you cannot skip or jump a stage');
     }
+    // Review is the customer's: it ends only when their review is acknowledged.
+    if (cr.stage === 'Review') {
+      throw new BadRequestException("Acknowledge the customer's review to close the change request");
+    }
     // Leaving Submission needs the Admin's review (Commercial / Free and the
     // functional agent); a commercial change also needs the customer to have
     // accepted the charge, leaves Planning only with the FSD approved, and

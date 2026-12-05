@@ -1861,6 +1861,13 @@ model ChangeRequest {
   // admin's approval) or INTERNAL (our own change — no customer company at all).
   changeSource         String   @default("CUSTOMER")              // CUSTOMER | INTERNAL
   stageNotes           Json?                                     // per-stage status notes, keyed by stage name
+  // The Review stage is the customer's (client request): they write the review,
+  // and an Admin or the functional agent acknowledging it closes the change.
+  customerReview         String?
+  customerReviewAt       DateTime?
+  customerReviewByName   String?
+  reviewAcknowledgedAt   DateTime?
+  reviewAcknowledgedById String?
   // The ticket this CR was registered from (a Change Request-template ticket,
   // tickets/change-request-register.ts) — null for a CR raised in this module.
   // A plain id, no FK, like the other links here.
@@ -2079,6 +2086,13 @@ model ChangeRequestTask {
   changeRequestId String
   changeRequest   ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)
   taskNumber      Int                                            // per CR, max+1, never reused
+  // WBS tree (client request — the Projects WBS rules): a sub-task names its
+  // parent; siblings order by sortOrder, then taskNumber. A parent's status is
+  // derived from its children. Deleting a parent lifts its children a level.
+  parentTaskId    String?
+  parent          ChangeRequestTask?  @relation("CrTaskTree", fields: [parentTaskId], references: [id], onDelete: SetNull)
+  subtasks        ChangeRequestTask[] @relation("CrTaskTree")
+  sortOrder       Int           @default(0)
   title           String
   description     String?
   status          String        @default("OPEN")                 // OPEN | IN_PROGRESS | DONE | CANCELLED
@@ -2090,6 +2104,7 @@ model ChangeRequestTask {
 
   @@unique([changeRequestId, taskNumber])
   @@index([assigneeUserId])
+  @@index([parentTaskId])
 }
 
 // ---------------------------------------------------------------------------

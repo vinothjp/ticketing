@@ -233,6 +233,11 @@ export interface ChangeRequest extends ChangeRequestSummary {
   cabApprovalStatus?: string | null;
   cabReason?: string | null;
   stageNotes?: Record<string, string> | null;
+  /** The Review stage is the customer's; acknowledging it closes the change. */
+  customerReview?: string | null;
+  customerReviewAt?: string | null;
+  customerReviewByName?: string | null;
+  reviewAcknowledgedAt?: string | null;
   requestedBy?: string | null;
   businessOwner?: string | null;
   functionalConsultant?: string | null;

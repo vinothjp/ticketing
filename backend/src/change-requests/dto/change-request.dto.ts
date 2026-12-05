@@ -298,9 +298,19 @@ export class CrApprovalDecisionDto {
 
 export class CreateCrTaskDto {
   @IsString() @IsNotEmpty() title!: string;
+  // A sub-task: the task it sits under (same CR).
+  @IsOptional() @IsString() parentTaskId?: string | null;
   @IsOptional() @IsString() description?: string;
   @IsOptional() @IsString() assigneeUserId?: string | null;
   @IsOptional() @IsDateString() dueDate?: string | null;
+}
+
+export class CustomerReviewDto {
+  @IsString() @IsNotEmpty() notes!: string;
+}
+
+export class MoveCrTaskDto {
+  @IsIn(['up', 'down']) direction!: 'up' | 'down';
 }
 
 export class UpdateCrTaskDto {

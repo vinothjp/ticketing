@@ -313,6 +313,8 @@ export default function TicketTaskDialog({
   // unassigned task editable by Admins alone, so nobody could even assign it.
   // The *status* — the timesheet — belongs to the task's assignee or an admin.
   const editable = !!task && canEdit(task);
+  // Completed / Cancelled: assignee and due date stay until the task is reopened (client request).
+  const finishedLock = !!task && (task.status === 'DONE' || task.status === 'CANCELLED');
   const timeOptional = !!task && !!rightsFor(task).timeOptional;
   // A technical task shows one text at a time (client request): its description
   // while it is being worked, its resolution notes once it is (being) resolved or
@@ -419,6 +421,7 @@ export default function TicketTaskDialog({
                 <label className={`text-sm font-medium ${asksForAssignee ? 'text-amber-700 dark:text-amber-400' : ''}`}>
                   Assignee
                   {asksForAssignee && <Hint text="Pick someone to start this task." />}
+                  {editable && finishedLock && <Hint text="A completed or cancelled task keeps its assignee — reopen it to change it." />}
                 </label>
                 {/* A combobox rather than a plain select: a tenant's agent list
                     runs long enough that scrolling it to find one name is the
@@ -441,7 +444,11 @@ export default function TicketTaskDialog({
               <div className="space-y-1.5">
                 <label className="flex items-center gap-1 text-sm font-medium">
                   Due date
-                  {editable && !canEditDue(task) && <Hint text="Only the technical lead can change this task's due date." />}
+                  {editable && !canEditDue(task) && (
+                    <Hint text={finishedLock
+                      ? 'A completed or cancelled task keeps its due date — reopen it to change it.'
+                      : "Only the technical lead can change this task's due date."} />
+                  )}
                 </label>
                 <Input
                   type="date"

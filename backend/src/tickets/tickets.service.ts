@@ -23,7 +23,7 @@ import { TICKET_COLUMNS, type TicketSheetRow } from './ticket-sheet';
 import {
   FREE_STATUS_LABELS, issueTypeLabel, offeredIssueTypes, pickLeastLoaded, routingIssueType, type AgentPicker,
 } from './auto-assign';
-import { formatTenantStamp, renderTicketEmail, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
+import { formatTenantStamp, renderTicketEmail, ticketSubject, TICKET_STATUS, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
 import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
 import { logCrActivity } from '../change-requests/cr-activity';
@@ -88,7 +88,7 @@ function isEmpty(value: unknown) {
 /** The authenticated user viewing/acting on tickets. Admins see all; others only their assigned tickets. */
 export type TicketViewer = { id: string; roles: string[]; customerCompanyId?: string | null };
 /** The coordinates a worklog's hours are charged against: the ticket's customer + product. */
-type WorklogTicket = { id: string; customerCompanyId: string | null; productId: string | null };
+type WorklogTicket = { id: string; customerCompanyId: string | null; productId: string | null; chargeByEstimate: boolean };
 /** An agent on either side of a reassignment. */
 /** `phone` feeds the contact lines of the reassignment email's agent rows (`agentContact`). */
 type Agent = { id: string; username: string; name?: string | null; email: string | null; phone?: string | null };
@@ -546,7 +546,7 @@ export class TicketsService {
         clientId,
         ticket,
         [{ email: me?.email || ticket.requestorEmail, username: me?.username, name: me?.name }],
-        `${ticket.ticketNumber} - Created`,
+        'Created',
         {
           ...MAIL.created('Your support request has been successfully registered in our service desk.'),
           intro: 'Your support request has been successfully registered in our service desk.\n' +
@@ -683,7 +683,7 @@ export class TicketsService {
     const n = ticket.ticketNumber;
     const label = `${n} — ${ticket.subject}`;
     const forStaff: EventMail = {
-      subject: `${n} - Created`,
+      subject: 'Created',
       content: {
         intro: 'A new support ticket has been raised.',
         fields: ['number', 'subject', 'requestedBy', 'client', 'department', 'category', 'priority', 'assignedTeam', 'dueDate'],
@@ -696,7 +696,7 @@ export class TicketsService {
       actorId,
       skipRoles: [...(opts.skipRoles ?? []), ...(route?.unassigned ? (['PROJECT_MANAGER'] as const) : [])],
       mail: {
-        client: { subject: `${n} - Created`, content: MAIL.created(opts.lead) },
+        client: { subject: 'Created', content: MAIL.created(opts.lead) },
         agent: forStaff,
         staff: forStaff,
       },
@@ -753,15 +753,15 @@ export class TicketsService {
         ticket, actorId,
         people: { ASSIGNED_AGENT: asPeople(incoming), NEW_ASSIGNED_AGENT: asPeople(incoming) },
         mail: {
-          agent: { subject: `${n} Assigned`, content: MAIL.assigned() },
+          agent: { subject: 'Assigned', content: MAIL.assigned() },
           staff: {
-            subject: `[Ticket Assigned] - ${n} assigned to ${to}`,
+            subject: 'Assigned',
             content: {
               intro: `The following support ticket has been assigned to ${to}.`,
               fields: ['number', 'subject', 'requestedBy', 'client', 'priority', 'status', 'assignedAgent', 'assignedTeam', 'dueDate'],
             },
           },
-          client: { subject: `[Ticket Accepted] - ${n}`, content: MAIL.accepted() },
+          client: { subject: 'Accepted', content: MAIL.accepted() },
         },
         bell: {
           agent: toAgent,
@@ -773,7 +773,7 @@ export class TicketsService {
       await this.fireEvent(clientId, 'TICKET_ACCEPTED', {
         ticket, actorId,
         people: { ASSIGNED_AGENT: asPeople(incoming), NEW_ASSIGNED_AGENT: asPeople(incoming) },
-        mail: { client: { subject: `[Ticket Accepted] - ${n}`, content: MAIL.accepted() } },
+        mail: { client: { subject: 'Accepted', content: MAIL.accepted() } },
         bell: { client: { type: 'TICKET_ACCEPTED', title: 'Ticket accepted', body: `${label} has been assigned to ${to}.` } },
         detail: `assigned to ${to}`,
       });
@@ -786,7 +786,7 @@ export class TicketsService {
       : `${label} is no longer assigned to anyone.`;
     // The email's Previous / New Assigned Agent rows carry each agent's mobile
     // and email too, like every Assigned Agent row.
-    const toNew: EventMail = { subject: `[Ticket Reassigned] – ${n} assigned to you`, content: MAIL.reassigned(agentContact(previous), agentContact(incoming)) };
+    const toNew: EventMail = { subject: 'Reassigned', content: MAIL.reassigned(agentContact(previous), agentContact(incoming)) };
     await this.fireEvent(clientId, 'TICKET_REASSIGNED', {
       ticket, actorId,
       people: {
@@ -798,7 +798,7 @@ export class TicketsService {
         NEW_ASSIGNED_AGENT: toNew,
         ASSIGNED_AGENT: toNew,
         PREVIOUS_AGENT: {
-          subject: `[Ticket Reassigned] - ${n}`,
+          subject: 'Reassigned',
           content: {
             intro: incoming.length
               ? `The following support ticket has been handed over from you to ${to}.`
@@ -807,7 +807,7 @@ export class TicketsService {
           },
         },
         client: {
-          subject: `[Ticket Reassigned] - ${n}`,
+          subject: 'Reassigned',
           content: incoming.length
             ? {
                 ...MAIL.accepted(),
@@ -822,7 +822,7 @@ export class TicketsService {
               },
         },
         staff: {
-          subject: incoming.length ? `[Ticket Reassigned] - ${n} assigned to ${to}` : `[Ticket Unassigned] - ${n}`,
+          subject: incoming.length ? 'Reassigned' : 'Unassigned',
           content: {
             intro: incoming.length
               ? `The following support ticket has been reassigned from ${from} to ${to}.`
@@ -887,7 +887,7 @@ export class TicketsService {
         clientId,
         ticket,
         admins,
-        `[Approval Required] - ${ticket.ticketNumber}`,
+        'Approval Required',
         {
           intro: `${who} has raised the following ${templateName}${forWhom}, which requires your approval.${forwarded}\n` +
             'No agent can be assigned and no work can begin on it until it is approved.',
@@ -940,7 +940,7 @@ export class TicketsService {
           clientId,
           ticket,
           companyAdmins,
-          `[Approval Required] - ${ticket.ticketNumber}`,
+          'Approval Required',
           {
             intro: `${who} has raised the following ${templateName}, which requires your approval.\n` +
               'It will be sent to your service provider only once you approve it.',
@@ -1067,7 +1067,7 @@ export class TicketsService {
       for (const [i, r] of list.entries()) {
         const { html, text } = renderTicketEmail(facts, content, displayName(r) || null);
         await this
-          .queueMail({ to: r.email!.trim(), subject, html, text }, clientId, { critical: i === 0 && !!facts.isCritical })
+          .queueMail({ to: r.email!.trim(), subject: ticketSubject(facts, subject), html, text }, clientId, { critical: i === 0 && !!facts.isCritical })
           .catch((err) => this.logger.error(`Failed to email ${context}`, err instanceof Error ? err.stack : String(err)));
       }
     } catch (err) {
@@ -1134,7 +1134,7 @@ export class TicketsService {
         const m = pick(ctx.mail, d) ?? fallbackMail(event, d.audience, t.ticketNumber);
         const { html, text } = renderTicketEmail(facts, m.content, displayName(d.person) || null);
         await this.queueMail(
-          { to, subject: m.subject, html, text }, clientId,
+          { to, subject: ticketSubject(facts, m.subject), html, text }, clientId,
           { helpdesk: first && !!helpdeskTo, critical: first && !!facts.isCritical },
         );
         first = false;
@@ -1143,7 +1143,7 @@ export class TicketsService {
       if (first && helpdeskTo) {
         const m = ctx.mail?.client ?? ctx.mail?.staff ?? ctx.mail?.agent ?? fallbackMail(event, 'staff', t.ticketNumber);
         const { html, text } = renderTicketEmail(facts, m.content, null);
-        await this.queueMail({ to: helpdeskTo, subject: m.subject, html, text }, clientId, { critical: !!facts.isCritical });
+        await this.queueMail({ to: helpdeskTo, subject: ticketSubject(facts, m.subject), html, text }, clientId, { critical: !!facts.isCritical });
       }
     } catch (err) {
       this.logger.error(`Failed to send ${event} for ${t.ticketNumber}`, err instanceof Error ? err.stack : String(err));
@@ -1269,7 +1269,7 @@ export class TicketsService {
           people: { TASK_ASSIGNEE: taskAssigneePeople },
           mail: {
             agent: {
-              subject: `[Technical Assistance] - ${n} · ${p.taskCode}`,
+              subject: `Technical Assistance ${p.taskCode}`,
               content: {
                 intro: `${by} has requested technical assistance on the following ticket, and the task below has been assigned to ${to}.\n` +
                   'Please review it, and either work on it yourself or assign it to a technical consultant.',
@@ -1296,7 +1296,7 @@ export class TicketsService {
         skipUserIds: [...reached],
         mail: {
           TASK_ASSIGNEE: {
-            subject: `[Task ${p.reassigned ? 'Reassigned' : 'Assigned'}] - ${n} · ${p.taskCode}`,
+            subject: `Task ${p.reassigned ? 'Reassigned' : 'Assigned'} ${p.taskCode}`,
             content: {
               intro: `A task on the following ticket has been ${p.reassigned ? 'reassigned' : 'assigned'} to you by ${by}.\n` +
                 'Please review it and take the necessary action.',
@@ -1306,7 +1306,7 @@ export class TicketsService {
             },
           },
           agent: {
-            subject: `[Task Assigned] - ${n} · ${p.taskCode}`,
+            subject: `Task Assigned ${p.taskCode}`,
             content: {
               intro: `A task on the following ticket has been assigned to ${to} by ${by}.`,
               fields: [...ticketRows, ...taskRows],
@@ -1359,7 +1359,7 @@ export class TicketsService {
         people: { TECHNICAL_LEAD: [consultant] },
         mail: {
           agent: {
-            subject: `[Technical Assistance] - ${n} · ${p.category}`,
+            subject: `Technical Assistance ${p.category}`,
             content: {
               intro: `${by} has ${what} technical assistance (${p.category}) on the following ticket.\n` +
                 (p.note ? `Reason: ${p.note}\n` : '') +
@@ -1725,9 +1725,11 @@ export class TicketsService {
     // The CR this ticket was registered as in Change Management — the Details
     // tab's "Open in Change Management" link. Staff only: that screen is theirs.
     // Every task and technical assistance request, settled or not — any one bars Duplicate.
-    const [allTasks, techRequests] = await Promise.all([
+    const [allTasks, techRequests, unacknowledgedTasks] = await Promise.all([
       this.prisma.ticketTask.count({ where: { ticketId: id } }),
       this.prisma.ticketTechAssistance.count({ where: { ticketId: id } }),
+      // Tasks the ticket side has not acknowledged yet — they block resolving too.
+      this.prisma.ticketTask.count({ where: { ticketId: id, acknowledgedAt: null } }),
     ]);
     const linkedChangeRequest = viewer && !isCustomerSide(viewer)
       ? await this.prisma.changeRequest.findFirst({ where: { ticketId: id, clientId }, select: { id: true, crNumber: true } })
@@ -1775,7 +1777,15 @@ export class TicketsService {
       // Σ worklog hours — the same figure the Tasks tab's time list totals and the customer's
       // support-hours pool is charged, so every surface quotes one number.
       totalHoursSpent: Number(worklogTotal._sum.hours ?? 0),
+      // Estimated hours — what a ticket raised since estimates exist charges the
+      // client's pool. A number here (Decimal on the model), with who set it.
+      estimatedHours: ticket.estimatedHours == null ? null : Number(ticket.estimatedHours),
+      estimatedByName: ticket.estimatedById
+        ? await this.prisma.user.findUnique({ where: { id: ticket.estimatedById }, select: { username: true, name: true } })
+            .then((u) => (u ? displayName(u) : null))
+        : null,
       openTaskCount: openTasks,
+      unacknowledgedTaskCount: unacknowledgedTasks,
       taskCount: allTasks + techRequests,
       raisedByName: raisedBy ? displayName(raisedBy) : null,
       raisedByCustomer: !!raisedBy?.customerCompanyId,
@@ -1986,10 +1996,43 @@ export class TicketsService {
     // The status / priority panel belongs to the ticket's functional head, its
     // agent now and the Admins (client request); everyone else reads it.
     const panelChange = (dto.ticketStatus !== undefined && dto.ticketStatus !== ticket.ticketStatus)
-      || (dto.priority !== undefined && dto.priority !== ticket.priority);
+      || (dto.priority !== undefined && dto.priority !== ticket.priority)
+      || dto.estimatedHours !== undefined;
     if (panelChange && !techLeadFinish && !(await this.mayEditPanel(ticket, clientId, viewer))) {
-      throw new ForbiddenException("Only the ticket's agent, its functional head or an Admin can change its status or priority");
+      throw new ForbiddenException("Only the ticket's agent, its functional head or an Admin can change its status, priority or estimated hours");
     }
+    // Estimated hours (client request): set once, never changed — not on a reopen
+    // either — and the support-hours pool is charged for them the moment they are
+    // saved. Once set, the priority is frozen too, Admins included.
+    const settingEstimate = dto.estimatedHours !== undefined;
+    if (settingEstimate) {
+      if (ticket.estimatedHours != null) {
+        throw new BadRequestException('Estimated hours are fixed once set — they cannot be changed');
+      }
+      if (!ticket.chargeByEstimate || !ticket.customerCompanyId) {
+        throw new BadRequestException('This ticket does not take estimated hours');
+      }
+      await this.assertTicketOpen(ticket, clientId, 'setting its estimated hours');
+      const est = Number(dto.estimatedHours);
+      if (!(est > 0)) throw new BadRequestException('Estimated hours must be greater than zero');
+      // Over the client's remaining hours: refused unless the pool allows excess
+      // (tolerance hours counted) — the same rule logged time had.
+      try {
+        await this.customerProducts.assertHoursWithinAllowance(
+          clientId, ticket.customerCompanyId, ticket.productId ?? null, est,
+        );
+      } catch {
+        const pool = await this.customerProducts.productSupportHours(clientId, ticket.customerCompanyId, ticket.productId ?? '');
+        const left = Number((pool.left ?? 0).toFixed(2));
+        throw new BadRequestException(
+          `${est} hrs is more than the client's remaining support hours (${left} hrs left) — their contract does not allow excess hours`,
+        );
+      }
+    }
+    if (dto.priority !== undefined && dto.priority !== ticket.priority && ticket.estimatedHours != null) {
+      throw new BadRequestException('The priority is fixed once estimated hours are set');
+    }
+    const estimateNow = settingEstimate ? dto.estimatedHours : ticket.estimatedHours;
 
     // A status change can carry two lifecycle events: closing the ticket (stamps
     // closedDate) or resolving it (stamps resolvedAt and notifies the client).
@@ -2075,7 +2118,7 @@ export class TicketsService {
       }
       if (label === 'resolved' || label === 'closed') {
         await this.assertTasksComplete(id, label);
-        await this.assertTimeLogged(id, label);
+        await this.assertTimeLogged(ticket, label, estimateNow);
         // Only on the way in: a ticket resolved before this rule existed must
         // still be closable, and re-closing a resolved one is not a new sign-off.
         if (!ticket.resolvedAt) {
@@ -2144,6 +2187,7 @@ export class TicketsService {
         resolvedById,
         ...(movedTo === 'rejected' && { rejectionReason: dto.rejectionReason!.trim() }),
         ...(duplicateOf && { duplicateOfId: duplicateOf.id }),
+        ...(settingEstimate && { estimatedHours: dto.estimatedHours, estimatedAt: new Date(), estimatedById: actorId }),
         ...slaPause,
         ...(mergedCustomFields !== undefined && {
           customFields: mergedCustomFields as Prisma.InputJsonValue,
@@ -2178,6 +2222,22 @@ export class TicketsService {
       if (movedTo === AWAITING_CLIENT_STATUS && ticket.customerCompanyId) {
         await this.requestClientInformation(clientId, ticket, dto.requestedInformation!.trim(), actorId);
       }
+    }
+    if (settingEstimate) {
+      const est = Number(dto.estimatedHours);
+      // Charged now: a MONTHLY pool's ledger moves (FULL_AMC reads it on the fly),
+      // and the "hours low" alert may trip.
+      await this.customerProducts.adjustLoggedHours(
+        clientId, ticket.customerCompanyId, ticket.productId ?? null, est, updated.estimatedAt ?? new Date(),
+      );
+      await this.customerProducts.alertOnLoggedHours(clientId, ticket.customerCompanyId, ticket.productId ?? null);
+      await this.activity.log({
+        ticketId: id,
+        actorUserId: actorId,
+        type: 'ESTIMATE_SET',
+        summary: `Estimated hours set to ${est} — charged to the client's support hours; priority now fixed`,
+        meta: { hours: est },
+      });
     }
     if (dto.priority && dto.priority !== ticket.priority) {
       await this.activity.log({
@@ -2226,7 +2286,7 @@ export class TicketsService {
         ticket, actorId,
         mail: {
           client: {
-            subject: `[Action Required] Additional Information Required - ${ticket.ticketNumber}`,
+            subject: TICKET_STATUS,
             content: MAIL.infoRequested(info),
           },
         },
@@ -2292,7 +2352,7 @@ export class TicketsService {
         ticket: t, actorId: opts.actorUserId, emailOff: !opts.email,
         mail: {
           agent: {
-            subject: `[Client Response] – Requestor responded for ${t.ticketNumber}`,
+            subject: 'Requestor Responded',
             content: MAIL.requesterResponded(excerpt),
           },
         },
@@ -2346,7 +2406,7 @@ export class TicketsService {
         ticket, actorId,
         mail: {
           client: {
-            subject: `[In Progress] Your Ticket is Being Worked On - ${ticket.ticketNumber}`,
+            subject: TICKET_STATUS,
             content: MAIL.inProgress(await this.latestStaffUpdate(ticket.id)),
           },
         },
@@ -2451,7 +2511,7 @@ export class TicketsService {
       const label = `${t.ticketNumber} — ${t.subject}`;
       const reached = await this.fireEvent(clientId, 'TICKET_ESCALATED', {
         ticket: t,
-        mail: { staff: { subject: `[Ticket Escalated] - ${t.ticketNumber} SLA breached`, content: MAIL.escalated(breachedOn, delay, remarks) } },
+        mail: { staff: { subject: 'Escalated', content: MAIL.escalated(breachedOn, delay, remarks) } },
         bell: {
           staff: {
             type: 'TICKET_SLA_ESCALATED', title: `SLA breached · ${t.ticketNumber}`,
@@ -2474,7 +2534,7 @@ export class TicketsService {
         ticket: t,
         skipUserIds: [...reached],
         mail: {
-          agent: { subject: `[SLA Breached] - ${t.ticketNumber}`, content: MAIL.slaBreached(breachedOn, delay, remarks, escalatedTo) },
+          agent: { subject: 'SLA Breached', content: MAIL.slaBreached(breachedOn, delay, remarks, escalatedTo) },
         },
         bell: {
           agent: {
@@ -2880,7 +2940,7 @@ export class TicketsService {
     // rule existed must not be blocked by it.
     if (!wasResolved) {
       await this.assertTasksComplete(id, 'resolved');
-      await this.assertTimeLogged(id, 'resolved');
+      await this.assertTimeLogged(ticket, 'resolved');
       this.assertResolutionNotes(dto.resolution, 'resolved');
     }
     const resolvedStatus = dto.ticketStatus || 'Resolved';
@@ -3060,14 +3120,14 @@ export class TicketsService {
     const agentMail: EventMail =
       how === 'AUTO'
         ? {
-            subject: `[Ticket Closed] - ${n} closed automatically`,
+            subject: TICKET_STATUS,
             content: MAIL.closedForAgents(
               `The following ticket was resolved more than ${days} day(s) ago and the client did not acknowledge the resolution.\n` +
                 'It has therefore been closed automatically in accordance with the support policy.',
             ),
           }
         : {
-            subject: `[Ticket Closed] - ${n}`,
+            subject: TICKET_STATUS,
             content: MAIL.closedForAgents(
               how === 'ACKNOWLEDGED'
                 ? 'The client has acknowledged the resolution of the following ticket, and it has now been closed.\nThank you for your work on it.'
@@ -3077,7 +3137,7 @@ export class TicketsService {
     await this.fireEvent(clientId, 'TICKET_CLOSED', {
       ticket, actorId,
       mail: {
-        client: { subject: `Ticket – ${n} Closed`, content: MAIL.closed() },
+        client: { subject: TICKET_STATUS, content: MAIL.closed() },
         agent: agentMail,
         staff: agentMail,
       },
@@ -3130,7 +3190,21 @@ export class TicketsService {
    * customer's support-hours pool and the AMC draw-down, so a ticket signed off
    * with an empty timesheet silently under-bills the contract.
    */
-  private async assertTimeLogged(ticketId: string, action: 'resolved' | 'closed') {
+  private async assertTimeLogged(
+    ticket: { id: string; chargeByEstimate: boolean; customerCompanyId: string | null; estimatedHours: unknown },
+    action: 'resolved' | 'closed',
+    estimate: unknown = ticket.estimatedHours,
+  ) {
+    // A ticket charged by its estimate needs the estimate instead — it is what the
+    // client's pool is billed; logging time on it is optional (client request).
+    // Internal tickets have no pool, so nothing is required of them.
+    if (ticket.chargeByEstimate) {
+      if (ticket.customerCompanyId && estimate == null) {
+        throw new BadRequestException(`Set the estimated hours on the Details tab before marking this ticket ${action}`);
+      }
+      return;
+    }
+    const ticketId = ticket.id;
     const totals = await this.prisma.ticketWorklog.aggregate({
       where: { ticketId },
       _sum: { hours: true },
@@ -3168,7 +3242,14 @@ export class TicketsService {
     });
     if (open > 0) {
       throw new BadRequestException(
-        `${open} task${open === 1 ? ' is' : 's are'} still open on this ticket — resolve, complete or cancel ${open === 1 ? 'it' : 'them'} before marking it ${action}`,
+        `${open} task${open === 1 ? ' is' : 's are'} still open on this ticket — complete or cancel ${open === 1 ? 'it' : 'them'} before marking it ${action}`,
+      );
+    }
+    // Every finished task is then acknowledged by the ticket side (client request).
+    const unacknowledged = await this.prisma.ticketTask.count({ where: { ticketId, acknowledgedAt: null } });
+    if (unacknowledged > 0) {
+      throw new BadRequestException(
+        `${unacknowledged} task${unacknowledged === 1 ? ' is' : 's are'} not acknowledged yet — tick ${unacknowledged === 1 ? 'it' : 'them'} on the Tasks tab and click Acknowledge before marking the ticket ${action}`,
       );
     }
   }
@@ -3582,7 +3663,7 @@ export class TicketsService {
         : actor?.customerCompanyId ? `by the client (${by})` : `by ${by}`;
       const byClient = !!(asker ?? actor)?.customerCompanyId;
       const toAgents: EventMail = {
-        subject: `[Ticket Reopened] - ${n} reopened`,
+        subject: TICKET_STATUS,
         content: {
           intro: `The following ticket has been reopened ${how} and requires further attention.`,
           fields: [
@@ -3605,7 +3686,7 @@ export class TicketsService {
           agent: toAgents,
           staff: toAgents,
           client: {
-            subject: `[Ticket Reopened] - ${n}`,
+            subject: TICKET_STATUS,
             content: {
               intro: 'Your support ticket has been reopened, and our support team will continue working on it.',
               fields: ['number', 'subject', 'priority', 'status', 'assignedAgent'],
@@ -3679,7 +3760,7 @@ export class TicketsService {
           clientId,
           t,
           [pm],
-          `[Assignment Required] - ${t.ticketNumber}`,
+          'Assignment Required',
           {
             intro: `The following support ticket${company?.name ? ` from ${company.name}` : ''} has no agent assigned, as ${reason}.\n` +
               'As the project manager for this client\'s product, please assign an agent so that work can begin within the defined SLA.',
@@ -3812,7 +3893,7 @@ export class TicketsService {
         clientId,
         ticket,
         deciders,
-        `[Reopen Request] - ${ticket.ticketNumber}`,
+        'Reopen Requested',
         {
           intro: `${who} has requested to reopen the following ticket.\nThe ticket remains closed until the request is approved.`,
           fields: ['number', 'subject', 'requestedBy', 'client', 'priority', { key: 'status', label: 'Current Status' }, 'assignedAgent', 'resolvedDate'],
@@ -3946,8 +4027,8 @@ export class TicketsService {
           ticket,
           [requester],
           approved
-            ? `[Reopen Approved] - ${ticket.ticketNumber}`
-            : `[Reopen Not Approved] - ${ticket.ticketNumber}`,
+            ? 'Reopen Approved'
+            : 'Reopen Not Approved',
           approved
             ? {
                 intro: `Your request to reopen the following ticket has been approved by ${by}.\n` +
@@ -4191,8 +4272,8 @@ export class TicketsService {
           { email: ticket.requestorEmail, name: ticket.requestorName },
         ],
         approved
-          ? isChange ? `[Change Request Approved] - ${ticket.ticketNumber}` : `[Ticket Accepted] - ${ticket.ticketNumber}`
-          : `[Ticket Not Approved] - ${ticket.ticketNumber}`,
+          ? isChange ? 'Change Request Approved' : 'Approved'
+          : 'Not Approved',
         approved && isChange
           ? {
               // The one notice an approved Change Request ticket sends (client
@@ -4286,7 +4367,7 @@ export class TicketsService {
           clientId,
           ticket,
           [raiser],
-          `[Sent for Approval] - ${ticket.ticketNumber}`,
+          'Sent for Approval',
           {
             intro: `${approverName ?? 'Your company admin'} has approved your ${templateName}, and it has been sent to your service provider for approval.\n` +
               'You will be informed as soon as it is decided.',
@@ -4357,7 +4438,7 @@ export class TicketsService {
       ticket, actorId,
       mail: {
         client: {
-          subject: `Your Ticket – ${n} Resolved`,
+          subject: TICKET_STATUS,
           content: {
             intro: 'We are pleased to inform you that your support request has been resolved.\n' +
               'Please review the resolution details below and confirm whether the issue has been addressed satisfactorily.',
@@ -4393,7 +4474,7 @@ export class TicketsService {
         clientId,
         ticket,
         [{ email: ticket.requestorEmail, name: ticket.requestorName }],
-        `[Ticket Not Approved] - ${ticket.ticketNumber}`,
+        'Not Approved',
         {
           intro: 'Your support request has been reviewed by your company admin and was not approved.\nNo work will be carried out on this ticket.',
           fields: ['number', 'subject', 'category', 'priority', 'status', 'createdDate'],
@@ -4511,6 +4592,8 @@ export class TicketsService {
       },
     });
 
+    // A ticket charged by its estimate bills nothing from logged time.
+    if (ticket.chargeByEstimate) return worklog;
     // A MONTHLY pool tracks usage in its ledger; no-op for FULL_AMC / unlimited.
     await this.customerProducts.adjustLoggedHours(
       clientId, ticket.customerCompanyId, ticket.productId ?? null, p.hours, worklog.workDate,
@@ -4538,6 +4621,7 @@ export class TicketsService {
     });
     if (!wl) return false;
     await this.prisma.ticketWorklog.delete({ where: { id: worklogId } });
+    if (ticket.chargeByEstimate) return true; // its hours were never charged
     await this.customerProducts.adjustLoggedHours(
       clientId, ticket.customerCompanyId, ticket.productId ?? null, -Number(wl.hours), wl.workDate,
     );
@@ -4553,7 +4637,10 @@ export class TicketsService {
       if (!(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) await this.assertNotTechTeam(ticket, clientId, viewer);
     }
     const hours = Number(dto.hours);
-    if (!(hours > 0)) throw new BadRequestException('Hours must be greater than zero');
+    // On a ticket charged by its estimate, the Resolution entry's hours are
+    // optional (client request) — the entry may carry notes alone.
+    const hoursOptional = ticket.chargeByEstimate && !dto.taskId;
+    if (hoursOptional ? !(hours >= 0) : !(hours > 0)) throw new BadRequestException('Hours must be greater than zero');
 
     // The linked task is optional, but it has to be one of this ticket's — scoped
     // to the ticket so an id from another one can't be attached to these hours.
@@ -4580,9 +4667,12 @@ export class TicketsService {
 
     // Refuse hours that would break the customer's support-hours allowance before
     // anything is written (unless the pool allows excess). Throws on a violation.
-    await this.customerProducts.assertHoursWithinAllowance(
-      clientId, ticket.customerCompanyId, ticket.productId ?? null, hours,
-    );
+    // A ticket charged by its estimate was checked when the estimate was set.
+    if (!ticket.chargeByEstimate) {
+      await this.customerProducts.assertHoursWithinAllowance(
+        clientId, ticket.customerCompanyId, ticket.productId ?? null, hours,
+      );
+    }
 
     return this.writeWorklog(clientId, ticket, {
       workerId: actorId,
@@ -4647,10 +4737,12 @@ export class TicketsService {
     const note = dto.note !== undefined ? dto.note.trim() : (wl.note ?? '');
     if (!note) throw new BadRequestException('Resolution notes cannot be empty');
     const hours = dto.hours !== undefined ? Number(dto.hours) : Number(wl.hours);
-    if (!(hours > 0)) throw new BadRequestException('Hours must be greater than zero');
+    if (ticket.chargeByEstimate ? !(hours >= 0) : !(hours > 0)) throw new BadRequestException('Hours must be greater than zero');
     const delta = hours - Number(wl.hours);
+    // Only a ticket charged by its logged time moves the pool when an entry changes.
+    const charged = !ticket.chargeByEstimate;
 
-    if (delta > 0) {
+    if (charged && delta > 0) {
       await this.customerProducts.assertHoursWithinAllowance(
         clientId, ticket.customerCompanyId, ticket.productId ?? null, delta,
       );
@@ -4659,7 +4751,7 @@ export class TicketsService {
       where: { id: worklogId },
       data: { note, hours },
     });
-    if (delta !== 0) {
+    if (charged && delta !== 0) {
       await this.customerProducts.adjustLoggedHours(
         clientId, ticket.customerCompanyId, ticket.productId ?? null, delta, wl.workDate,
       );

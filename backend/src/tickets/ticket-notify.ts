@@ -163,7 +163,7 @@ const EVENT_PHRASE: Record<NotificationEvent, string> = {
 export function fallbackMail(event: NotificationEvent, audience: Audience, ticketNumber: string): EventMail {
   const phrase = EVENT_PHRASE[event];
   return {
-    subject: `[${EVENT_TITLE[event]}] - ${ticketNumber}`,
+    subject: EVENT_TITLE[event],
     content:
       audience === 'client'
         ? {

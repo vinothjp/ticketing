@@ -89,6 +89,8 @@ const ACTIVITY_TYPE: Record<string, string> = {
 };
 
 /** A task the assignee did not finish stays against their name — a follow-up takes over. */
+/** Completed / Cancelled: assignee and due date are locked until the task is reopened. */
+const FINISHED_TASK_STATUSES: string[] = [COMPLETED_TASK_STATUS, 'CANCELLED'];
 const UNFINISHED = [UNRESOLVED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS];
 
 /** "1.5", "2" — hours to two decimals at most, for History text. */
@@ -398,10 +400,11 @@ export class TasksService {
     ]);
     // Names resolved live (full name, else username): the stored assigneeName
     // was a username on rows written before.
-    const names = await this.fullNames(tasks.map((t) => t.assigneeUserId));
+    const names = await this.fullNames(tasks.flatMap((t) => [t.assigneeUserId, t.acknowledgedById]));
     return tasks.map(({ _count, ...t }) => ({
       ...t,
       assigneeName: (t.assigneeUserId && names.get(t.assigneeUserId)) || t.assigneeName,
+      acknowledgedByName: t.acknowledgedById ? names.get(t.acknowledgedById) ?? null : null,
       hoursSpent: round4(booked.get(t.id) ?? 0),
       commentCount: _count.comments,
     }));
@@ -430,6 +433,7 @@ export class TasksService {
     return {
       ...task,
       assigneeName: assignee ?? task.assigneeName,
+      acknowledgedByName: task.acknowledgedById ? await this.assigneeName(task.acknowledgedById) : null,
       hoursSpent: round4(booked.get(task.id) ?? 0),
       reopenCount: round.count,
       // Start of the current time round — hours booked before it belong to earlier rounds.
@@ -570,6 +574,9 @@ export class TasksService {
 
   async update(ticketId: string, taskId: string, clientId: string, dto: UpdateTaskDto, actorId: string, viewer: TicketViewer) {
     const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
+    // A Resolved or Closed ticket's tasks are frozen — every edit, Admins included
+    // (client request). Reopening the ticket opens them again.
+    await this.tickets.assertTicketOpen(ticket, clientId, 'changing its tasks');
     const existing = await this.prisma.ticketTask.findFirst({ where: { id: taskId, ticketId } });
     if (!existing) throw new NotFoundException('Task not found');
 
@@ -636,6 +643,18 @@ export class TasksService {
       if (!existing.assigneeUserId) throw new BadRequestException('This task was never assigned to anyone');
     }
     const handingOver = dto.assigneeUserId !== undefined && (dto.assigneeUserId || null) !== existing.assigneeUserId;
+    // A Completed or Cancelled task keeps its assignee and due date (client
+    // request) — Admins included. Reopening it (a move out, same PATCH or earlier)
+    // unlocks both. Unable to complete is deliberately left out of this rule.
+    const finished = FINISHED_TASK_STATUSES.includes(existing.status)
+      && !(movingTo && !FINISHED_TASK_STATUSES.includes(movingTo));
+    const dueMoves = dto.dueDate !== undefined
+      && (dto.dueDate ? new Date(dto.dueDate).getTime() : null) !== (existing.dueDate?.getTime() ?? null);
+    if (finished && (handingOver || dueMoves)) {
+      throw new BadRequestException(
+        `This task is ${existing.status === COMPLETED_TASK_STATUS ? 'completed' : 'cancelled'} — reopen it to change its ${handingOver ? 'assignee' : 'due date'}`,
+      );
+    }
     if (handingOver) {
       if (UNFINISHED.includes(movingTo ?? existing.status)) {
         throw new BadRequestException('This task stays against the consultant who could not finish it — add a follow-up task instead');
@@ -775,6 +794,9 @@ export class TasksService {
           ...(movingTo === COMPLETED_TASK_STATUS && lead
             ? { reviewedAt: new Date(), reviewedByName: await this.assigneeName(actorId) }
             : { reviewedAt: null, reviewedByName: null }),
+          // A task that moves again — a reopen above all — has to be acknowledged afresh.
+          acknowledgedAt: null,
+          acknowledgedById: null,
         }),
         ...((unfinished || cancelling) && { outcomeNote }),
       },
@@ -849,6 +871,49 @@ export class TasksService {
     return task;
   }
 
+  /**
+   * The ticket side acknowledges finished tasks, several at once (client request).
+   * Only the ticket's functional authority — its agent or functional lead — or an
+   * Admin, and only on a task that is Completed, Cancelled or Unable to complete:
+   * a Resolved task still waits for its judge. Every task must be acknowledged
+   * before the ticket resolves (`assertTasksComplete`); a later status move clears it.
+   */
+  async acknowledge(ticketId: string, clientId: string, taskIds: string[], actorId: string, viewer: TicketViewer) {
+    const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
+    await this.tickets.assertTicketOpen(ticket, clientId, 'acknowledging its tasks');
+    if (!viewer.roles.includes('Admin') && !(await this.ownsTicket(ticketId, viewer.id))) {
+      throw new ForbiddenException("Only the ticket's agent, its functional lead or an Admin can acknowledge tasks");
+    }
+    const ids = [...new Set(taskIds)];
+    const tasks = await this.prisma.ticketTask.findMany({
+      where: { id: { in: ids }, ticketId },
+      select: { id: true, taskNumber: true, title: true, status: true, acknowledgedAt: true },
+      orderBy: { taskNumber: 'asc' },
+    });
+    if (tasks.length !== ids.length) throw new NotFoundException('Task not found');
+    const unfinished = tasks.filter((t) => !(SETTLED_TASK_STATUSES as string[]).includes(t.status));
+    if (unfinished.length) {
+      const codes = unfinished.map((t) => taskCode(t.taskNumber)).join(', ');
+      throw new BadRequestException(
+        `${codes} ${unfinished.length === 1 ? 'is' : 'are'} not finished — only a Completed, Cancelled or Unable to complete task can be acknowledged`,
+      );
+    }
+    const fresh = tasks.filter((t) => !t.acknowledgedAt);
+    if (fresh.length) {
+      await this.prisma.ticketTask.updateMany({
+        where: { id: { in: fresh.map((t) => t.id) }, acknowledgedAt: null },
+        data: { acknowledgedAt: new Date(), acknowledgedById: actorId },
+      });
+      await this.activity.log({
+        ticketId, actorUserId: actorId, type: 'TASKS_ACKNOWLEDGED',
+        summary: `Acknowledged ${fresh.length === 1 ? 'task' : `${fresh.length} tasks`}: `
+          + fresh.map((t) => `${taskCode(t.taskNumber)} "${t.title}"`).join(', '),
+        meta: { taskIds: fresh.map((t) => t.id) },
+      });
+    }
+    return { acknowledged: fresh.length };
+  }
+
   /** A technical task is closed by its head once the assignee has completed it. */
   async close(ticketId: string, taskId: string, clientId: string, actorId: string, viewer: TicketViewer) {
     await this.tickets.findOne(ticketId, clientId, viewer);
@@ -904,6 +969,10 @@ export class TasksService {
     title: string,
     outcome: 'done' | 'unable to complete' | 'resolved' = 'done',
   ) {
+    // A ticket charged by its estimated hours bills nothing from logged time, so
+    // booking hours on its tasks is optional (client request).
+    const ticket = await this.prisma.ticket.findUnique({ where: { id: ticketId }, select: { chargeByEstimate: true } });
+    if (ticket?.chargeByEstimate) return;
     // A reopened task starts a fresh round (client request): its new finish needs
     // time booked since the reopen. The task's total stays the sum of every round.
     const { since } = await this.reopenRound(taskId);
@@ -958,7 +1027,8 @@ export class TasksService {
   }
 
   async remove(ticketId: string, taskId: string, clientId: string, viewer: TicketViewer) {
-    await this.tickets.findOne(ticketId, clientId, viewer);
+    const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
+    await this.tickets.assertTicketOpen(ticket, clientId, 'changing its tasks');
     const existing = await this.prisma.ticketTask.findFirst({ where: { id: taskId, ticketId } });
     if (!existing) throw new NotFoundException('Task not found');
     // The record of unfinished work is not the assignee's to erase.

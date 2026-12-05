@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, Paperclip, FileText, X, Plus, Users } from 'lucide-react';
+import { ArrowLeft, Paperclip, FileText, X, Plus, Users, Info } from 'lucide-react';
 import { isServicesOnly, clientTypeLabel } from '@/lib/clientType';
 import api from '../../lib/api';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import ConsultantGrid from '@/components/ConsultantGrid';
+import TechConsultantsEditor from '@/components/TechConsultantsEditor';
+import { useTechAssistanceEnabled, useTechCategories, type TechAssignment } from '@/lib/techAssistance';
 import DeploymentModelChoice, { hasDeploymentModel } from '@/components/DeploymentModelChoice';
 import SupportHoursChoice from '@/components/SupportHoursChoice';
 import SupportHoursConfig from '@/components/SupportHoursConfig';
@@ -19,7 +21,7 @@ import { servicesForm, servicesPayload, type ContractServicesValue } from '@/com
 
 interface CatAgent { track: string; isPrimary?: boolean; user: { id: string; username: string; name?: string | null } }
 interface CatModule { id: string; name: string; consultants: CatAgent[] }
-interface CatProduct { id: string; name: string; imageUrl?: string | null; consultantMode?: 'PRODUCT' | 'MODULES'; modules: CatModule[]; consultants: CatAgent[] }
+interface CatProduct { techCategories?: string[]; id: string; name: string; imageUrl?: string | null; consultantMode?: 'PRODUCT' | 'MODULES'; modules: CatModule[]; consultants: CatAgent[] }
 interface Purchased { productId: string }
 interface Client { id: string; name: string; clientType?: string; contractScope?: 'PRODUCT' | 'CUSTOMER'; autoAssignTickets?: boolean }
 interface StaffUser { id: string; username: string; name?: string | null }
@@ -92,6 +94,15 @@ export default function ClientAssignProductPage() {
   // the admin assigns them from the dropdown (which offers only this product's agents).
   const [draftC, setDraftC] = useState<Draft[]>([]);
   useEffect(() => { setDraftC([]); }, [assign.productId]);
+  // Technical assistance categories for this client (client request: chosen at
+  // assignment, not only afterwards on the product screen). Nothing starts
+  // ticked — the admin ticks only what this client gets (client request).
+  // Saved with the Assign click, like the consultants above.
+  const techOn = useTechAssistanceEnabled();
+  const techCategories = useTechCategories(techOn);
+  const productTechCategories = techCategories.filter((c) => assignProduct?.techCategories?.includes(c.value));
+  const [techDraft, setTechDraft] = useState<TechAssignment[]>([]);
+  useEffect(() => { setTechDraft([]); }, [assign.productId]);
   const addConsultant = (moduleId: string | null, col: string, userId: string) => {
     const track = col === 'OTHERS' ? null : col;
     const id = `${moduleId}|${track}|${userId}`;
@@ -174,6 +185,11 @@ export default function ClientAssignProductPage() {
           track: c.track === 'TECHNICAL' || c.track === 'FUNCTIONAL' ? c.track : undefined,
           isPrimary: c.isPrimary,
         });
+      }
+      if (techOn && techDraft.length) {
+        await api.put(`/api/customer-companies/${companyId}/tech-consultants`, { productId: assign.productId, categories: techDraft })
+          .then(() => qc.invalidateQueries({ queryKey: ['client-tech-consultants', companyId] }))
+          .catch(() => followUps.push('technical assistance categories'));
       }
       qc.invalidateQueries({ queryKey: ['client-products', companyId] });
       qc.invalidateQueries({ queryKey: ['client-consultants', companyId] });
@@ -299,6 +315,27 @@ export default function ClientAssignProductPage() {
             <div className="flex items-center gap-1.5 text-sm font-medium"><Users className="size-4" /> Consultants for {assignProduct.name}</div>
             <p className="text-xs text-muted-foreground">Assign consultants per module and track — the dropdown offers only this product's agents. Saved when you assign the product.</p>
             <ConsultantGrid modules={assignProduct.consultantMode === 'PRODUCT' ? [] : assignProduct.modules ?? []} consultants={draftC} staff={productAgents} onAdd={addConsultant} onRemove={removeDraftConsultant} onPrimary={setPrimaryDraft} />
+          </div>
+        )}
+
+        {assignProduct && techOn && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-sm font-medium">
+              Technical assistance categories
+              <span className="cursor-help text-muted-foreground" title="Tick the categories this client gets — only those are offered on their tickets. For the whole product, whatever its modules. A ticked category left empty uses the product’s own technical consultants.">
+                <Info className="size-4" />
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">Tick the categories this client gets. The first consultant (starred) heads the category. Saved when you assign the product.</p>
+            <TechConsultantsEditor
+              selectable
+              offLabel="Not offered to this client"
+              categories={productTechCategories}
+              saved={techDraft}
+              onChange={setTechDraft}
+              staff={staff}
+              emptyHint="No technical assistance category applies to this product — set them on the product screen."
+            />
           </div>
         )}
 

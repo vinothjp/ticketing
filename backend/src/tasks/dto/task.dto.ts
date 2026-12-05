@@ -1,5 +1,5 @@
 import {
-  IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, IsNotEmpty, Min,
+  ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, IsNotEmpty, Min,
 } from 'class-validator';
 import { TASK_STATUSES } from '../task-status';
 
@@ -49,4 +49,9 @@ export class UpdateTaskDto {
   // Why the work was not finished — required to mark a task Not resolved or Not
   // completed (a listed reason), and to cancel a technical task (free text).
   @IsOptional() @IsString() outcomeNote?: string;
+}
+
+/** The Tasks tab's bulk Acknowledge: the ticked tasks, all of them finished. */
+export class AcknowledgeTasksDto {
+  @IsArray() @ArrayNotEmpty() @ArrayMaxSize(200) @IsString({ each: true }) taskIds: string[];
 }

@@ -65,7 +65,7 @@ export type TicketField = TicketFieldKey | { key: TicketFieldKey; label: string 
 export interface TicketEmailContent {
   intro: string;
   fields: TicketField[];
-  /** Adds the ticket's description as "Issue Description". */
+  /** Unused — every ticket email now carries the description row. */
   description?: boolean;
   /** Adds the ticket's resolution notes under this title, e.g. "Resolution Details". */
   resolution?: string;
@@ -179,6 +179,19 @@ export function formatTenantStamp(
   return `${formatTenantDate(date, pattern, org?.timeZone)} ${timeZoneAbbr(date, org?.timeZone)}`;
 }
 
+/**
+ * Every ticket email's subject (client request): `<client name> <ticket number> <status>`.
+ * `tag` is what goes last — `TICKET_STATUS` for an email sent because the status
+ * moved (the ticket's live status label: In Progress, Resolved, Closed…), else the
+ * event's own words ("Assigned", "SLA Breached"). The client is the company the
+ * ticket is for, or "Internal Ticket / <provider>" (`TicketEmailFacts.client`).
+ */
+export const TICKET_STATUS = '\u0000status';
+export function ticketSubject(facts: TicketEmailFacts, tag: string): string {
+  const last = tag === TICKET_STATUS ? facts.status ?? '' : tag;
+  return [facts.client ?? facts.orgName, facts.ticketNumber, last].filter((x) => !!x?.trim()).join(' ');
+}
+
 /** Render one ticket email. `greetName` null greets "Team" — a shared address or a group of staff. */
 export function renderTicketEmail(
   facts: TicketEmailFacts,
@@ -193,8 +206,9 @@ export function renderTicketEmail(
   // Reopening, Latest Update… — are rows of the same table (client request),
   // not titled paragraphs under it. A blank one drops its row like any other.
   rows.push(
-    ...(content.description && facts.description?.trim()
-      ? [['Issue Description', clip(facts.description.trim())] as [string, string]]
+    // Every ticket email carries the description (client request).
+    ...(facts.description?.trim()
+      ? [['Description', clip(facts.description.trim())] as [string, string]]
       : []),
     ...(content.resolution ? [[content.resolution, facts.resolution] as [string, string | null | undefined]] : []),
     ...(content.sections ?? []).map((s): [string, string | null | undefined] => [s.title, s.body]),

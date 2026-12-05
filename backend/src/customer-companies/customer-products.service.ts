@@ -524,16 +524,29 @@ export class CustomerProductsService {
    * worklog corrects itself, and hours already logged count with no back-fill.
    */
   private async ticketHours(companyId: string, clientId: string) {
-    const rows = await this.prisma.ticketWorklog.findMany({
-      where: { clientId, ticket: { customerCompanyId: companyId } },
-      select: { hours: true, workDate: true, ticket: { select: { productId: true } } },
-    });
+    // A ticket raised since estimates exist charges its estimated hours, once set,
+    // dated when it was set — its logged time is a record only. Older tickets
+    // (`chargeByEstimate` false) keep charging what was logged on them.
+    const [logged, estimated] = await Promise.all([
+      this.prisma.ticketWorklog.findMany({
+        where: { clientId, ticket: { customerCompanyId: companyId, chargeByEstimate: false } },
+        select: { hours: true, workDate: true, ticket: { select: { productId: true } } },
+      }),
+      this.prisma.ticket.findMany({
+        where: { clientId, customerCompanyId: companyId, chargeByEstimate: true, estimatedHours: { not: null } },
+        select: { estimatedHours: true, estimatedAt: true, createdAt: true, productId: true },
+      }),
+    ]);
+    const rows = [
+      ...logged.map((r) => ({ hours: Number(r.hours), at: r.workDate, productId: r.ticket.productId })),
+      ...estimated.map((t) => ({ hours: Number(t.estimatedHours), at: t.estimatedAt ?? t.createdAt, productId: t.productId })),
+    ];
     const byProduct = new Map<string, LoggedHour[]>();
     const all: LoggedHour[] = [];
     for (const r of rows) {
-      const entry: LoggedHour = { hours: Number(r.hours), at: r.workDate };
+      const entry: LoggedHour = { hours: r.hours, at: r.at };
       all.push(entry);
-      const pid = r.ticket.productId;
+      const pid = r.productId;
       if (!pid) continue;   // unrouted ticket — counts only against a shared contract
       const list = byProduct.get(pid);
       if (list) list.push(entry);

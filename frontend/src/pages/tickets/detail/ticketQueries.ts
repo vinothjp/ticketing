@@ -21,6 +21,8 @@ export interface TicketComment {
   authorUserId?: string | null;
   authorName?: string | null;
   body: string;
+  /** Files attached to the comment (task threads). */
+  attachments?: { fileName: string; filePath: string }[];
   createdAt: string;
 }
 

@@ -35,8 +35,8 @@ function useRefresh(crId: string) {
   };
 }
 
-function Status({ a }: { a?: CrApproval }) {
-  return <span className={`text-sm font-medium ${approvalTone(a?.status)}`}>{approvalText(a)}</span>;
+function Status({ a, by }: { a?: CrApproval; by?: string | null }) {
+  return <span className={`text-sm font-medium ${approvalTone(a?.status)}`}>{approvalText(a, by)}</span>;
 }
 
 /**
@@ -75,12 +75,13 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the review'),
   });
 
-  if (!isAdmin) {
+  // Past Submission the review is a record: read-only for everyone, Admins included.
+  if (!isAdmin || !atSubmission) {
     return (
       <div className="space-y-3 rounded-lg border p-3">
         <Field label="Commercial / Free"><p className="text-sm">{cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : 'Not reviewed yet'}</p></Field>
         <Field label="Functional agent"><p className="text-sm">{cr.functionalAgentName || '—'}</p></Field>
-        {cr.billing === 'COMMERCIAL' && <Field label="Customer acceptance of the charge"><Status a={charge} /></Field>}
+        {cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
       </div>
     );
   }
@@ -119,10 +120,10 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
           className="w-full"
         />
       </Field>
-      {cr.billing === 'COMMERCIAL' && <Field label="Customer acceptance of the charge"><Status a={charge} /></Field>}
+      {cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
       <div className="flex justify-end">
         <Button size="sm" disabled={!billing || !agentId || !dirty || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? 'Saving…' : cr.reviewedAt ? 'Save review' : 'Confirm review'}
+          {save.isPending ? 'Saving…' : cr.reviewedAt ? 'Save review' : 'Confirm'}
         </Button>
       </div>
     </div>
@@ -168,7 +169,7 @@ export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnl
       <div className="space-y-3 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-semibold">Functional specification (FSD)</span>
-          <Status a={fsd} />
+          <Status a={fsd} by={cr.customer} />
         </div>
         <Field label="FSD document (optional)">
           <CrAttachments crId={cr.id} entityType="fsd" canEdit={!readOnly && mayFsd && fsdOpen} />
@@ -189,7 +190,7 @@ export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnl
       <div className="space-y-3 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-semibold">Commercial amount</span>
-          <Status a={quote} />
+          <Status a={quote} by={cr.customer} />
         </div>
         {isAdmin ? (
           <>

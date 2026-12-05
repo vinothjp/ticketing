@@ -151,6 +151,16 @@ export default function DashboardPage() {
     enabled: !isCustomer,
   });
 
+  // Completed (DONE) tasks are settled, so they are not in the open queue above —
+  // same assignee scope, fetched by status for the Completed tasks tile.
+  const { data: doneTasks = [] } = useQuery<MyTask[]>({
+    queryKey: ['my-tasks', isAdmin && agentId !== 'all' ? agentId : 'me', 'DONE'],
+    queryFn: async () => (await api.get('/api/my-tasks', {
+      params: { status: 'DONE', ...(isAdmin && agentId !== 'all' ? { assignee: agentId } : {}) },
+    })).data,
+    enabled: !isCustomer,
+  });
+
   // Projects — staff only. Projects run across months, so neither query follows the
   // month filter; "My project tasks" does follow the admin's agent filter.
   const { data: projectSummary } = useQuery<ProjectSummary>({
@@ -183,6 +193,12 @@ export default function DashboardPage() {
   const scopedTasks = useMemo(
     () => myTasks.filter((t) => monthKey(new Date(t.createdAt)) === month),
     [myTasks, month],
+  );
+
+  const resolvedTaskCount = scopedTasks.filter((t) => t.status === 'RESOLVED').length;
+  const completedTaskCount = useMemo(
+    () => doneTasks.filter((t) => monthKey(new Date(t.createdAt)) === month).length,
+    [doneTasks, month],
   );
 
   // Ticket count per status (within the selected month/agent scope).
@@ -291,7 +307,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className={`mb-8 grid grid-cols-2 gap-4 ${isCustomer ? 'lg:grid-cols-5' : 'lg:grid-cols-7'}`}>
+      <div className={`mb-8 grid grid-cols-2 gap-4 ${isCustomer ? 'lg:grid-cols-5' : 'lg:grid-cols-5 xl:grid-cols-9'}`}>
         <Link to="/tickets" className={tileCls(TONES.blue)}>
           <div className="text-sm text-muted-foreground">Unresolved</div>
           <div className={countCls(TONES.blue)}>{isLoading ? '—' : stats.open.length}</div>
@@ -314,6 +330,20 @@ export default function DashboardPage() {
             <div className="text-sm text-muted-foreground">Open tasks</div>
             <div className={countCls(TONES.violet)}>{scopedTasks.length}</div>
           </Link>
+        )}
+        {/* Resolved = the assignee has finished, awaiting the lead's review;
+            Completed = reviewed and done. Same assignee + month scope as Open tasks. */}
+        {!isCustomer && (
+          <div className={`rounded-lg p-4 ${TONES.amber.tile}`}>
+            <div className="text-sm text-muted-foreground">Resolved tasks</div>
+            <div className={countCls(TONES.amber)}>{resolvedTaskCount}</div>
+          </div>
+        )}
+        {!isCustomer && (
+          <div className={`rounded-lg p-4 ${TONES.green.tile}`}>
+            <div className="text-sm text-muted-foreground">Completed tasks</div>
+            <div className={countCls(TONES.green)}>{completedTaskCount}</div>
+          </div>
         )}
         <Link to="/tickets" className={tileCls(TONES.cyan)}>
           <div className="text-sm text-muted-foreground">Due today</div>

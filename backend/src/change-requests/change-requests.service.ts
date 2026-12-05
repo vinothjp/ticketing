@@ -41,6 +41,7 @@ export class ChangeRequestsService {
         { functionalAgentUserId: actor.id, reviewedAt: { not: null } },
         { createdBy: actor.id },
         { tasks: { some: { assigneeUserId: actor.id } } },
+        { changeApproverUserId: actor.id },
       ],
     };
   }
@@ -54,6 +55,20 @@ export class ChangeRequestsService {
   async assertVisible(id: string, clientId: string, actor: Actor) {
     const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId, ...this.staffScope(actor) }, select: { id: true } });
     if (!cr) throw new NotFoundException('Change request not found');
+  }
+
+  /**
+   * Who handles a CR on the provider side: an Admin and its functional agent.
+   * Anyone else who can see it (a task assignee, the CAB approver) only reads
+   * it and works their own part through its own route.
+   */
+  async assertHandler(id: string, clientId: string, actor: Actor) {
+    if (this.isAdmin(actor)) return;
+    const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId }, select: { functionalAgentUserId: true } });
+    if (!cr) throw new NotFoundException('Change request not found');
+    if (cr.functionalAgentUserId !== actor.id) {
+      throw new ForbiddenException('Only an Admin or the functional agent can do this on a change request');
+    }
   }
 
   assertAdmin(actor: Actor, what: string) {
@@ -580,6 +595,16 @@ export class ChangeRequestsService {
       }
       if ((await this.latestApproval(id, 'QUOTE'))?.status !== 'APPROVED') {
         throw new BadRequestException('The customer has not approved the commercial amount yet');
+      }
+    }
+    // The work is the tasks: Implementation is done only once every task is
+    // completed or cancelled.
+    if (cr.stage === 'Implementation') {
+      const open = await this.prisma.changeRequestTask.count({
+        where: { changeRequestId: id, status: { in: ['OPEN', 'IN_PROGRESS'] } },
+      });
+      if (open > 0) {
+        throw new BadRequestException(`${open} task${open === 1 ? ' is' : 's are'} still open — complete or cancel ${open === 1 ? 'it' : 'them'} before leaving Implementation`);
       }
     }
     // Gate leaving CAB Evaluation on the board's sign-off.

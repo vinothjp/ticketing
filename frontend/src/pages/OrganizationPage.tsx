@@ -468,7 +468,7 @@ export default function OrganizationPage() {
                   name="ticketMaxReopens"
                   render={({ field }) => (
                     <FormItem>
-                      <LabelWithHint hint="How many times one ticket can be reopened. Once used up, the user raises a new ticket.">Ticket reopens allowed</LabelWithHint>
+                      <LabelWithHint hint="How many times one ticket can be reopened. Once used up, the user raises a new ticket.">No. of Reopens allowed</LabelWithHint>
                       <FormControl>
                         <Input type="number" min={0} max={100} step={1} {...field} />
                       </FormControl>

@@ -15,6 +15,7 @@ import {
   RESOLVED_TASK_STATUS,
   RUNNING_TASK_STATUS,
   SETTLED_TASK_STATUSES,
+  TASK_STATUSES,
   TASK_STATUS_LABELS,
   UNRESOLVED_TASK_STATUS,
   DEFAULT_NOT_FINISHED_REASONS,
@@ -442,7 +443,10 @@ export class TasksService {
    * created by other agents on their own tickets. Non-admins only ever see their own;
    * admins may target another agent via `assigneeId`.
    */
-  async myTasks(clientId: string, viewer: TicketViewer, assigneeId?: string) {
+  async myTasks(clientId: string, viewer: TicketViewer, assigneeId?: string, status?: string) {
+    if (status && !(TASK_STATUSES as readonly string[]).includes(status)) {
+      throw new BadRequestException('Unknown task status');
+    }
     const isAdmin = viewer.roles.includes('Admin');
     const assignee = assigneeId && isAdmin ? assigneeId : viewer.id;
     return this.prisma.ticketTask.findMany({
@@ -450,7 +454,7 @@ export class TasksService {
         assigneeUserId: assignee,
         // A cancelled task is settled, so it leaves the queue the same way a
         // completed one does.
-        status: { notIn: SETTLED_TASK_STATUSES },
+        status: status ? status : { notIn: SETTLED_TASK_STATUSES },
         ticket: { clientId },
       },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],

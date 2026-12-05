@@ -14,6 +14,8 @@ import BusinessRequirementTab from './detail/BusinessRequirementTab';
 import BluePrintTab from './detail/BluePrintTab';
 import SupportiveDocumentsTab from './detail/SupportiveDocumentsTab';
 import ImpactAnalysisTab from './detail/ImpactAnalysisTab';
+import TaskOnlyView from './detail/TaskOnlyView';
+import { useAuth } from '../../context/AuthContext';
 
 export default function ChangeRequestDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -25,6 +27,7 @@ export default function ChangeRequestDetailPage() {
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
 
   const qc = useQueryClient();
+  const { user } = useAuth();
   const { data: cr, isLoading } = useQuery<ChangeRequest>({
     queryKey: ['change-requests', id],
     queryFn: async () => (await api.get(`/api/change-requests/${id}`)).data,
@@ -44,6 +47,9 @@ export default function ChangeRequestDetailPage() {
   if (isLoading || !cr) return <p className="text-muted-foreground">Loading...</p>;
 
   const stage = selectedStage ?? cr.stage ?? 'Submission';
+  // Only an Admin and the functional agent handle a CR; anyone else who can
+  // see it (a task assignee, the CAB approver) gets the read-only task view.
+  const handler = !!user && (user.roles.includes('Admin') || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id));
 
   const appr = cr.approvalStatus ?? 'NONE';
   const apprBadge = appr === 'PENDING' ? { t: 'Awaiting customer approval', c: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
@@ -94,7 +100,7 @@ export default function ChangeRequestDetailPage() {
         {/* The approval bar that used to carry this was removed — the badge above
             already reported the outcome. Only the action needed a home, so it
             sits beside the badge it drives. Nothing to do once sent or approved. */}
-        {canSendForApproval && (
+        {handler && canSendForApproval && (
           <Button size="sm" variant="outline" disabled={sendApproval.isPending} onClick={sendForApproval}>
             {appr === 'REJECTED' ? 'Resend for approval' : 'Send for customer approval'}
           </Button>
@@ -106,6 +112,7 @@ export default function ChangeRequestDetailPage() {
         </div>
       )}
 
+      {!handler ? <TaskOnlyView cr={cr} userId={user?.id} /> : (
       <Tabs value={tab} onValueChange={setTab}>
         {/* Section chooser: the remaining sections share the width equally.
             Development, Testing and Deployment are gone from here - they are now
@@ -133,6 +140,7 @@ export default function ChangeRequestDetailPage() {
           <TabsContent value="impact"><ImpactAnalysisTab cr={cr} /></TabsContent>
         </div>
       </Tabs>
+      )}
     </div>
   );
 }

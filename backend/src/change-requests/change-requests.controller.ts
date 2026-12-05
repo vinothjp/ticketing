@@ -73,18 +73,22 @@ export class ChangeRequestsController {
     @Request() req: AuthedRequest,
   ) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.attachments.upload(id, entityType, title, files, req.user.clientId, req.user);
   }
 
   @Post(':id/attachments/link')
   async addAttachmentLink(@Param('id') id: string, @Body() dto: CrAttachmentLinkDto, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.attachments.addLink(id, dto.entityType, dto.url, dto.fileName, dto.title, req.user.clientId, req.user);
   }
 
   @Delete('attachments/:attId')
   async removeAttachment(@Param('attId') attId: string, @Request() req: AuthedRequest) {
-    await this.crs.assertVisible(await this.attachments.crOf(attId, req.user.clientId), req.user.clientId, req.user);
+    const crId = await this.attachments.crOf(attId, req.user.clientId);
+    await this.crs.assertVisible(crId, req.user.clientId, req.user);
+    await this.crs.assertHandler(crId, req.user.clientId, req.user);
     return this.attachments.remove(attId, req.user.clientId);
   }
 
@@ -104,7 +108,9 @@ export class ChangeRequestsController {
     return this.crs.findOne(id, req.user.clientId, req.user);
   }
 
+  // Provider-side creation is an Admin's alone — customers raise theirs on My Change Requests.
   @Post()
+  @Roles('Admin')
   create(@Body() dto: CreateChangeRequestDto, @Request() req: AuthedRequest) {
     return this.crs.create(dto, req.user.clientId, req.user);
   }
@@ -112,6 +118,7 @@ export class ChangeRequestsController {
   @Patch(':id')
   async update(@Param('id') id: string, @Body() dto: UpdateChangeRequestDto, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.crs.update(id, dto, req.user.clientId, req.user);
   }
 
@@ -119,6 +126,7 @@ export class ChangeRequestsController {
   @Post(':id/send-approval')
   async sendForApproval(@Param('id') id: string, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.crs.sendForApproval(id, req.user.clientId, req.user);
   }
 
@@ -126,6 +134,7 @@ export class ChangeRequestsController {
   @Post(':id/advance-stage')
   async advanceStage(@Param('id') id: string, @Body() dto: AdvanceStageDto, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.crs.advanceStage(id, dto.targetStage, req.user.clientId, req.user);
   }
 
@@ -164,6 +173,7 @@ export class ChangeRequestsController {
   @Get(':id/messages')
   async messages(@Param('id') id: string, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.flow.listMessages(id);
   }
 
@@ -174,6 +184,7 @@ export class ChangeRequestsController {
     @UploadedFiles() files: Express.Multer.File[], @Request() req: AuthedRequest,
   ) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.flow.postMessage(id, req.user.clientId, body, files, req.user, false);
   }
 

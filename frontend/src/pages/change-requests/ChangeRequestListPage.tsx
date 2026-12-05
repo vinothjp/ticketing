@@ -6,6 +6,7 @@ import { Plus, Search, ChevronLeft, ChevronRight,
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import api from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -55,6 +56,7 @@ function StatCard({ label, value, active, onClick, tone }: { label: string; valu
 
 export default function ChangeRequestListPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   // The summary tile picked, if any — applied on top of the Status dropdown.
@@ -101,13 +103,18 @@ export default function ChangeRequestListPage() {
   const currentPage = Math.min(page, totalPages);
   const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
+  const isAdmin = !!user?.roles.includes('Admin');
+
   return (
     <div>
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-bold text-foreground">Change Request</h1>
-        <Button onClick={() => navigate('/change-requests/new')}>
-          <Plus className="size-4" /> New Change Request
-        </Button>
+        {/* Only an Admin raises a CR for a customer (customers raise their own). */}
+        {isAdmin && (
+          <Button onClick={() => navigate('/change-requests/new')}>
+            <Plus className="size-4" /> New Change Request
+          </Button>
+        )}
       </div>
 
       {crs.length > 0 && (

@@ -77,10 +77,11 @@ export const approvalTone = (status?: string | null) =>
   : status === 'REJECTED' ? 'text-destructive'
   : status === 'PENDING' ? 'text-amber-600 dark:text-amber-400'
   : 'text-muted-foreground';
-export const approvalText = (a?: CrApproval) =>
+// `by` names who decided — the provider's screens pass the customer's name.
+export const approvalText = (a?: CrApproval, by?: string | null) =>
   !a ? 'Not sent yet'
   : a.status === 'PENDING' ? 'Awaiting the customer'
-  : a.status === 'APPROVED' ? `Approved${a.decidedByName ? ` by ${a.decidedByName}` : ''}`
+  : a.status === 'APPROVED' ? `Approved${(by || a.decidedByName) ? ` by ${by || a.decidedByName}` : ''}`
   : a.status === 'REJECTED' ? `Rejected${a.reason ? ` — ${a.reason}` : ''}`
   : 'Withdrawn';
 

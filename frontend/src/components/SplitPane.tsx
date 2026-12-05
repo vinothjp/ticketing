@@ -20,13 +20,15 @@ const readStored = (key?: string) => {
  * stack and the width is ignored.
  */
 export default function SplitPane({
-  left, right, storageKey, defaultRight = 288, minRight = 260, minLeft = 360, className,
+  left, right, storageKey, defaultRight = 288, defaultRightShare, minRight = 260, minLeft = 360, className,
 }: {
   left: React.ReactNode;
   right: React.ReactNode;
   /** localStorage key the dragged width is remembered under. */
   storageKey?: string;
   defaultRight?: number;
+  /** Opening width as a share of the container (0–1), used until the user drags. */
+  defaultRightShare?: number;
   minRight?: number;
   minLeft?: number;
   className?: string;
@@ -50,6 +52,13 @@ export default function SplitPane({
     const max = box ? Math.max(minRight, box.width - minLeft) : next;
     return Math.min(max, Math.max(minRight, next));
   }, [minLeft, minRight]);
+
+  // No remembered width yet: open at the requested share of the live container.
+  useEffect(() => {
+    if (!defaultRightShare || readStored(storageKey) != null) return;
+    const box = wrap.current?.getBoundingClientRect();
+    if (box?.width) setWidth(clamp(box.width * defaultRightShare));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!dragging) return;

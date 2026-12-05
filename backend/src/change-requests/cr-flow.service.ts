@@ -68,6 +68,10 @@ export class CrFlowService {
       }
     }
     const agentChanged = agent.id !== cr.functionalAgentUserId;
+    // The review belongs to Submission: once the CR has moved on, the agent is fixed too.
+    if (agentChanged && cr.reviewedAt && (cr.stage ?? 'Submission') !== 'Submission') {
+      throw new BadRequestException('The functional agent can only be changed at the Submission stage');
+    }
     const firstReview = !cr.reviewedAt;
     if (!billingChanged && !agentChanged && !firstReview) return this.crs.findOne(id, clientId, actor);
 
@@ -373,6 +377,9 @@ export class CrFlowService {
     // The assignee moves their own task's status; everything else is the functional agent's or an Admin's.
     if (assigneeOnly && (dto.title !== undefined || dto.description !== undefined || dto.assigneeUserId !== undefined || dto.dueDate !== undefined)) {
       throw new ForbiddenException('You can only change the status of a task assigned to you');
+    }
+    if (assigneeOnly && dto.status === 'CANCELLED') {
+      throw new ForbiddenException('Only the functional agent or an Admin can cancel a task');
     }
     const data: Prisma.ChangeRequestTaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title.trim();

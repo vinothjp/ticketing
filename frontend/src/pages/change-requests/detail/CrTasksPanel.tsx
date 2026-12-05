@@ -157,7 +157,8 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
                       <span className={`rounded px-1.5 py-0.5 text-xs font-bold whitespace-nowrap uppercase ${statusPill(t.status)}`}>{statusLabel(t.status)}</span>
                     </SelectTrigger>
                     <SelectContent>
-                      {STATUSES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
+                      {/* Cancelling is the functional agent's or an Admin's; the assignee moves it up to Completed. */}
+                      {STATUSES.filter((s) => manager || s.value !== 'CANCELLED').map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </TableCell>

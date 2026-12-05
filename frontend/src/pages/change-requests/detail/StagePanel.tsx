@@ -16,6 +16,7 @@ import {
 import { Field, ROLE_HINTS, InfoTip } from './section';
 import CrAttachments from './CrAttachments';
 import CrChat from './CrChat';
+import CrTasksPanel from './CrTasksPanel';
 import { PlanningApprovals, ReviewSection } from './CommercialPanels';
 
 // What each stage is for — shown on hover of the ⓘ beside the stage's name,
@@ -91,7 +92,9 @@ const OWNED: Record<string, FormKey[]> = {
 // Keys that must reach the API as a date-or-null rather than an empty string.
 const DATE_KEYS: FormKey[] = ['crStartDate', 'crEndDate', 'developmentStartDate', 'completionDate', 'deploymentDate'];
 
-export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: string }) {
+// `viewOnly`: the CAB approver who doesn't handle the CR sees the CAB panel to
+// decide, but saves and moves nothing else.
+export default function StagePanel({ cr, stage, viewOnly = false }: { cr: ChangeRequest; stage: string; viewOnly?: boolean }) {
   const qc = useQueryClient();
   const { user } = useAuth();
   const [form, setForm] = useState(() => seed(cr));
@@ -174,7 +177,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           {STAGE_HINTS[stage] && <InfoTip hint={STAGE_HINTS[stage]} label={`About the ${stage} stage`} />}
           {relationBadge}
         </div>
-        {!readOnly && (canAdvance ? (
+        {!readOnly && !viewOnly && (canAdvance ? (
           <Button size="sm" disabled={busy} title={`Save this stage and move the change to ${nextStage}`} onClick={() => done.mutate()}>
             <Check className="mr-1 h-3.5 w-3.5" />Move to {nextStage}
           </Button>
@@ -200,8 +203,11 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           </>
         )}
 
-        {/* The tasks grid sits in the left column at Implementation (GeneralTab).
-            A free change has no Planning stage, so its chat lives here. */}
+        {/* Implementation: the tasks grid heads the stage. A free change has no
+            Planning stage, so its chat lives here too. */}
+        {stage === 'Implementation' && (
+          <Field label="Tasks"><CrTasksPanel cr={cr} readOnly={readOnly} /></Field>
+        )}
         {stage === 'Implementation' && cr.billing === 'FREE' && (
           <Field label="Chat with the customer"><CrChat crId={cr.id} base={`/api/change-requests/${cr.id}`} /></Field>
         )}
@@ -226,14 +232,14 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
               <Field label="Change Approver" hint={ROLE_HINTS.changeApprover}>
                 {/* A real staff user (shown by full name), not a free-text name —
                     this identity is what authorises the CAB decision below. */}
-                <Combobox
+                {viewOnly ? <p className="text-sm">{cr.changeApprover || '—'}</p> : <Combobox
                   value={form.changeApproverUserId}
                   options={staff.map((u) => ({ value: u.id, label: staffLabel(u) }))}
                   onChange={(v) => { if (v && v !== form.changeApproverUserId) set({ changeApproverUserId: v }); }}
                   placeholder="Select a staff member"
                   maxRows={CR_LIST_ROWS}
                   className="w-full"
-                />
+                />}
               </Field>
               <Field label="CAB approval status">
                 <div className="flex min-h-9 items-center text-sm">
@@ -294,7 +300,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
             </>
           )}
 
-          <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>
+          {!viewOnly && <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>}
         </fieldset>
 
         {/* The UAT sign-off document belongs to the UAT stage, so it travelled

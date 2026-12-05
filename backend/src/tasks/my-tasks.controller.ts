@@ -12,7 +12,12 @@ export class MyTasksController {
 
   /** Open tasks assigned to the current user across all tickets (admins may target `assignee`). */
   @Get()
-  list(@Request() req: AuthedRequest, @Query('assignee') assignee?: string) {
-    return this.tasksService.myTasks(req.user.clientId, req.user, assignee);
+  list(
+    @Request() req: AuthedRequest,
+    @Query('assignee') assignee?: string,
+    // One specific status instead of the open queue (the dashboard's Completed tile).
+    @Query('status') status?: string,
+  ) {
+    return this.tasksService.myTasks(req.user.clientId, req.user, assignee, status);
   }
 }

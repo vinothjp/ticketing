@@ -5,9 +5,9 @@ import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { OptionSelect, EntitySelect } from '../OptionSelect';
+import { OptionSelect } from '../OptionSelect';
 import type { ChangeRequest } from '../changeRequestMeta';
-import { Field, ROLE_HINTS } from './section';
+import { Field } from './section';
 
 // The change's own details — what it is, who it's for, who owns it. They belong
 // to the record rather than to any one stage, so they stay on screen (and stay
@@ -24,7 +24,6 @@ const seed = (cr: ChangeRequest) => ({
   crCategory: cr.crCategory ?? '',
   subCategory: cr.subCategory ?? '',
   priority: cr.priority ?? '',
-  requestedBy: cr.requestedBy ?? '',
   changeCoordinator: cr.changeCoordinator ?? '',
   changeOwner: cr.changeOwner ?? '',
   comments: cr.comments ?? '',
@@ -54,7 +53,6 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
       crCategory: form.crCategory,
       subCategory: form.subCategory,
       priority: form.priority,
-      requestedBy: form.requestedBy,
       changeCoordinator: form.changeCoordinator,
       changeOwner: form.changeOwner,
       comments: form.comments,
@@ -87,7 +85,6 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
           <Field label="Reason for the change" className="sm:col-span-2"><Textarea rows={2} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
           <Field label="Change Group"><OptionSelect listKey="change_group" value={form.changeGroup} onChange={(v) => set({ changeGroup: v })} /></Field>
           <Field label="Change Type"><OptionSelect listKey="change_type" value={form.changeType} onChange={(v) => set({ changeType: v })} placeholder="Select a change type" /></Field>
-          <Field label="Change Requestor" hint={ROLE_HINTS.requestedBy}><EntitySelect source="person" value={form.requestedBy} onChange={(v) => set({ requestedBy: v })} /></Field>
           <Field label="Comments" className="sm:col-span-2"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
         </div>
       </div>

@@ -147,7 +147,7 @@ export default function App() {
                           <Route path="/client-visits/:id/edit" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ClientVisitFormPage /></RoleGate>} />
                           <Route path="/projects/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ProjectDetailPage /></RoleGate>} />
                           <Route path="/change-requests" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ChangeRequestListPage /></RoleGate>} />
-                          <Route path="/change-requests/new" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ChangeRequestCreatePage /></RoleGate>} />
+                          <Route path="/change-requests/new" element={<RoleGate allow={isTenantAdmin} redirectTo="/change-requests"><ChangeRequestCreatePage /></RoleGate>} />
                           {/* Folded into the unified Option List screen — keep the old paths working. */}
                           <Route path="/change-requests/options" element={<Navigate to="/admin/options" replace />} />
                           <Route path="/change-requests/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ChangeRequestDetailPage /></RoleGate>} />

@@ -1,3 +1,4 @@
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import {
   Injectable,
   NotFoundException,
@@ -6,7 +7,6 @@ import {
   Logger,
 } from '@nestjs/common';
 import { MailerService } from '../mail/mailer.service';
-import { buildWelcomeEmail } from './welcome-email';
 import * as bcrypt from 'bcryptjs';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
@@ -39,6 +39,7 @@ export class CustomerCompaniesService {
   constructor(
     private prisma: PrismaService,
     private mailer: MailerService,
+    private emailTemplates: EmailTemplatesService,
   ) {}
 
   /** Find-or-create the tenant's "Customer" role (contact users are assigned to it). */
@@ -618,15 +619,13 @@ export class CustomerCompaniesService {
         this.logger.warn(`Welcome email to ${company.name}'s admin skipped: SMTP is not configured`);
         return;
       }
-      const mail = buildWelcomeEmail({
-        providerName: provider.name,
-        companyName: company.name,
-        recipientName: user.name,
-        username: user.username,
-        email: user.email,
-        portalUrl: process.env.FRONTEND_URL ?? null,
-        existingLogin,
-        temporaryPassword,
+      const portalUrl = process.env.FRONTEND_URL ?? null;
+      const loginUrl = portalUrl ? `${portalUrl.replace(/\/$/, '')}/login` : null;
+      // The words are the tenant's "Other" email template (client request).
+      const mail = await this.emailTemplates.render(clientId, 'CLIENT_ADMIN_WELCOME', 'CLIENT_ADMIN', {
+        variant: existingLogin ? 'existingLogin' : 'newLogin',
+        vars: { company: company.name, provider: provider.name, loginUrl, username: user.username, email: user.email, password: temporaryPassword },
+        greetName: user.name, fallbackGreeting: 'Customer', linkUrl: loginUrl, orgName: provider.name,
       });
       await this.mailer.sendMail({ to: user.email, ...mail }, clientId);
     })().catch((e) => this.logger.error(`Welcome email for client ${companyId} failed: ${e?.message ?? e}`));

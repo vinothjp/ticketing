@@ -1,3 +1,4 @@
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { isS4Hana } from './deployment-model';
 import { CustomerCompanyProduct, CustomerCompany, Prisma } from '@prisma/client';
@@ -140,6 +141,7 @@ export class CustomerProductsService {
     private prisma: PrismaService,
     private mailer: MailerService,
     private notifications: NotificationsService,
+    private emailTemplates: EmailTemplatesService,
   ) {}
 
   // ---- coverage maths --------------------------------------------------------
@@ -1573,15 +1575,11 @@ export class CustomerProductsService {
       const email = p.email?.trim();
       if (!email || seen.has(email.toLowerCase())) continue;
       seen.add(email.toLowerCase());
-      const { html, text } = renderLetter({
-        greetName: p.name || p.username,
-        intro: `${n.body}\nThe request needs a decision from you or another administrator.`,
-        outro: 'Please open Product Requests in the portal to grant or decline it.',
-        link: { label: 'View Product Requests', url: portalLink(n.link) },
-        orgName,
+      const { subject, html, text } = await this.emailTemplates.render(clientId, 'PRODUCT_REQUESTED', 'PRODUCT_REQUEST_DECIDERS', {
+        vars: { title: n.title, summary: n.body }, greetName: p.name || p.username, linkUrl: portalLink(n.link), orgName,
       });
       try {
-        await this.mailer.sendMail({ to: email, subject: `[Product Request] - ${n.title}`, html, text }, clientId);
+        await this.mailer.sendMail({ to: email, subject, html, text }, clientId);
       } catch { /* best-effort */ }
     }
   }
@@ -2062,16 +2060,11 @@ export class CustomerProductsService {
     await this.notifications.notifyMany(admins.map((a) => a.id), { clientId, ...n });
     const to = [...new Set(admins.map((a) => a.email).filter(Boolean))].join(', ');
     if (!to || !(await this.mailer.isConfigured(clientId))) return;
-    const { html, text } = renderLetter({
-      intro: `${n.body}\n` + (phase === 'expired'
-        ? 'Please follow up with the client on renewing their coverage.'
-        : 'Please follow up with the client on the renewal before the coverage ends.'),
-      outro: 'You can renew or extend the coverage from the client\'s screen in the portal.',
-      link: { label: 'View Client', url: portalLink(n.link) },
-      orgName: await this.orgName(clientId),
+    const { subject, html, text } = await this.emailTemplates.render(clientId, 'COVERAGE_REMINDER_PROVIDER', 'TENANT_ADMINS', {
+      variant: phase, vars: { title: n.title, summary: n.body }, linkUrl: portalLink(n.link), orgName: await this.orgName(clientId),
     });
     try {
-      await this.mailer.sendMail({ to, subject: `[${phase === 'expired' ? 'Coverage Ended' : 'Renewal Due'}] - ${n.title}`, html, text }, clientId);
+      await this.mailer.sendMail({ to, subject, html, text }, clientId);
     } catch { /* best-effort */ }
   }
 
@@ -2088,19 +2081,13 @@ export class CustomerProductsService {
   ) {
     if (!company.contactEmail) return;
     if (!(await this.mailer.isConfigured(company.clientId))) return;
-    const { html, text } = renderLetter({
-      greetName: company.name,
-      intro: `${body}\n` + (phase === 'expired'
-        ? 'To continue receiving support without interruption, please renew your service with us.'
-        : 'To continue receiving support without interruption, please renew your service before it ends.'),
-      outro: 'Please contact us to renew or extend your service. Your coverage details are available under My Products in the support portal.',
-      link: { label: 'View My Products', url: portalLink('/my-products') },
-      thanks: 'Thank you for choosing our support services.',
-      orgName: await this.orgName(company.clientId),
+    const mail = await this.emailTemplates.render(company.clientId, 'COVERAGE_REMINDER_CLIENT', 'CLIENT_CONTACT', {
+      variant: phase, vars: { title: subject, summary: body }, greetName: company.name,
+      linkUrl: portalLink('/my-products'), orgName: await this.orgName(company.clientId),
     });
     try {
       await this.mailer.sendMail(
-        { to: company.contactEmail, subject: `[${phase === 'expired' ? 'Coverage Ended' : 'Renewal Reminder'}] - ${subject}`, html, text },
+        { to: company.contactEmail, ...mail },
         company.clientId,
       );
     } catch { /* best-effort */ }

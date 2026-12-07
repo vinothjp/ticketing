@@ -1,3 +1,4 @@
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailerService } from '../mail/mailer.service';
@@ -10,6 +11,7 @@ export class SmtpService {
   constructor(
     private prisma: PrismaService,
     private mailer: MailerService,
+    private emailTemplates: EmailTemplatesService,
   ) {}
 
   // A tenant's config is keyed by clientId; the platform-global fallback is id "global".
@@ -74,29 +76,12 @@ export class SmtpService {
     const org = clientId
       ? await this.prisma.client.findUnique({ where: { id: clientId }, select: { name: true } }).catch(() => null)
       : null;
-    const { html, text } = renderLetter({
-      fallbackGreeting: 'Administrator',
-      intro: 'This is a test email from the ticketing system to confirm that your mail settings are working.\n' +
-        'As you have received it, ticket notifications and other system emails will be delivered successfully.',
-      table: {
-        heading: 'Connection Details',
-        rows: [
-          ['Mail Server', host ?? 'Your mail server'],
-          ['Sent To', address],
-          ['Sent At', when],
-          ['Settings', clientId ? 'Organization email settings' : 'Platform (global) email settings'],
-        ],
-      },
-      outro: 'No action is required. If you did not run this test, please review the email configuration in the portal.',
-      orgName: org?.name,
+    const mail = await this.emailTemplates.render(clientId, 'SMTP_TEST', 'SENDER', {
+      variant: clientId ? 'tenant' : 'global', vars: { host, address, sentAt: when },
+      fallbackGreeting: 'Administrator', orgName: org?.name,
     });
     try {
-      await this.mailer.sendMail({
-        to: address,
-        subject: '[Test Email] - Mail settings are working',
-        html,
-        text,
-      }, clientId);
+      await this.mailer.sendMail({ to: address, ...mail }, clientId);
       return { success: true, message: `Connection successful — a test email was sent to ${address}` };
     } catch (err) {
       return {

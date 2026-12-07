@@ -1,3 +1,4 @@
+import { EmailTemplatesModule } from '../email-templates/email-templates.module';
 import { Module } from '@nestjs/common';
 import { CustomerCompaniesService } from './customer-companies.service';
 import { SupportHoursService } from './support-hours.service';
@@ -9,7 +10,7 @@ import { MailModule } from '../mail/mail.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [MailModule, NotificationsModule],
+  imports: [MailModule, NotificationsModule, EmailTemplatesModule],
   providers: [CustomerCompaniesService, SupportHoursService, CustomerProductsService, AmcExpiryService],
   controllers: [CustomerCompaniesController, MyCompanyController],
   exports: [CustomerCompaniesService, SupportHoursService, CustomerProductsService],

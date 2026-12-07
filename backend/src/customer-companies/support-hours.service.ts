@@ -1,3 +1,4 @@
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { Injectable } from '@nestjs/common';
 import { Prisma, CustomerCompany } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -25,6 +26,7 @@ export class SupportHoursService {
     private prisma: PrismaService,
     private mailer: MailerService,
     private notifications: NotificationsService,
+    private emailTemplates: EmailTemplatesService,
   ) {}
 
   /**
@@ -128,28 +130,16 @@ export class SupportHoursService {
     // Email: the company's contact address (best-effort — never block on SMTP).
     if (company.contactEmail && (await this.mailer.isConfigured(company.clientId))) {
       const org = await this.prisma.client.findUnique({ where: { id: company.clientId }, select: { name: true } }).catch(() => null);
-      const { html, text } = renderLetter({
-        greetName: company.name,
-        intro: `This is to inform you that ${usage.pct}% of your agreed support hours for the current support period have been used.\n` +
-          'Please plan your upcoming support requests accordingly.',
-        table: {
-          heading: 'Support Hours Details',
-          rows: [
-            ['Agreed Hours', String(usage.agreedHours)],
-            ['Hours Used', String(usage.usedHours)],
-            ['Hours Remaining', String(usage.remainingHours)],
-            ['Usage', `${usage.pct}%`],
-          ],
+      const mail = await this.emailTemplates.render(company.clientId, 'SUPPORT_HOURS_ALERT', 'CLIENT_CONTACT', {
+        vars: {
+          pct: String(usage.pct), agreedHours: String(usage.agreedHours), usedHours: String(usage.usedHours),
+          remainingHours: String(usage.remainingHours), thresholdPct: String(usage.thresholdPct),
         },
-        outro: `This notification is sent when usage crosses ${usage.thresholdPct}% of the agreed hours. ` +
-          'If you expect to need more support hours, please contact us to extend your service.',
-        link: { label: 'View My Products', url: portalLink('/my-products') },
-        thanks: 'Thank you for choosing our support services.',
-        orgName: org?.name,
+        greetName: company.name, linkUrl: portalLink('/my-products'), orgName: org?.name,
       });
       try {
         await this.mailer.sendMail(
-          { to: company.contactEmail, subject: `[Support Hours Alert] - ${usage.pct}% used`, html, text },
+          { to: company.contactEmail, ...mail },
           company.clientId,
         );
       } catch {

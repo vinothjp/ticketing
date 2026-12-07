@@ -1,3 +1,4 @@
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import {
   Injectable, NotFoundException, ForbiddenException, BadRequestException,
 } from '@nestjs/common';
@@ -28,6 +29,7 @@ export class ApprovalsService {
     private mailer: MailerService,
     private allocations: AssetAllocationsService,
     private notifications: NotificationsService,
+    private emailTemplates: EmailTemplatesService,
   ) {}
 
   list(ticketId: string, clientId: string, viewer: TicketViewer) {
@@ -111,29 +113,21 @@ export class ApprovalsService {
     void (async () => {
       if (!approver.email) return;
       const org = await this.prisma.client.findUnique({ where: { id: clientId }, select: { name: true } }).catch(() => null);
-      const { html, text } = renderLetter({
-        greetName: approver.name || approver.username,
-        intro: `${approval.requestedByName ?? 'A colleague'} has requested your approval ${asset ? 'for an asset ' : ''}on the following support ticket.\n` +
-          'Please review the request and approve or reject it.',
-        table: {
-          heading: asset ? 'Asset Request Details' : 'Approval Request Details',
-          rows: [
-            ['Ticket Number', ticket.ticketNumber],
-            ['Subject', ticket.subject],
-            ['Requested By', approval.requestedByName],
-            ['Asset', asset ? `${asset.assetId} — ${asset.assetName}` : null],
-            ['Asset Type', approval.assetType],
-            // A row of the table, like every ticket email's descriptive blocks.
-            ['Remarks', dto.comment],
-          ],
+      // The words are the tenant's "Other" email template (client request).
+      const { subject: mailSubject, html, text } = await this.emailTemplates.render(clientId, 'APPROVAL_REQUESTED', 'APPROVER', {
+        variant: asset ? 'asset' : 'approval',
+        vars: {
+          ticketNumber: ticket.ticketNumber, ticketSubject: ticket.subject, requestedBy: approval.requestedByName,
+          asset: asset ? `${asset.assetId} — ${asset.assetName}` : null, assetCode: asset?.assetId, assetName: asset?.assetName,
+          assetType: approval.assetType, remarks: dto.comment,
         },
-        outro: 'You can approve or reject the request from the Approvals tab of the ticket.',
-        link: { label: 'Review Request', url: portalLink(`/tickets/${ticketId}?tab=approvals`) },
+        greetName: approver.name || approver.username,
+        linkUrl: portalLink(`/tickets/${ticketId}?tab=approvals`),
         orgName: org?.name,
       });
       await this.mailer.sendMail({
         to: approver.email,
-        subject: `[${asset ? 'Asset Request' : 'Approval Required'}] - ${ticket.ticketNumber} · ${subject}`,
+        subject: mailSubject,
         html,
         text,
       }, clientId);

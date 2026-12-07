@@ -1,3 +1,4 @@
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../prisma/prisma.service';
@@ -6,7 +7,10 @@ import { renderLetter } from '../lib/letter-email';
 
 @Injectable()
 export class MailerService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private emailTemplates: EmailTemplatesService,
+  ) {}
 
   /** Effective SMTP config for a client: the client's own if enabled+complete, else the global fallback. */
   private async resolveConfig(clientId?: string | null) {
@@ -78,15 +82,9 @@ export class MailerService {
     const org = clientId
       ? await this.prisma.client.findUnique({ where: { id: clientId }, select: { name: true } }).catch(() => null)
       : null;
-    const { html, text } = renderLetter({
-      greetName: username,
-      intro: 'We have received a request to reset the password for your support portal account.\n' +
-        'Please use the link below to choose a new password. For your security, the link expires in 1 hour.',
-      table: { heading: 'Account Details', rows: [['Username', username], ['Email', to]] },
-      outro: 'If you did not request a password reset, please ignore this email — your password will remain unchanged.',
-      link: { label: 'Reset Password', url: resetUrl },
-      orgName: org?.name,
+    const mail = await this.emailTemplates.render(clientId, 'PASSWORD_RESET', 'USER', {
+      vars: { username, email: to }, greetName: username, linkUrl: resetUrl, orgName: org?.name,
     });
-    await this.sendMail({ to, subject: '[Password Reset] - Support Portal', html, text }, clientId);
+    await this.sendMail({ to, ...mail }, clientId);
   }
 }

@@ -11,6 +11,7 @@ import { PermissionsModule } from './permissions/permissions.module';
 import { ClientsModule } from './clients/clients.module';
 import { SmtpModule } from './smtp/smtp.module';
 import { NotificationRulesModule } from './notification-rules/notification-rules.module';
+import { EmailTemplatesModule } from './email-templates/email-templates.module';
 import { MyClientModule } from './my-client/my-client.module';
 import { TemplatesModule } from './templates/templates.module';
 import { PicklistsModule } from './picklists/picklists.module';
@@ -53,6 +54,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
     ClientsModule,
     SmtpModule,
     NotificationRulesModule,
+    EmailTemplatesModule,
     MyClientModule,
     TemplatesModule,
     PicklistsModule,

@@ -23,7 +23,10 @@ import { TICKET_COLUMNS, type TicketSheetRow } from './ticket-sheet';
 import {
   FREE_STATUS_LABELS, issueTypeLabel, offeredIssueTypes, pickLeastLoaded, routingIssueType, type AgentPicker,
 } from './auto-assign';
-import { formatTenantStamp, renderTicketEmail, ticketSubject, TICKET_STATUS, type TicketEmailContent, type TicketEmailFacts } from './ticket-email';
+import { formatTenantStamp, renderTicketTemplate, type TicketEmailFacts } from './ticket-email';
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
+import { TICKET_LINK_QUERY } from '../email-templates/ticket-email-defaults';
+import type { EmailTemplateContent } from '../email-templates/email-template-types';
 import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
 import { logCrActivity } from '../change-requests/cr-activity';
@@ -34,8 +37,8 @@ import { closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTic
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
 import {
-  fallbackBell, fallbackMail, planDelivery, rolesNamed,
-  type Audience, type Delivery, type EventBell, type EventMail, type NotifyPerson, type PersonRole,
+  fallbackBell, planDelivery, rolesNamed,
+  type Audience, type Delivery, type EventBell, type NotifyPerson, type PersonRole,
 } from './ticket-notify';
 
 /** The status label (lower-cased) that marks a ticket a duplicate and closes it. */
@@ -131,7 +134,14 @@ type EventContext = {
   actorId?: string | null;
   /** People a role names that the ticket row can't tell (e.g. the agents either side of a reassignment). */
   people?: Partial<Record<PersonRole, NotifyPerson[]>>;
-  mail?: Partial<Record<PersonRole | Audience, EventMail>>;
+  /**
+   * The emails' words are the tenant's email templates (client request); the
+   * sender picks the situation (`variant`), fills the placeholders (`vars`)
+   * and supplies the event's own rows (`extraFacts`).
+   */
+  variant?: string;
+  vars?: Record<string, string | null | undefined>;
+  extraFacts?: Record<string, string | null | undefined>;
   bell?: Partial<Record<PersonRole | Audience, EventBell>>;
   /** Appended to a fallback bell's body. */
   detail?: string | null;
@@ -142,118 +152,6 @@ type EventContext = {
   emailOff?: boolean;
 };
 
-/*
- * The team lead's email templates, one per event (wording theirs; the rows of
- * each "Ticket Details" table are the template's own). Kept together so two
- * events sending the same template — e.g. Created on raising and on a company
- * admin's approval — can't drift apart.
- */
-const MAIL = {
-  /** 1. Ticket Created — to the requester. */
-  created: (lead: string): TicketEmailContent => ({
-    intro: `${lead}\nOur support team will review your request and take the necessary action.`,
-    fields: ['number', 'subject', 'category', 'priority', 'status', 'createdDate', 'department'],
-    description: true,
-    outro: 'You can track the status of your request and add additional comments through the ticketing portal.',
-    thanks: 'Thank you for contacting the Support Team.',
-    signOff: 'Regards',
-  }),
-  /** 2. Ticket Assigned — to the agent. */
-  assigned: (): TicketEmailContent => ({
-    intro: 'A support ticket has been assigned to you.\nPlease review the ticket details and take the necessary action within the defined SLA.',
-    fields: ['number', 'subject', 'requestedBy', 'client', 'department', 'category', 'priority', 'assignedTeam', 'dueDate'],
-    description: true,
-    outro: 'Please acknowledge and begin working on the ticket.',
-    linkLabel: 'View Assigned Ticket',
-  }),
-  /** 3. Ticket Reassigned — to the new agent. */
-  reassigned: (previous: string, next: string): TicketEmailContent => ({
-    intro: 'The following support ticket has been reassigned to you.\nPlease review the ticket history, previous comments and actions before proceeding.',
-    fields: [
-      'number', 'subject', 'requestedBy', 'client', 'category', 'priority',
-      ['Previous Assigned Agent', previous], ['New Assigned Agent', next], 'assignedTeam', 'dueDate',
-    ],
-    outro: 'Please take ownership and proceed with the necessary action.',
-  }),
-  /** 4. Ticket Accepted — to the requester, once an agent has it. */
-  accepted: (): TicketEmailContent => ({
-    intro: 'Your support request has been reviewed and accepted by our support team.\nThe ticket is now assigned to the responsible support personnel for further action.',
-    fields: ['number', 'subject', 'category', 'priority', 'status', 'assignedTeam', 'assignedAgent', { key: 'dueDate', label: 'Expected SLA Due Date' }],
-    outro: 'Our team will keep you informed about further progress.',
-    thanks: 'Thank you for your patience.',
-  }),
-  /** 10. Ticket Closed — to the requester. */
-  closed: (): TicketEmailContent => ({
-    intro: 'Your support ticket has been successfully closed.\nThank you for confirming the resolution or for allowing the ticket to be closed in accordance with our support policy.',
-    fields: ['number', 'subject', 'category', 'priority', 'status', 'assignedAgent', 'createdDate', 'closedDate'],
-    resolution: 'Final Resolution',
-    outro: 'If you experience the same issue again, please raise a new support ticket through the portal and refer to this ticket number where relevant.',
-    linkLabel: 'View Closed Ticket',
-    thanks: 'Thank you for using our Support Desk.',
-  }),
-  /** 5. Additional Information Requested — to the requester. */
-  infoRequested: (info: string): TicketEmailContent => ({
-    intro: 'Our support team is reviewing your request. However, we require some additional information to proceed with the investigation.',
-    fields: ['number', 'subject', 'priority', 'assignedAgent', { key: 'status', label: 'Current Status' }],
-    sections: [{ title: 'Additional Information Required', body: info }],
-    outro: 'Please provide the requested information or attach the necessary documents through the ticketing portal.\n' +
-      'Your response will help us resolve the issue more efficiently.',
-    linkLabel: 'Respond to Ticket',
-    linkQuery: '?tab=conversation',
-  }),
-  /** 6. Requestor Responded — to the assigned agent. */
-  requesterResponded: (response: string): TicketEmailContent => ({
-    intro: 'The requestor has provided an update to the following support ticket.',
-    fields: ['number', 'subject', 'requestedBy', 'client', 'department', 'priority', { key: 'status', label: 'Current Status' }],
-    sections: [{ title: 'Requestor Response', body: response }],
-    outro: "Please review the requestor's response and proceed with the necessary action.",
-    linkQuery: '?tab=conversation',
-  }),
-  /** 7. Ticket In Progress — to the requester. */
-  inProgress: (latestUpdate: string | null): TicketEmailContent => ({
-    intro: 'We would like to inform you that our support team has started working on your request.',
-    fields: ['number', 'subject', 'priority', 'status', 'assignedAgent', { key: 'assignedTeam', label: 'Support Team' }],
-    sections: [{ title: 'Latest Update', body: latestUpdate }],
-    outro: 'Our support team is actively investigating the issue and will keep you informed of further developments.',
-    linkLabel: 'Track Ticket',
-  }),
-  /** 11. SLA Breached — to the assigned agent, sent with the escalation. */
-  slaBreached: (breachedOn: string | null, delay: string, remarks: string | null, escalatedTo: string | null): TicketEmailContent => ({
-    intro: 'This is to notify you that the following support ticket assigned to you has breached its defined Service Level Agreement (SLA).\n' +
-      'Immediate attention is required to review the delay and ensure appropriate action is taken.',
-    fields: [
-      'number', 'subject', 'requestedBy', 'client', 'category', 'priority',
-      { key: 'status', label: 'Current Status' }, 'assignedAgent', { key: 'assignedTeam', label: 'Support Team' },
-      'dueDate', ['SLA Breach Date', breachedOn], ['Delay Duration', delay],
-    ],
-    sections: [{ title: 'Current Ticket Remarks', body: remarks ?? 'No update has been recorded on the ticket yet.' }],
-    outro: 'Please review the ticket and take the necessary corrective action.' +
-      (escalatedTo ? ` The ticket has also been escalated to ${escalatedTo}.` : ''),
-    linkLabel: 'View Breached Ticket',
-  }),
-  /** 12. Ticket Escalated (with 11. SLA Breached's timings) — to the project manager. */
-  escalated: (breachedOn: string | null, delay: string, remarks: string | null): TicketEmailContent => ({
-    intro: 'The following support ticket has been escalated to you and requires your attention.\n' +
-      'The escalation has been raised automatically because the ticket has breached its resolution SLA.',
-    fields: [
-      'number', 'subject', 'requestedBy', 'client', 'department', 'category', 'priority',
-      { key: 'status', label: 'Current Status' }, { key: 'assignedAgent', label: 'Current Assigned Agent' },
-      { key: 'assignedTeam', label: 'Support Team' }, ['Escalation Level', 'Level 1 — Project Manager'],
-      'dueDate', ['SLA Breach Date', breachedOn], ['Delay Duration', delay],
-    ],
-    sections: [
-      { title: 'Escalation Reason', body: 'The ticket was not resolved within its SLA resolution time.' },
-      { title: 'Escalation Remarks', body: remarks ?? 'No update has been recorded on the ticket by the support team.' },
-    ],
-    outro: 'Please review the ticket and provide the necessary direction to ensure timely resolution.',
-    linkLabel: 'View Escalated Ticket',
-  }),
-  /** Closed — the agents' copy (no template of its own; same rows the staff templates use). */
-  closedForAgents: (intro: string): TicketEmailContent => ({
-    intro,
-    fields: ['number', 'subject', 'requestedBy', 'client', 'priority', 'status', 'resolvedDate', 'closedDate'],
-  }),
-};
 const isAdmin = (viewer: TicketViewer) => viewer.roles.includes('Admin');
 // Customer side = a company's own admin + its employees.
 const isCustomerAdmin = (viewer: TicketViewer) => viewer.roles.includes('CustomerAdmin');
@@ -275,6 +173,7 @@ export class TicketsService {
     private notifications: NotificationsService,
     private customerProducts: CustomerProductsService,
     private notificationRules: NotificationRulesService,
+    private emailTemplates: EmailTemplatesService,
   ) {}
 
   async create(dto: CreateTicketDto, clientId: string, actorId: string, viewer?: TicketViewer) {
@@ -548,12 +447,7 @@ export class TicketsService {
         clientId,
         ticket,
         [{ email: me?.email || ticket.requestorEmail, username: me?.username, name: me?.name }],
-        'Created',
-        {
-          ...MAIL.created('Your support request has been successfully registered in our service desk.'),
-          intro: 'Your support request has been successfully registered in our service desk.\n' +
-            'It needs approval before our support team can take action, and you will be informed at each step.',
-        },
+        { event: 'TICKET_HELD_RECEIPT', recipient: 'RAISER' },
         `the receipt for ${ticket.ticketNumber}`,
       );
       await this.bellHeldReceipt(clientId, ticket, viewer.id, needsCustomerApproval);
@@ -569,7 +463,7 @@ export class TicketsService {
     if (!needsApproval) {
       await this.goLive(clientId, ticket, actorId, {
         routes: isCustomerTicket,
-        lead: 'Your support request has been successfully registered in our service desk.',
+        variant: 'raised',
       });
     }
 
@@ -679,29 +573,17 @@ export class TicketsService {
     clientId: string,
     ticket: NotifyTicket & { moduleId: string | null; consultantType: string | null },
     actorId: string,
-    opts: { routes: boolean; lead: string; ackBody?: string; skipRoles?: PersonRole[] },
+    opts: { routes: boolean; variant: 'raised' | 'approved' | 'companyApproved'; approverName?: string | null; ackBody?: string; skipRoles?: PersonRole[] },
   ) {
     const route = opts.routes ? await this.autoRoute(clientId, ticket, actorId) : null;
     const n = ticket.ticketNumber;
     const label = `${n} — ${ticket.subject}`;
-    const forStaff: EventMail = {
-      subject: 'Created',
-      content: {
-        intro: 'A new support ticket has been raised.',
-        fields: ['number', 'subject', 'requestedBy', 'client', 'department', 'category', 'priority', 'assignedTeam', 'dueDate'],
-        description: true,
-        linkLabel: 'View Ticket',
-      },
-    };
     await this.fireEvent(clientId, 'TICKET_CREATED', {
       ticket,
       actorId,
       skipRoles: [...(opts.skipRoles ?? []), ...(route?.unassigned ? (['PROJECT_MANAGER'] as const) : [])],
-      mail: {
-        client: { subject: 'Created', content: MAIL.created(opts.lead) },
-        agent: forStaff,
-        staff: forStaff,
-      },
+      variant: opts.variant,
+      vars: { approverName: opts.approverName },
       bell: {
         client: {
           type: 'TICKET_ACK', title: 'Ticket received',
@@ -754,17 +636,7 @@ export class TicketsService {
       await this.fireEvent(clientId, 'TICKET_ASSIGNED', {
         ticket, actorId,
         people: { ASSIGNED_AGENT: asPeople(incoming), NEW_ASSIGNED_AGENT: asPeople(incoming) },
-        mail: {
-          agent: { subject: 'Assigned', content: MAIL.assigned() },
-          staff: {
-            subject: 'Assigned',
-            content: {
-              intro: `The following support ticket has been assigned to ${to}.`,
-              fields: ['number', 'subject', 'requestedBy', 'client', 'priority', 'status', 'assignedAgent', 'assignedTeam', 'dueDate'],
-            },
-          },
-          client: { subject: 'Accepted', content: MAIL.accepted() },
-        },
+        vars: { to },
         bell: {
           agent: toAgent,
           PROJECT_MANAGER: { type: 'PM_TICKET_ASSIGNED', title: 'Ticket assigned', body: `${label} · to ${to}` },
@@ -775,20 +647,16 @@ export class TicketsService {
       await this.fireEvent(clientId, 'TICKET_ACCEPTED', {
         ticket, actorId,
         people: { ASSIGNED_AGENT: asPeople(incoming), NEW_ASSIGNED_AGENT: asPeople(incoming) },
-        mail: { client: { subject: 'Accepted', content: MAIL.accepted() } },
+        vars: { to },
         bell: { client: { type: 'TICKET_ACCEPTED', title: 'Ticket accepted', body: `${label} has been assigned to ${to}.` } },
         detail: `assigned to ${to}`,
       });
       return;
     }
 
-    const handover = previous.length > 0 && incoming.length > 0;
     const summary = incoming.length
       ? `${label} has moved from ${from} to ${to}.`
       : `${label} is no longer assigned to anyone.`;
-    // The email's Previous / New Assigned Agent rows carry each agent's mobile
-    // and email too, like every Assigned Agent row.
-    const toNew: EventMail = { subject: 'Reassigned', content: MAIL.reassigned(agentContact(previous), agentContact(incoming)) };
     await this.fireEvent(clientId, 'TICKET_REASSIGNED', {
       ticket, actorId,
       people: {
@@ -796,48 +664,12 @@ export class TicketsService {
         ASSIGNED_AGENT: asPeople(incoming),
         PREVIOUS_AGENT: asPeople(previous.filter((p) => !incoming.some((x) => x.id === p.id))),
       },
-      mail: {
-        NEW_ASSIGNED_AGENT: toNew,
-        ASSIGNED_AGENT: toNew,
-        PREVIOUS_AGENT: {
-          subject: 'Reassigned',
-          content: {
-            intro: incoming.length
-              ? `The following support ticket has been handed over from you to ${to}.`
-              : 'The following support ticket is no longer assigned to you.',
-            fields: ['number', 'subject', 'requestedBy', 'client', 'priority', 'status', 'assignedAgent'],
-          },
-        },
-        client: {
-          subject: 'Reassigned',
-          content: incoming.length
-            ? {
-                ...MAIL.accepted(),
-                intro: `Your support ticket has been reassigned to ${to}, who will now take it forward.\n` +
-                  'All previous updates and comments remain on the ticket.',
-              }
-            : {
-                intro: 'Your support ticket is being reassigned within our support team.\nA new agent will be assigned to it shortly.',
-                fields: ['number', 'subject', 'priority', 'status'],
-                outro: 'Our team will keep you informed about further progress.',
-                thanks: 'Thank you for your patience.',
-              },
-        },
-        staff: {
-          subject: incoming.length ? 'Reassigned' : 'Unassigned',
-          content: {
-            intro: incoming.length
-              ? `The following support ticket has been reassigned from ${from} to ${to}.`
-              : `The following support ticket is no longer assigned to anyone${from ? ` (previously ${from})` : ''} and needs an agent.`,
-            fields: [
-              'number', 'subject', 'requestedBy', 'client', 'priority', 'status',
-              ...(handover ? [['Previous Assigned Agent', from] as [string, string]] : []),
-              'assignedAgent', 'assignedTeam', 'dueDate',
-            ],
-            outro: incoming.length ? undefined : 'Please assign an agent to the ticket through the ticketing portal.',
-          },
-        },
-      },
+      // Handed over, or left with nobody — the template says which.
+      variant: incoming.length ? 'handover' : 'unassigned',
+      vars: { to, from },
+      // The email's Previous / New Assigned Agent rows carry each agent's mobile
+      // and email too, like every Assigned Agent row.
+      extraFacts: { previousAgent: agentContact(previous), newAgent: agentContact(incoming) },
       bell: {
         NEW_ASSIGNED_AGENT: toAgent,
         ASSIGNED_AGENT: toAgent,
@@ -878,6 +710,7 @@ export class TicketsService {
       // after the subject, since it's the client the work is for, not theirs.
       const raiserName = raiser ? displayName(raiser) : 'Someone';
       const who = raiser?.customerCompanyId && company ? `${raiserName} (${company.name})` : raiserName;
+      // The bell's wording (the email's is its template).
       const forWhom = !raiser?.customerCompanyId && company ? ` (${company.name})` : '';
       const forwarded = forwardedBy ? ` Approved by their company admin, ${forwardedBy}.` : '';
       await this.notifications.notifyMany(admins.map((a) => a.id), {
@@ -889,14 +722,9 @@ export class TicketsService {
         clientId,
         ticket,
         admins,
-        'Approval Required',
         {
-          intro: `${who} has raised the following ${templateName}${forWhom}, which requires your approval.${forwarded}\n` +
-            'No agent can be assigned and no work can begin on it until it is approved.',
-          fields: ['number', 'subject', 'requestedBy', 'client', 'category', 'priority', 'status', 'createdDate'],
-          description: true,
-          outro: 'Please review the request under Awaiting approval on the ticket list and approve or reject it. The requester will be informed of your decision.',
-          linkLabel: 'Review Request',
+          event: 'TICKET_APPROVAL_REQUESTED', recipient: 'TENANT_ADMINS',
+          vars: { who, templateName, forClient: !raiser?.customerCompanyId && company ? company.name : null, forwardedBy },
         },
         `the approval request for ${ticket.ticketNumber}`,
       );
@@ -942,15 +770,7 @@ export class TicketsService {
           clientId,
           ticket,
           companyAdmins,
-          'Approval Required',
-          {
-            intro: `${who} has raised the following ${templateName}, which requires your approval.\n` +
-              'It will be sent to your service provider only once you approve it.',
-            fields: ['number', 'subject', 'requestedBy', 'department', 'category', 'priority', 'status', 'createdDate'],
-            description: true,
-            outro: `Please review the request under Awaiting approval on your ticket list and approve or reject it. ${who} will be informed of your decision.`,
-            linkLabel: 'Review Request',
-          },
+          { event: 'TICKET_COMPANY_APPROVAL_REQUESTED', recipient: 'CLIENT_ADMIN', vars: { who, templateName } },
           `the customer approval request for ${ticket.ticketNumber}`,
         );
       }
@@ -1047,8 +867,8 @@ export class TicketsService {
     clientId: string,
     ticket: EmailTicket,
     recipients: { email: string | null; username?: string | null; name?: string | null }[],
-    subject: string,
-    content: TicketEmailContent,
+    /** An "Other" email (`email-templates/other-email-defaults.ts`): its words are the tenant's template. */
+    email: { event: string; recipient: string; variant?: string; vars?: Record<string, string | null | undefined> },
     context: string,
   ) {
     try {
@@ -1066,10 +886,11 @@ export class TicketsService {
       }
       // One lookup per email event: every recipient reads the same facts.
       const facts = await this.ticketEmailFacts(clientId, ticket);
+      const template = await this.emailTemplates.effective(clientId, email.event, email.recipient, email.variant ?? '');
       for (const [i, r] of list.entries()) {
-        const { html, text } = renderTicketEmail(facts, content, displayName(r) || null);
+        const { subject, html, text } = renderTicketTemplate(this.emailTemplates, template, facts, { vars: email.vars, greetName: displayName(r) || null });
         await this
-          .queueMail({ to: r.email!.trim(), subject: ticketSubject(facts, subject), html, text }, clientId, { critical: i === 0 && !!facts.isCritical })
+          .queueMail({ to: r.email!.trim(), subject, html, text }, clientId, { critical: i === 0 && !!facts.isCritical })
           .catch((err) => this.logger.error(`Failed to email ${context}`, err instanceof Error ? err.stack : String(err)));
       }
     } catch (err) {
@@ -1127,25 +948,31 @@ export class TicketsService {
       }
       // One lookup per event: every recipient reads the ticket as it now stands.
       const facts = await this.ticketEmailFacts(clientId, t);
+      // Each recipient's email is their template for this event and situation.
+      const cache = new Map<string, EmailTemplateContent>();
+      const write = async (recipient: string, greetName: string | null) => {
+        if (!cache.has(recipient)) cache.set(recipient, await this.emailTemplates.effective(clientId, event, recipient, ctx.variant ?? ''));
+        return renderTicketTemplate(this.emailTemplates, cache.get(recipient)!, facts, {
+          vars: ctx.vars, extraFacts: ctx.extraFacts, linkQuery: TICKET_LINK_QUERY[event], greetName,
+        });
+      };
       const seen = new Set<string>();
       let first = true;
       for (const d of mails) {
         const to = d.person.email!.trim();
         if (seen.has(to.toLowerCase())) continue;
         seen.add(to.toLowerCase());
-        const m = pick(ctx.mail, d) ?? fallbackMail(event, d.audience, t.ticketNumber);
-        const { html, text } = renderTicketEmail(facts, m.content, displayName(d.person) || null);
+        const { subject, html, text } = await write(d.role, displayName(d.person) || null);
         await this.queueMail(
-          { to, subject: ticketSubject(facts, m.subject), html, text }, clientId,
+          { to, subject, html, text }, clientId,
           { helpdesk: first && !!helpdeskTo, critical: first && !!facts.isCritical },
         );
         first = false;
         if (d.person.id) reached.add(d.person.id);
       }
       if (first && helpdeskTo) {
-        const m = ctx.mail?.client ?? ctx.mail?.staff ?? ctx.mail?.agent ?? fallbackMail(event, 'staff', t.ticketNumber);
-        const { html, text } = renderTicketEmail(facts, m.content, null);
-        await this.queueMail({ to: helpdeskTo, subject: ticketSubject(facts, m.subject), html, text }, clientId, { critical: !!facts.isCritical });
+        const { subject, html, text } = await write('HELPDESK_EMAIL', null);
+        await this.queueMail({ to: helpdeskTo, subject, html, text }, clientId, { critical: !!facts.isCritical });
       }
     } catch (err) {
       this.logger.error(`Failed to send ${event} for ${t.ticketNumber}`, err instanceof Error ? err.stack : String(err));
@@ -1195,6 +1022,7 @@ export class TicketsService {
       case 'TASK_ASSIGNEE':
         return []; // only a task event knows, and it passes them in
       case 'FUNCTIONAL_AGENT':
+      case 'DEFECT_ASSIGNEE':
         return []; // a change request's — named only by the CR events
       case 'TECHNICAL_LEAD': {
         // The Organization screen's lead for this ticket's product line.
@@ -1256,12 +1084,13 @@ export class TicketsService {
       const link = `/tickets/${ticketId}?tab=tasks`;
       const by = actor ? displayName(actor) : 'A colleague';
       const to = assignee ? displayName(assignee) : 'nobody yet';
-      const taskRows: [string, string | null | undefined][] = [
-        ['Task', `${p.taskCode} — ${p.taskTitle}`],
-        ['Task Assignee', assignee ? agentContact([assignee]) : 'Not assigned yet'],
-        ['Task Details', p.description?.trim() || null],
-      ];
-      const ticketRows = ['number', 'subject', 'requestedBy', 'client', 'product', 'priority', 'status', 'assignedAgent'] as const;
+      // The task's own rows in its emails (the templates name them).
+      const taskFacts = {
+        task: `${p.taskCode} — ${p.taskTitle}`,
+        taskAssignee: assignee ? agentContact([assignee]) : 'Not assigned yet',
+        taskDetails: p.description?.trim() || null,
+      };
+      const taskVars = { by, to, taskCode: p.taskCode, taskTitle: p.taskTitle };
       const taskAssigneePeople = assignee ? [assignee] : [];
 
       let reached = new Set<string>();
@@ -1269,19 +1098,9 @@ export class TicketsService {
         reached = await this.fireEvent(clientId, 'TECHNICAL_ASSISTANCE_REQUESTED', {
           ticket, actorId: p.actorId,
           people: { TASK_ASSIGNEE: taskAssigneePeople },
-          mail: {
-            agent: {
-              subject: `Technical Assistance ${p.taskCode}`,
-              content: {
-                intro: `${by} has requested technical assistance on the following ticket, and the task below has been assigned to ${to}.\n` +
-                  'Please review it, and either work on it yourself or assign it to a technical consultant.',
-                fields: [...ticketRows, ...taskRows],
-                outro: 'Open the task from the ticket\'s Tasks tab to change its assignee or log the work.',
-                linkLabel: 'View Task',
-                linkQuery: '?tab=tasks',
-              },
-            },
-          },
+          variant: 'task',
+          vars: taskVars,
+          extraFacts: taskFacts,
           bell: {
             agent: {
               type: 'TECHNICAL_ASSISTANCE_REQUESTED', title: 'Technical assistance requested',
@@ -1296,27 +1115,9 @@ export class TicketsService {
         ticket, actorId: p.actorId,
         people: { TASK_ASSIGNEE: taskAssigneePeople },
         skipUserIds: [...reached],
-        mail: {
-          TASK_ASSIGNEE: {
-            subject: `Task ${p.reassigned ? 'Reassigned' : 'Assigned'} ${p.taskCode}`,
-            content: {
-              intro: `A task on the following ticket has been ${p.reassigned ? 'reassigned' : 'assigned'} to you by ${by}.\n` +
-                'Please review it and take the necessary action.',
-              fields: [...ticketRows, ...taskRows],
-              linkLabel: 'View Task',
-              linkQuery: '?tab=tasks',
-            },
-          },
-          agent: {
-            subject: `Task Assigned ${p.taskCode}`,
-            content: {
-              intro: `A task on the following ticket has been assigned to ${to} by ${by}.`,
-              fields: [...ticketRows, ...taskRows],
-              linkLabel: 'View Task',
-              linkQuery: '?tab=tasks',
-            },
-          },
-        },
+        variant: p.reassigned ? 'reassigned' : 'assigned',
+        vars: taskVars,
+        extraFacts: taskFacts,
         bell: {
           TASK_ASSIGNEE: {
             type: 'TASK_ASSIGNED', title: p.reassigned ? 'Task reassigned to you' : 'Task assigned to you',
@@ -1359,19 +1160,8 @@ export class TicketsService {
       await this.fireEvent(clientId, 'TECHNICAL_ASSISTANCE_REQUESTED', {
         ticket, actorId: p.actorId,
         people: { TECHNICAL_LEAD: [consultant] },
-        mail: {
-          agent: {
-            subject: `Technical Assistance ${p.category}`,
-            content: {
-              intro: `${by} has ${what} technical assistance (${p.category}) on the following ticket.\n` +
-                (p.note ? `Reason: ${p.note}\n` : '') +
-                'Please review it and raise the task for yourself or a technical team member.',
-              fields: ['number', 'subject', 'requestedBy', 'client', 'product', 'priority', 'status', 'assignedAgent'],
-              linkLabel: 'View Ticket',
-              linkQuery: '?tab=tasks',
-            },
-          },
-        },
+        variant: p.note ? 'categoryReopened' : 'category',
+        vars: { by, category: p.category, note: p.note },
         bell: {
           agent: {
             type: 'TECHNICAL_ASSISTANCE_REQUESTED', title: `Technical assistance ${what}`,
@@ -2359,12 +2149,7 @@ export class TicketsService {
       });
       await this.fireEvent(clientId, 'INFO_REQUESTED', {
         ticket, actorId,
-        mail: {
-          client: {
-            subject: TICKET_STATUS,
-            content: MAIL.infoRequested(info),
-          },
-        },
+        vars: { info },
         bell: {
           client: {
             type: 'TICKET_INFO_REQUESTED', link: `/tickets/${ticket.id}?tab=conversation`,
@@ -2425,12 +2210,7 @@ export class TicketsService {
       const excerpt = response.trim();
       await this.fireEvent(clientId, 'REQUESTER_RESPONDED', {
         ticket: t, actorId: opts.actorUserId, emailOff: !opts.email,
-        mail: {
-          agent: {
-            subject: 'Requestor Responded',
-            content: MAIL.requesterResponded(excerpt),
-          },
-        },
+        vars: { response: excerpt },
         bell: {
           agent: {
             type: 'TICKET_REQUESTER_RESPONDED', title: `Client responded · ${t.ticketNumber}`,
@@ -2479,12 +2259,7 @@ export class TicketsService {
     try {
       await this.fireEvent(clientId, 'TICKET_IN_PROGRESS', {
         ticket, actorId,
-        mail: {
-          client: {
-            subject: TICKET_STATUS,
-            content: MAIL.inProgress(await this.latestStaffUpdate(ticket.id)),
-          },
-        },
+        vars: { latestUpdate: await this.latestStaffUpdate(ticket.id) },
         bell: {
           client: { type: 'TICKET_IN_PROGRESS', title: 'Ticket in progress', body: `${ticket.ticketNumber} — ${ticket.subject} is being worked on.` },
         },
@@ -2586,7 +2361,8 @@ export class TicketsService {
       const label = `${t.ticketNumber} — ${t.subject}`;
       const reached = await this.fireEvent(clientId, 'TICKET_ESCALATED', {
         ticket: t,
-        mail: { staff: { subject: 'Escalated', content: MAIL.escalated(breachedOn, delay, remarks) } },
+        vars: { remarks, delay },
+        extraFacts: { slaBreachDate: breachedOn, delayDuration: delay },
         bell: {
           staff: {
             type: 'TICKET_SLA_ESCALATED', title: `SLA breached · ${t.ticketNumber}`,
@@ -2608,9 +2384,8 @@ export class TicketsService {
       await this.fireEvent(clientId, 'SLA_BREACHED', {
         ticket: t,
         skipUserIds: [...reached],
-        mail: {
-          agent: { subject: 'SLA Breached', content: MAIL.slaBreached(breachedOn, delay, remarks, escalatedTo) },
-        },
+        vars: { remarks, delay, escalatedTo },
+        extraFacts: { slaBreachDate: breachedOn, delayDuration: delay },
         bell: {
           agent: {
             type: 'TICKET_SLA_BREACHED', title: `SLA breached · ${t.ticketNumber}`,
@@ -3217,30 +2992,10 @@ export class TicketsService {
       type: 'TICKET_CLOSED', title: 'Ticket closed automatically',
       body: `${label} was resolved more than ${days} day(s) ago and had no acknowledgement, so it has been closed.`,
     };
-    const agentMail: EventMail =
-      how === 'AUTO'
-        ? {
-            subject: TICKET_STATUS,
-            content: MAIL.closedForAgents(
-              `The following ticket was resolved more than ${days} day(s) ago and the client did not acknowledge the resolution.\n` +
-                'It has therefore been closed automatically in accordance with the support policy.',
-            ),
-          }
-        : {
-            subject: TICKET_STATUS,
-            content: MAIL.closedForAgents(
-              how === 'ACKNOWLEDGED'
-                ? 'The client has acknowledged the resolution of the following ticket, and it has now been closed.\nThank you for your work on it.'
-                : 'The following ticket has been closed.',
-            ),
-          };
     await this.fireEvent(clientId, 'TICKET_CLOSED', {
       ticket, actorId,
-      mail: {
-        client: { subject: TICKET_STATUS, content: MAIL.closed() },
-        agent: agentMail,
-        staff: agentMail,
-      },
+      variant: how === 'ACKNOWLEDGED' ? 'acknowledged' : how === 'AUTO' ? 'auto' : 'staff',
+      vars: { days: String(days) },
       bell: {
         agent:
           how === 'ACKNOWLEDGED'
@@ -3762,39 +3517,16 @@ export class TicketsService {
         ? `at ${asker.customerCompanyId ? "the client's" : `${displayName(asker)}'s`} request (approved by ${by})`
         : actor?.customerCompanyId ? `by the client (${by})` : `by ${by}`;
       const byClient = !!(asker ?? actor)?.customerCompanyId;
-      const toAgents: EventMail = {
-        subject: TICKET_STATUS,
-        content: {
-          intro: `The following ticket has been reopened ${how} and requires further attention.`,
-          fields: [
-            'number', 'subject', 'requestedBy', 'client', 'priority',
-            ['Previous Status', await this.statusDisplay(clientId, ticket.ticketStatus)],
-            { key: 'status', label: 'Current Status' }, 'assignedTeam',
-          ],
-          sections: [{ title: 'Reason for Reopening', body: reason }],
-          outro: 'Please review the previous resolution and the latest comments before proceeding.',
-          linkLabel: 'View Reopened Ticket',
-        },
-      };
+      // The status it was in before the reopen — the agents' email shows it.
+      const previousStatus = await this.statusDisplay(clientId, ticket.ticketStatus);
       const bell: EventBell = {
         type: 'TICKET_REOPENED', title: byClient ? 'Ticket reopened by the client' : 'Ticket reopened',
         body: `${label}. Reason: ${reason}`,
       };
       await this.fireEvent(clientId, 'TICKET_REOPENED', {
         ticket, actorId,
-        mail: {
-          agent: toAgents,
-          staff: toAgents,
-          client: {
-            subject: TICKET_STATUS,
-            content: {
-              intro: 'Your support ticket has been reopened, and our support team will continue working on it.',
-              fields: ['number', 'subject', 'priority', 'status', 'assignedAgent'],
-              sections: [{ title: 'Reason for Reopening', body: reason }],
-              outro: 'Our team will keep you informed about further progress.',
-            },
-          },
-        },
+        vars: { reopenedBy: how, reason },
+        extraFacts: { previousStatus },
         bell: {
           agent: bell,
           staff: bell,
@@ -3860,15 +3592,7 @@ export class TicketsService {
           clientId,
           t,
           [pm],
-          'Assignment Required',
-          {
-            intro: `The following support ticket${company?.name ? ` from ${company.name}` : ''} has no agent assigned, as ${reason}.\n` +
-              'As the project manager for this client\'s product, please assign an agent so that work can begin within the defined SLA.',
-            fields: ['number', 'subject', 'requestedBy', 'client', 'product', 'category', 'priority', 'status', 'createdDate', 'dueDate'],
-            description: true,
-            outro: 'Please open the ticket, select an agent in the Assigned agent field and save. The requester will be informed once an agent is assigned.',
-            linkLabel: 'Assign Ticket',
-          },
+          { event: 'TICKET_NEEDS_AGENT', recipient: 'PROJECT_MANAGER', vars: { company: company?.name, reason } },
           `the unassigned alert for ${t.ticketNumber}`,
         );
       }
@@ -3993,15 +3717,7 @@ export class TicketsService {
         clientId,
         ticket,
         deciders,
-        'Reopen Requested',
-        {
-          intro: `${who} has requested to reopen the following ticket.\nThe ticket remains closed until the request is approved.`,
-          fields: ['number', 'subject', 'requestedBy', 'client', 'priority', { key: 'status', label: 'Current Status' }, 'assignedAgent', 'resolvedDate'],
-          resolution: 'Previous Resolution',
-          sections: [{ title: 'Reason for Reopening', body: reason }],
-          outro: 'Please review the previous resolution and the reason given, then approve or reject the request under Awaiting approval on the ticket list.',
-          linkLabel: 'Review Request',
-        },
+        { event: 'TICKET_REOPEN_REQUESTED', recipient: 'REOPEN_DECIDER', vars: { who, reason } },
         `the reopen request for ${ticket.ticketNumber}`,
       );
     } catch (err) {
@@ -4126,24 +3842,7 @@ export class TicketsService {
           clientId,
           ticket,
           [requester],
-          approved
-            ? 'Reopen Approved'
-            : 'Reopen Not Approved',
-          approved
-            ? {
-                intro: `Your request to reopen the following ticket has been approved by ${by}.\n` +
-                  'The ticket is open again and our support team will continue working on it.',
-                fields: ['number', 'subject', 'priority', 'status', 'assignedAgent', 'assignedTeam'],
-                outro: 'Our team will keep you informed about further progress.',
-                thanks: 'Thank you for your patience.',
-              }
-            : {
-                intro: `Your request to reopen the following ticket has been reviewed by ${by} and was not approved.\n` +
-                  'The ticket therefore remains closed.',
-                fields: ['number', 'subject', 'priority', 'status', 'assignedAgent', 'closedDate'],
-                sections: [{ title: 'Remarks', body: note ?? '' }],
-                outro: 'If the issue still needs attention, please raise a new support ticket through the portal and refer to this ticket number where relevant.',
-              },
+          { event: 'TICKET_REOPEN_DECIDED', recipient: 'REOPEN_REQUESTER', variant: approved ? 'approved' : 'rejected', vars: { by, note } },
           `the reopen decision for ${ticket.ticketNumber}`,
         );
       }
@@ -4165,7 +3864,7 @@ export class TicketsService {
     // The raiser and the requester hear of the approval from `notifyDecision`,
     // so 1. Created leaves the requester out rather than tell them twice.
     const updated = await this.openHeldTicket(ticket, clientId, actorId, 'Ticket approved', {
-      lead: 'Your support request has been approved and registered in our service desk.',
+      variant: 'approved',
       skipRoles: ['REQUESTOR'],
     });
     await this.notifyDecision(clientId, { ...updated, templateName: ticket.template?.name ?? 'Ticket' }, 'APPROVED');
@@ -4238,7 +3937,7 @@ export class TicketsService {
     clientId: string,
     actorId: string,
     summary: string,
-    live: { lead: string; ackBody?: string; skipRoles?: PersonRole[] },
+    live: { variant: 'approved' | 'companyApproved'; approverName?: string | null; ackBody?: string; skipRoles?: PersonRole[] },
   ) {
     const id = ticket.id;
     const initial =
@@ -4362,7 +4061,6 @@ export class TicketsService {
       const company = ticket.customerCompanyId
         ? await this.prisma.customerCompany.findUnique({ where: { id: ticket.customerCompanyId }, select: { name: true } })
         : null;
-      const what = `Your ${ticket.templateName}${company ? ` for ${company.name}` : ''}`;
       // The raiser and, when someone else, the requester — one send each.
       await this.mailEach(
         clientId,
@@ -4371,33 +4069,11 @@ export class TicketsService {
           ...(raiser ? [{ email: raiser.email, name: displayName(raiser) }] : []),
           { email: ticket.requestorEmail, name: ticket.requestorName },
         ],
-        approved
-          ? isChange ? 'Change Request Approved' : 'Approved'
-          : 'Not Approved',
-        approved && isChange
-          ? {
-              // The one notice an approved Change Request ticket sends (client
-              // request) — no separate Resolved email.
-              intro: `${what} has been reviewed and approved.\n` +
-                (crNumber
-                  ? `It is registered in Change Request as ${crNumber}, where its progress continues.`
-                  : 'Its progress continues in Change Request.'),
-              fields: ['number', 'subject', 'priority', 'status'],
-              outro: 'You can follow the change through the ticketing portal.',
-            }
-          : approved
-          ? {
-              // 4. Ticket Accepted — its SLA clock starts on this approval.
-              ...MAIL.accepted(),
-              intro: `${what} has been reviewed and accepted by our support team.\n` +
-                'The ticket is now open and will be handled by the responsible support personnel; its SLA started on approval.',
-            }
-          : {
-              intro: `${what} has been reviewed and was not approved.\nNo work will be carried out on this ticket.`,
-              fields: ['number', 'subject', 'category', 'priority', 'status'],
-              sections: [{ title: 'Reason', body: ticket.rejectionReason ?? '' }],
-              outro: 'You may raise a new request with the required changes through the ticketing portal at any time.',
-            },
+        {
+          event: 'TICKET_APPROVAL_DECIDED', recipient: 'RAISER_AND_REQUESTOR',
+          variant: approved ? (isChange ? 'changeApproved' : 'approved') : 'rejected',
+          vars: { templateName: ticket.templateName, company: company?.name, crNumber, reason: ticket.rejectionReason },
+        },
         `the ${decision.toLowerCase()} notice for ${ticket.ticketNumber}`,
       );
     } catch (err) {
@@ -4446,7 +4122,8 @@ export class TicketsService {
       // Only now is it a ticket the provider has: 1. Created goes out — the
       // "received" bell and email the raiser did not get on raising it.
       updated = await this.openHeldTicket(ticket, clientId, actorId, 'Ticket opened on company admin approval', {
-        lead: `${approverName ?? 'Your company admin'} has approved your request, and it has been successfully registered in our service desk.`,
+        variant: 'companyApproved',
+        approverName,
         ackBody: `${approverName ?? 'Your company admin'} approved it. We've received your ticket ${ticket.ticketNumber} and will get back to you shortly.`,
       });
     }
@@ -4467,14 +4144,7 @@ export class TicketsService {
           clientId,
           ticket,
           [raiser],
-          'Sent for Approval',
-          {
-            intro: `${approverName ?? 'Your company admin'} has approved your ${templateName}, and it has been sent to your service provider for approval.\n` +
-              'You will be informed as soon as it is decided.',
-            fields: ['number', 'subject', 'category', 'priority', 'status', 'createdDate'],
-            outro: 'You can track the status of your request through the ticketing portal.',
-            thanks: 'Thank you for your patience.',
-          },
+          { event: 'TICKET_SENT_TO_PROVIDER', recipient: 'RAISER', vars: { approverName, templateName } },
           `the customer approval notice for ${ticket.ticketNumber}`,
         );
       }
@@ -4536,21 +4206,7 @@ export class TicketsService {
     const label = `${n} — ${ticket.subject}`;
     await this.fireEvent(clientId, 'TICKET_RESOLVED', {
       ticket, actorId,
-      mail: {
-        client: {
-          subject: TICKET_STATUS,
-          content: {
-            intro: 'We are pleased to inform you that your support request has been resolved.\n' +
-              'Please review the resolution details below and confirm whether the issue has been addressed satisfactorily.',
-            fields: ['number', 'subject', 'priority', 'status', 'assignedAgent', 'resolvedDate'],
-            resolution: 'Resolution Details',
-            outro: 'If the issue persists, you may request to reopen the ticket through the ticketing portal within the permitted reopening period.\n' +
-              'If no further action is required, the ticket will be closed as per the system closure policy.',
-            linkLabel: 'Review Ticket',
-            thanks: 'Thank you for your cooperation.',
-          },
-        },
-      },
+
       bell: {
         client: {
           type: 'TICKET_RESOLVED', title: 'Ticket resolved',
@@ -4574,13 +4230,7 @@ export class TicketsService {
         clientId,
         ticket,
         [{ email: ticket.requestorEmail, name: ticket.requestorName }],
-        'Not Approved',
-        {
-          intro: 'Your support request has been reviewed by your company admin and was not approved.\nNo work will be carried out on this ticket.',
-          fields: ['number', 'subject', 'category', 'priority', 'status', 'createdDate'],
-          sections: [{ title: 'Reason', body: ticket.rejectionReason ?? '' }],
-          outro: 'You may raise a new request with the required changes through the ticketing portal at any time.',
-        },
+        { event: 'TICKET_REJECTED_BY_COMPANY', recipient: 'REQUESTOR', vars: { reason: ticket.rejectionReason } },
         `the rejection email for ${ticket.ticketNumber}`,
       );
     } catch (err) {

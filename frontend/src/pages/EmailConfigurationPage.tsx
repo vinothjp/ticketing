@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Mail, Plus, RotateCcw, Trash2, Users, X, Zap } from 'lucide-react';
+import { FileText, Mail, Plus, Power, RotateCcw, Trash2, Users, X, Zap } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -14,9 +16,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {
   DEFAULT_RULES, EMAIL_ONLY_RECIPIENTS, NOTIFICATION_EVENTS, NOTIFICATION_RECIPIENTS,
-  expandRows, groupRules, recipientLabel,
+  eventDomain, expandRows, groupRules, recipientLabel,
 } from './email-config/notificationMeta';
-import type { EventRow, EventTarget, NotificationRule } from './email-config/notificationMeta';
+import type { EventDomain, EventRow, EventTarget, NotificationRule } from './email-config/notificationMeta';
 
 /** A column heading: its icon, then its label (same as the other list screens). */
 function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
@@ -46,6 +48,19 @@ const LINE = 'flex h-8 items-center';
  */
 export default function EmailConfigurationPage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  // Tickets and Change Requests in one table, told apart by this filter (client request).
+  const [domain, setDomain] = useState<'ALL' | EventDomain | 'OTHER'>('ALL');
+  const inDomain = (event: string) => domain === 'ALL' || !event || eventDomain(event) === domain;
+  // The "Other" emails — fixed recipients, only their wording is a template (client request).
+  const { data: others = [] } = useQuery<{ event: string; label: string; recipient: { key: string; label: string } }[]>({
+    queryKey: ['email-template-others'],
+    queryFn: async () => (await api.get('/api/email-templates/other')).data,
+  });
+  const { data: templated = [] } = useQuery<string[]>({
+    queryKey: ['email-template-events'],
+    queryFn: async () => (await api.get('/api/email-templates/events')).data,
+  });
   const { data: saved, isLoading } = useQuery<NotificationRule[]>({
     queryKey: ['notification-rules'],
     queryFn: async () => (await api.get('/api/notification-rules')).data,
@@ -61,12 +76,29 @@ export default function EmailConfigurationPage() {
     setRows(toDraft(saved));
   }
 
-  const dirty = useMemo(() => !!saved && canonical(rows) !== savedKey, [rows, saved, savedKey]);
+  // Events switched off (client request): they send nothing until switched back on.
+  const { data: savedOff } = useQuery<string[]>({
+    queryKey: ['notification-rules', 'disabled'],
+    queryFn: async () => (await api.get('/api/notification-rules/disabled')).data,
+  });
+  const [off, setOff] = useState<string[]>([]);
+  const savedOffKey = savedOff ? JSON.stringify([...savedOff].sort()) : '';
+  const [hydratedOffKey, setHydratedOffKey] = useState('');
+  if (savedOff && savedOffKey !== hydratedOffKey) {
+    setHydratedOffKey(savedOffKey);
+    setOff(savedOff);
+  }
+  const offChanged = !!savedOff && JSON.stringify([...off].sort()) !== savedOffKey;
+  const toggleEvent = (event: string, on: boolean) =>
+    setOff((xs) => (on ? xs.filter((e) => e !== event) : [...new Set([...xs, event])]));
+
+  const dirty = useMemo(() => (!!saved && canonical(rows) !== savedKey) || offChanged, [rows, saved, savedKey, offChanged]);
 
   const save = useMutation({
-    mutationFn: async (rules: NotificationRule[]) => (await api.put('/api/notification-rules', { rules })).data,
+    mutationFn: async (rules: NotificationRule[]) => (await api.put('/api/notification-rules', { rules, disabledEvents: off })).data,
     onSuccess: (data: NotificationRule[]) => {
       qc.setQueryData(['notification-rules'], data);
+      qc.setQueryData(['notification-rules', 'disabled'], off);
       toast.success('Email configuration saved');
     },
     onError: (e: { response?: { data?: { message?: string | string[] } } }) => {
@@ -108,12 +140,12 @@ export default function EmailConfigurationPage() {
         <div>
           <h1 className="text-2xl font-bold">Email Configuration</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Who is notified on each ticket event, and how. Ticket emails and bells follow this table.
+            Who is notified on each ticket and change request event, and how. Emails and bells follow this table; each event's email wording is its template.
           </p>
         </div>
         <div className="flex items-center gap-2">
           {dirty && (
-            <Button variant="outline" onClick={() => saved && setRows(toDraft(saved))} disabled={save.isPending}>
+            <Button variant="outline" onClick={() => { if (saved) setRows(toDraft(saved)); if (savedOff) setOff(savedOff); }} disabled={save.isPending}>
               Discard
             </Button>
           )}
@@ -124,6 +156,16 @@ export default function EmailConfigurationPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        <Select value={domain} onValueChange={(v) => { if (v) setDomain(v as typeof domain); }}>
+          <SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">All events</SelectItem>
+            <SelectItem value="TICKET">Tickets</SelectItem>
+            <SelectItem value="CR">Change Requests</SelectItem>
+            <SelectItem value="OTHER">Other emails</SelectItem>
+          </SelectContent>
+        </Select>
+{domain !== 'OTHER' && (<>
         <Button
           variant="outline"
           size="sm"
@@ -136,12 +178,42 @@ export default function EmailConfigurationPage() {
         <Button variant="ghost" size="sm" onClick={() => setRows(toDraft(DEFAULT_RULES))}>
           <RotateCcw className="size-4" /> Reset to defaults
         </Button>
+</>)}
       </div>
 
+      {domain === 'OTHER' ? (
+        <div className="overflow-hidden rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/50 hover:bg-muted/50">
+                <TableHead className="w-1/2 border-r"><HeadLabel icon={Zap}>Email</HeadLabel></TableHead>
+                <TableHead className="w-1/2 border-r whitespace-nowrap"><HeadLabel icon={Users}>Sent to</HeadLabel></TableHead>
+                <TableHead className="w-px"><span className="text-xs font-semibold text-muted-foreground">Actions</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {others.map((o) => (
+                <TableRow key={o.event}>
+                  <TableCell className="border-r">{o.label}</TableCell>
+                  {/* Fixed by the flow that sends it — shown, not changeable. */}
+                  <TableCell className="border-r text-sm text-muted-foreground">{o.recipient.label}</TableCell>
+                  <TableCell>
+                    <Button variant="ghost" size="icon" className="size-8 text-muted-foreground hover:text-foreground" title="Email template" aria-label="Email template"
+                      onClick={() => navigate(`/admin/email-configuration/templates/${o.event}`)}>
+                      <FileText className="size-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
       <div className="overflow-hidden rounded-lg border">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/50 hover:bg-muted/50">
+              <TableHead className="w-px border-r whitespace-nowrap"><HeadLabel icon={Power}>Enabled</HeadLabel></TableHead>
               <TableHead className="w-1/2 border-r"><HeadLabel icon={Zap}>Event</HeadLabel></TableHead>
               <TableHead className="w-px border-r whitespace-nowrap"><HeadLabel icon={Users}>Email recipient</HeadLabel></TableHead>
               <TableHead className="w-1/2 border-r whitespace-nowrap"><HeadLabel icon={Mail}>Communication mode</HeadLabel></TableHead>
@@ -150,18 +222,29 @@ export default function EmailConfigurationPage() {
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow><TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">Loading…</TableCell></TableRow>
-            ) : rows.length === 0 ? (
-              <TableRow><TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">No rows — add one, or reset to the defaults.</TableCell></TableRow>
+              <TableRow><TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">Loading…</TableCell></TableRow>
+            ) : rows.filter((r) => inDomain(r.event)).length === 0 ? (
+              <TableRow><TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">No rows — add one, or reset to the defaults.</TableCell></TableRow>
             ) : (
-              rows.map((row) => (
-                <TableRow key={row.key}>
+              rows.filter((r) => inDomain(r.event)).map((row) => (
+                <TableRow key={row.key} className={row.event && off.includes(row.event) ? 'opacity-60' : undefined}>
+                  <TableCell className="border-r align-top">
+                    <div className="flex h-8 items-center justify-center">
+                      <Switch
+                        checked={!row.event || !off.includes(row.event)}
+                        disabled={!row.event}
+                        onCheckedChange={(v) => row.event && toggleEvent(row.event, v)}
+                        title={row.event && off.includes(row.event) ? 'Off — this event sends nothing' : 'On'}
+                        aria-label="Event enabled"
+                      />
+                    </div>
+                  </TableCell>
                   <TableCell className="border-r align-top">
                     <Select value={row.event || undefined} onValueChange={(v) => { if (v) patchRow(row.key, { event: v }); }}>
                       <SelectTrigger className="h-8 w-full border-0 bg-transparent px-1 shadow-none dark:bg-transparent"><SelectValue placeholder="Pick an event" /></SelectTrigger>
                       <SelectContent>
                         {/* Each event has one row, so an event another row holds is not offered. */}
-                        {NOTIFICATION_EVENTS.filter((e) => e.value === row.event || !usedEvents.has(e.value)).map((e) => (
+                        {NOTIFICATION_EVENTS.filter((e) => (e.value === row.event || !usedEvents.has(e.value)) && inDomain(e.value)).map((e) => (
                           <SelectItem key={e.value} value={e.value}>{e.label}</SelectItem>
                         ))}
                       </SelectContent>
@@ -233,7 +316,23 @@ export default function EmailConfigurationPage() {
                       })}
                     </div>
                   </TableCell>
-                  <TableCell className="align-top">
+                  <TableCell className="align-top whitespace-nowrap">
+                    {row.event && templated.includes(row.event) && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground hover:text-foreground"
+                        title="Email template"
+                        aria-label="Email template"
+                        onClick={() => {
+                          // The template page reads the saved recipients — save first.
+                          if (dirty) return toast.error('Save your changes first, then open the email template');
+                          navigate(`/admin/email-configuration/templates/${row.event}`);
+                        }}
+                      >
+                        <FileText className="size-4" />
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
@@ -251,6 +350,7 @@ export default function EmailConfigurationPage() {
           </TableBody>
         </Table>
       </div>
+      )}
     </div>
   );
 }

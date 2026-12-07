@@ -113,6 +113,8 @@ model Client {
   // when this is below its version, so an admin who then deletes its rows is
   // not overridden. See NotificationRulesService.list.
   notificationRulesVersion   Int      @default(1)
+  // Email Configuration events switched off (client request): such an event sends nothing — no email, no bell.
+  disabledNotificationEvents String[] @default([])
   // Helpdesk email (Organization screen): CC'd on every ticket email — one copy
   // per email event, never once per recipient. Null = no CC.
   helpdeskEmail        String?
@@ -2172,6 +2174,33 @@ model ChangeRequestUatDefectTime {
   createdAt DateTime               @default(now())
 
   @@index([defectId])
+}
+
+// An organization's edited email template for one event and one recipient
+// (client request). No row = the built-in default (email-templates/*-defaults.ts),
+// which reproduces the wording the app sent before templates existed; Reset
+// deletes the row.
+model EmailTemplate {
+  id           String   @id @default(uuid())
+  clientId     String
+  event        String
+  recipient    String
+  // The situation an event's wording depends on (e.g. a reassignment handed
+  // over vs left unassigned); "" when the recipient's email has no variants.
+  variant      String   @default("")
+  subject      String
+  intro        String
+  tableHeading String?
+  fields       Json     @default("[]")   // [{ key, label }] — the details table rows, in order
+  sections     Json     @default("[]")   // [{ title, body }] — body may hold {{placeholders}}
+  outro        String?
+  thanks       String?
+  signOff      String?
+  linkLabel    String?
+  updatedAt    DateTime @updatedAt
+  updatedBy    String?
+
+  @@unique([clientId, event, recipient, variant])
 }
 
 // ---------------------------------------------------------------------------

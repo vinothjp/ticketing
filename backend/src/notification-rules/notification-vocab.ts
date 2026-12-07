@@ -30,16 +30,27 @@ export type NotificationEvent = (typeof TICKET_EVENTS)[number];
  */
 export const CR_EVENTS = [
   'CR_RAISED',            // a customer raised a CR
-  'CR_REVIEWED',          // an Admin decided Commercial / Free
+  'CR_CREATED',           // an Admin created a CR for a customer (v4)
+  'CR_CHARGE_SENT',       // reviewed as commercial: the charge goes to the customer (v4, split from CR_REVIEWED)
+  'CR_CHARGE_RESENT',     // the charge sent again after a rejection (v4, split from CR_REVIEWED)
+  'CR_REVIEWED_FREE',     // reviewed as free (v4, split from CR_REVIEWED)
   'CR_AGENT_ASSIGNED',    // the functional agent was named or changed
   'CR_CHARGE_ACCEPTED',   // the customer accepted that it is chargeable
+  'CR_CHARGE_REJECTED',   // (v4, split from CR_APPROVAL_REJECTED)
   'CR_FSD_SENT',          // the FSD went to the customer for approval
   'CR_FSD_APPROVED',
+  'CR_FSD_REJECTED',      // (v4, split from CR_APPROVAL_REJECTED)
   'CR_QUOTE_SENT',        // the commercial amount went to the customer
-  'CR_QUOTE_APPROVED',    // work starts
-  'CR_APPROVAL_REJECTED', // the customer rejected any of the three
+  'CR_QUOTE_APPROVED',
+  'CR_QUOTE_REJECTED',    // (v4, split from CR_APPROVAL_REJECTED)
   'CR_MESSAGE_POSTED',    // a chat message
   'CR_TASK_ASSIGNED',     // an implementation task given to someone
+  'CR_UAT_STARTED',       // the customer kicked off UAT (v4)
+  'CR_UAT_CLOSED',        // the customer closed UAT (v4)
+  'CR_DEFECT_RAISED',     // the customer raised a UAT defect (v4)
+  'CR_DEFECT_ASSIGNED',   // a UAT defect given to someone (v4)
+  'CR_REVIEW_SUBMITTED',  // the customer wrote their review (v4)
+  'CR_CLOSED',            // the review acknowledged — the CR closed (v4)
 ] as const;
 export type CrNotificationEvent = (typeof CR_EVENTS)[number];
 export type AnyNotificationEvent = NotificationEvent | CrNotificationEvent;
@@ -62,6 +73,8 @@ export const NOTIFICATION_RECIPIENTS = [
   'TECHNICAL_LEAD',
   // A change request's functional agent — named only by the CR events.
   'FUNCTIONAL_AGENT',
+  // Whoever a UAT defect is assigned to — named only by CR_DEFECT_ASSIGNED.
+  'DEFECT_ASSIGNEE',
 ] as const;
 export type NotificationRecipient = (typeof NOTIFICATION_RECIPIENTS)[number];
 
@@ -112,17 +125,28 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
   row('TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
   row('TECHNICAL_ASSISTANCE_REQUESTED', ['TECHNICAL_LEAD'], true, true),
   row('CR_RAISED', ['TENANT_ADMINS'], true, true),
-  row('CR_REVIEWED', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_CREATED', ['CLIENT_ADMIN'], true, true),
+  row('CR_CHARGE_SENT', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_CHARGE_RESENT', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_REVIEWED_FREE', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
   row('CR_AGENT_ASSIGNED', ['FUNCTIONAL_AGENT'], true, true),
   row('CR_CHARGE_ACCEPTED', ['TENANT_ADMINS'], true, true),
   row('CR_CHARGE_ACCEPTED', ['FUNCTIONAL_AGENT'], false, true),
+  row('CR_CHARGE_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_FSD_SENT', ['CLIENT_ADMIN'], true, true),
   row('CR_FSD_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_FSD_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_QUOTE_SENT', ['CLIENT_ADMIN'], true, true),
   row('CR_QUOTE_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
-  row('CR_APPROVAL_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_QUOTE_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_MESSAGE_POSTED', ['FUNCTIONAL_AGENT', 'CLIENT_ADMIN', 'TENANT_ADMINS'], false, true),
   row('CR_TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
+  row('CR_UAT_STARTED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_UAT_CLOSED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_DEFECT_RAISED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_DEFECT_ASSIGNED', ['DEFECT_ASSIGNEE'], true, true),
+  row('CR_REVIEW_SUBMITTED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_CLOSED', ['CLIENT_ADMIN', 'FUNCTIONAL_AGENT'], true, true),
 ];
 
 /**
@@ -131,8 +155,22 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
  * when its version is below the one the event arrived in — never again, so an
  * admin who deletes them afterwards is not overridden.
  */
-export const NOTIFICATION_RULES_VERSION = 3;
+export const NOTIFICATION_RULES_VERSION = 4;
 export const EVENTS_ADDED_IN: Record<number, AnyNotificationEvent[]> = {
   2: ['TASK_ASSIGNED', 'TECHNICAL_ASSISTANCE_REQUESTED'],
   3: [...CR_EVENTS],
+  4: ['CR_CREATED', 'CR_UAT_STARTED', 'CR_UAT_CLOSED', 'CR_DEFECT_RAISED', 'CR_DEFECT_ASSIGNED', 'CR_REVIEW_SUBMITTED', 'CR_CLOSED'],
+};
+
+/**
+ * Events split into several (client request — one email template each). A
+ * tenant upgrading past the version gets each of its rows for the old event
+ * copied onto every new one — its own choices, not the defaults — and the old
+ * rows dropped. The old keys are kept only here.
+ */
+export const EVENTS_SPLIT_IN: Record<number, Record<string, AnyNotificationEvent[]>> = {
+  4: {
+    CR_REVIEWED: ['CR_CHARGE_SENT', 'CR_CHARGE_RESENT', 'CR_REVIEWED_FREE'],
+    CR_APPROVAL_REJECTED: ['CR_CHARGE_REJECTED', 'CR_FSD_REJECTED', 'CR_QUOTE_REJECTED'],
+  },
 };

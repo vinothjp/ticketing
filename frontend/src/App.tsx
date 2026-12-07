@@ -16,6 +16,7 @@ import UsersPage from './pages/UsersPage';
 import RolesPage from './pages/RolesPage';
 import OrganizationPage from './pages/OrganizationPage';
 import EmailConfigurationPage from './pages/EmailConfigurationPage';
+import EmailTemplatePage from './pages/email-config/EmailTemplatePage';
 import CustomerCompaniesPage from './pages/CustomerCompaniesPage';
 import TenantSmtpConfigPage from './pages/SmtpConfigPage';
 import ClientsPage from './pages/super-admin/ClientsPage';
@@ -169,6 +170,7 @@ export default function App() {
                           <Route path="/roles" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><RolesPage /></RoleGate>} />
                           <Route path="/organization" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><OrganizationPage /></RoleGate>} />
                           <Route path="/admin/email-configuration" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><EmailConfigurationPage /></RoleGate>} />
+                          <Route path="/admin/email-configuration/templates/:event" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><EmailTemplatePage /></RoleGate>} />
                           <Route path="/admin/templates" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><TemplatesListPage /></RoleGate>} />
                           <Route path="/admin/templates/new" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><TemplateDesignerPage /></RoleGate>} />
                           <Route path="/admin/templates/:id" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><TemplateDesignerPage /></RoleGate>} />

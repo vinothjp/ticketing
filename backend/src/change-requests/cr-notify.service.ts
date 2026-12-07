@@ -8,24 +8,21 @@ import {
   planDelivery, rolesNamed, type Audience, type NotifyPerson, type PersonRole,
 } from '../tickets/ticket-notify';
 import { portalLink, renderLetter } from '../lib/letter-email';
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
+import type { EmailTemplateContent } from '../email-templates/email-template-types';
 import { CAB_STAGE } from './change-stage';
-
-/** What one audience reads in the email. */
-export interface CrWording {
-  subject: string;
-  intro: string;
-  sections?: { title: string; body: string | null | undefined }[];
-}
 
 export interface CrEventContext {
   /** The person acting — never told of their own action. */
   actorId?: string | null;
   /** People a role names that only the call site knows (a task's assignee). */
   people?: Partial<Record<PersonRole, NotifyPerson[]>>;
-  /** Wording per audience; `agent` falls back to `staff`. */
-  client?: CrWording;
-  staff?: CrWording;
-  agent?: CrWording;
+  /**
+   * Values for the email template's `{{placeholders}}` (comment, reason,
+   * taskTitle…). The words themselves are the tenant's email templates
+   * (client request) — nothing here writes an email.
+   */
+  vars?: Record<string, string | null | undefined>;
   bellTitle: string;
   /**
    * A money notice — the charge or the commercial amount (client request).
@@ -55,6 +52,7 @@ export class CrNotifyService {
     private rules: NotificationRulesService,
     private notifications: NotificationsService,
     private mailer: MailerService,
+    private templates: EmailTemplatesService,
   ) {}
 
   fire(clientId: string, event: CrNotificationEvent, crId: string, ctx: CrEventContext) {
@@ -74,6 +72,7 @@ export class CrNotifyService {
       select: {
         id: true, crNumber: true, title: true, customer: true, customerCompanyId: true, stage: true,
         billing: true, functionalAgentUserId: true, functionalAgentName: true, commercialAmount: true, createdBy: true,
+        description: true, productName: true, moduleName: true,
       },
     });
     if (!cr) return;
@@ -121,31 +120,35 @@ export class CrNotifyService {
     }
 
     const amount = cr.commercialAmount != null ? `${org?.currency ?? ''} ${Number(cr.commercialAmount).toFixed(2)}`.trim() : null;
-    const letter = (audience: Audience, role: PersonRole | null, greet: string | null) => {
-      const w = (audience === 'client' ? ctx.client : audience === 'agent' ? ctx.agent ?? ctx.staff : ctx.staff)
-        ?? ctx.staff ?? ctx.client
-        ?? { subject: `[${ctx.bellTitle}] - ${cr.crNumber}`, intro: `${ctx.bellTitle}.` };
-      // What the change costs goes to the customer and the Admins only.
+    const vars = { crNumber: cr.crNumber, crTitle: cr.title, customer: cr.customer, description: cr.description, ...ctx.vars };
+    const cache = new Map<string, EmailTemplateContent>();
+    const templateFor = async (recipient: string) => {
+      if (!cache.has(recipient)) cache.set(recipient, await this.templates.effective(clientId, event, recipient));
+      return cache.get(recipient)!;
+    };
+    const letter = async (audience: Audience, role: PersonRole | null, greet: string | null) => {
+      // What the change costs goes to the customer and the Admins only, and the
+      // CAB stage is the Admins' (other staff read Planning) — whatever a template asks for.
       const showAmount = !!amount && (audience === 'client' || role === 'TENANT_ADMINS');
-      const rows: [string, string | null | undefined][] = [
-        ['Change Request', cr.crNumber],
-        ['Title', cr.title],
-        ['Customer', cr.customer],
-        // The CAB stage is the Admins' only (client request): other staff read Planning.
-        ['Stage', cr.stage === CAB_STAGE && audience !== 'client' && role !== 'TENANT_ADMINS' ? 'Planning' : cr.stage],
-        ['Type', cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : null],
-        ['Functional agent', cr.functionalAgentName],
-        ...(showAmount ? [['Commercial amount', amount] as [string, string]] : []),
-      ];
+      const facts: Record<string, string | null | undefined> = {
+        crNumber: cr.crNumber,
+        title: cr.title,
+        customer: cr.customer,
+        stage: cr.stage === CAB_STAGE && audience !== 'client' && role !== 'TENANT_ADMINS' ? 'Planning' : cr.stage,
+        type: cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : null,
+        functionalAgent: cr.functionalAgentName,
+        amount: showAmount ? amount : null,
+        product: cr.productName,
+        module: cr.moduleName,
+      };
+      const c = this.templates.compose(await templateFor(role ?? 'HELPDESK_EMAIL'), vars, facts);
       const { html, text } = renderLetter({
         greetName: greet,
-        intro: w.intro,
-        table: { heading: 'Change Request Details', rows: rows.filter(([, v]) => !!v) },
-        sections: w.sections,
-        link: { label: 'View Change Request', url: portalLink(pathFor(audience)) },
+        intro: c.intro, table: c.table, sections: c.sections, outro: c.outro, thanks: c.thanks, signOff: c.signOff,
+        link: c.linkLabel ? { label: c.linkLabel, url: portalLink(pathFor(audience)) } : undefined,
         orgName: org?.name,
       });
-      return { subject: w.subject, html, text };
+      return { subject: c.subject || `[${ctx.bellTitle}] - ${cr.crNumber}`, html, text };
     };
 
     const seen = new Set<string>();
@@ -154,14 +157,14 @@ export class CrNotifyService {
       if (seen.has(to.toLowerCase())) continue;
       seen.add(to.toLowerCase());
       try {
-        await this.mailer.sendMail({ to, ...letter(d.audience, d.role, nameOf(d.person)) }, clientId);
+        await this.mailer.sendMail({ to, ...(await letter(d.audience, d.role, nameOf(d.person))) }, clientId);
       } catch (err) {
         this.logger.error(`Failed to email ${event} for ${cr.crNumber}`, err instanceof Error ? err.stack : String(err));
       }
     }
     if (helpdeskTo && !seen.has(helpdeskTo.toLowerCase())) {
       try {
-        await this.mailer.sendMail({ to: helpdeskTo, ...letter('staff', null, null) }, clientId);
+        await this.mailer.sendMail({ to: helpdeskTo, ...(await letter('staff', null, null)) }, clientId);
       } catch (err) {
         this.logger.error(`Failed to email the helpdesk ${event} for ${cr.crNumber}`, err instanceof Error ? err.stack : String(err));
       }

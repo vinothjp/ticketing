@@ -149,24 +149,11 @@ export class CrFlowService {
           : commercial ? 'Reviewed — commercial; sent to the customer to accept the charge' : 'Reviewed — free of charge',
       });
       if (cr.changeSource !== 'INTERNAL') {
-        this.notify.fire(clientId, 'CR_REVIEWED', id, {
+        this.notify.fire(clientId, resent ? 'CR_CHARGE_RESENT' : commercial ? 'CR_CHARGE_SENT' : 'CR_REVIEWED_FREE', id, {
           actorId: actor.id,
           money: commercial,
           bellTitle: commercial ? 'Change request is chargeable — please accept' : 'Change request accepted free of charge',
-          client: commercial
-            ? {
-                subject: `[Change Request - Commercial] - ${cr.crNumber}`,
-                intro: 'We have reviewed your change request. It is chargeable: please open it and accept the charge so that we can prepare the functional specification. The amount will follow for your approval.',
-                sections: [{ title: 'Comments', body: comment }],
-              }
-            : {
-                subject: `[Change Request - Free] - ${cr.crNumber}`,
-                intro: 'We have reviewed your change request. It will be done free of charge, and work will begin shortly.',
-              },
-          staff: {
-            subject: `[Change Request Reviewed] - ${cr.crNumber}`,
-            intro: resent ? 'The charge has been sent to the customer again to accept.' : `The change request has been reviewed as ${commercial ? 'commercial' : 'free'}.`,
-          },
+          vars: { comment },
         });
       }
     }
@@ -179,14 +166,7 @@ export class CrFlowService {
     this.notify.fire(clientId, 'CR_AGENT_ASSIGNED', id, {
       actorId: actor.id,
       bellTitle: 'Change request assigned to you',
-      agent: {
-        subject: `[Change Request Assigned] - ${cr.crNumber}`,
-        intro: 'You have been assigned as the functional agent on this change request.',
-      },
-      staff: {
-        subject: `[Change Request Assigned] - ${cr.crNumber}`,
-        intro: `${agentName} is now the functional agent on this change request.`,
-      },
+      vars: { agentName },
     });
     return this.crs.findOne(id, clientId, actor);
   }
@@ -260,15 +240,7 @@ export class CrFlowService {
     this.notify.fire(clientId, 'CR_FSD_SENT', id, {
       actorId: actor.id,
       bellTitle: 'Functional specification needs your approval',
-      client: {
-        subject: `[Functional Specification for Approval] - ${cr.crNumber}`,
-        intro: 'The functional specification for your change request is ready. Please open the change request to review and approve it.',
-        sections: [{ title: 'Comments', body: comments }],
-      },
-      staff: {
-        subject: `[Functional Specification Sent] - ${cr.crNumber}`,
-        intro: 'The functional specification has been sent to the customer for approval.',
-      },
+      vars: { comment: comments },
     });
     return this.listApprovals(id, actor);
   }
@@ -297,15 +269,7 @@ export class CrFlowService {
       actorId: actor.id,
       money: true,
       bellTitle: 'Commercial amount needs your approval',
-      client: {
-        subject: `[Commercial Approval] - ${cr.crNumber}`,
-        intro: 'The commercial amount for your change request is ready. Please open the change request to review and approve it.',
-        sections: [{ title: 'Comments', body: comment }],
-      },
-      staff: {
-        subject: `[Commercial Amount Sent] - ${cr.crNumber}`,
-        intro: 'The commercial amount has been sent to the customer for approval.',
-      },
+      vars: { comment },
     });
     return this.listApprovals(id);
   }
@@ -335,47 +299,31 @@ export class CrFlowService {
     });
 
     if (!approved) {
-      this.notify.fire(actor.clientId, 'CR_APPROVAL_REJECTED', id, {
+      this.notify.fire(actor.clientId, kind === 'CHARGE' ? 'CR_CHARGE_REJECTED' : kind === 'FSD' ? 'CR_FSD_REJECTED' : 'CR_QUOTE_REJECTED', id, {
         actorId: actor.id,
         money: kind !== 'FSD',
         bellTitle: `Customer rejected the ${KIND_LABEL[kind]}`,
-        staff: {
-          subject: `[Change Request - Rejected by Customer] - ${cr.crNumber}`,
-          intro: `The customer has rejected the ${KIND_LABEL[kind]}.`,
-          sections: [{ title: "Customer's comment", body: reason }],
-        },
+        vars: { reason },
       });
     } else if (kind === 'CHARGE') {
       this.notify.fire(actor.clientId, 'CR_CHARGE_ACCEPTED', id, {
         actorId: actor.id,
         money: true,
         bellTitle: 'Customer accepted the charge',
-        staff: {
-          subject: `[Change Request - Charge Accepted] - ${cr.crNumber}`,
-          intro: 'The customer has accepted that this change is chargeable. It can move to Planning for the functional specification.',
-          sections: [{ title: "Customer's comment", body: reason }],
-        },
+        vars: { reason },
       });
     } else if (kind === 'FSD') {
       this.notify.fire(actor.clientId, 'CR_FSD_APPROVED', id, {
         actorId: actor.id,
         bellTitle: 'Customer approved the functional specification',
-        staff: {
-          subject: `[Functional Specification Approved] - ${cr.crNumber}`,
-          intro: 'The customer has approved the functional specification. The change can move on.',
-          sections: [{ title: "Customer's comment", body: reason }],
-        },
+        vars: { reason },
       });
     } else {
       this.notify.fire(actor.clientId, 'CR_QUOTE_APPROVED', id, {
         actorId: actor.id,
         money: true,
         bellTitle: 'Commercial amount approved',
-        staff: {
-          subject: `[Commercial Approved] - ${cr.crNumber}`,
-          intro: 'The customer has approved the commercial amount. An Admin can now move the change to Implementation.',
-          sections: [{ title: "Customer's comment", body: reason }],
-        },
+        vars: { reason },
       });
     }
     return { ok: true };
@@ -407,6 +355,11 @@ export class CrFlowService {
       clientId: actor.clientId, changeRequestId: id, actorUserId: actor.id, type: 'CUSTOMER_REVIEWED',
       summary: cr.customerReview ? 'Review updated' : 'Review submitted',
     });
+    this.notify.fire(actor.clientId, 'CR_REVIEW_SUBMITTED', id, {
+      actorId: actor.id,
+      bellTitle: cr.customerReview ? 'Customer updated their review' : 'Customer submitted their review',
+      vars: { review: notes },
+    });
     return { ok: true };
   }
 
@@ -425,6 +378,10 @@ export class CrFlowService {
     await logCrActivity(this.prisma, {
       clientId, changeRequestId: id, actorUserId: actor.id, type: 'STAGE_CHANGED',
       summary: 'Review acknowledged — change request closed', meta: { from: 'Review', to: 'Close' },
+    });
+    this.notify.fire(clientId, 'CR_CLOSED', id, {
+      actorId: actor.id,
+      bellTitle: `${cr.crNumber} has been closed`,
     });
     return this.crs.findOne(id, clientId, actor);
   }
@@ -454,8 +411,7 @@ export class CrFlowService {
     this.notify.fire(clientId, 'CR_MESSAGE_POSTED', id, {
       actorId: actor.id,
       bellTitle: `New message on ${cr.crNumber}`,
-      client: { subject: `[Change Request Message] - ${cr.crNumber}`, intro: 'There is a new message on your change request.', sections: [{ title: 'Message', body: text }] },
-      staff: { subject: `[Change Request Message] - ${cr.crNumber}`, intro: 'There is a new message on this change request.', sections: [{ title: 'Message', body: text }] },
+      vars: { message: text },
     });
     return msg;
   }
@@ -554,7 +510,7 @@ export class CrFlowService {
       if (u && u.id !== actor.id) {
         this.notify.fire(clientId, 'CR_TASK_ASSIGNED', id, {
           actorId: actor.id, people: { TASK_ASSIGNEE: [u] }, bellTitle: `Task assigned: ${task.title}`,
-          agent: { subject: `[Change Request Task Assigned] - ${cr.crNumber}`, intro: `You have been assigned a task on this change request: ${task.title}.` },
+          vars: { taskTitle: task.title },
         });
       }
     }
@@ -598,7 +554,7 @@ export class CrFlowService {
       if (u && u.id !== actor.id) {
         this.notify.fire(clientId, 'CR_TASK_ASSIGNED', id, {
           actorId: actor.id, people: { TASK_ASSIGNEE: [u] }, bellTitle: `Task assigned: ${updated.title}`,
-          agent: { subject: `[Change Request Task Assigned] - ${cr.crNumber}`, intro: `You have been assigned a task on this change request: ${updated.title}.` },
+          vars: { taskTitle: updated.title },
         });
       }
     }

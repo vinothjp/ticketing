@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsOptional, ValidateNested } from 'class-validator';
 import { NOTIFICATION_EVENTS, NOTIFICATION_RECIPIENTS } from '../notification-vocab';
 
 export class NotificationRuleDto {
@@ -24,4 +24,10 @@ export class SaveNotificationRulesDto {
   @ValidateNested({ each: true })
   @Type(() => NotificationRuleDto)
   rules: NotificationRuleDto[];
+
+  /** Events switched off — they send nothing. Omitted = leave as they are. */
+  @IsOptional()
+  @IsArray()
+  @IsIn(NOTIFICATION_EVENTS as readonly string[], { each: true, message: 'Unknown event' })
+  disabledEvents?: string[];
 }

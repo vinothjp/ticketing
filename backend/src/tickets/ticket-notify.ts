@@ -24,6 +24,7 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
   TASK_ASSIGNEE: 'agent',
   TECHNICAL_LEAD: 'agent',
   FUNCTIONAL_AGENT: 'agent',
+  DEFECT_ASSIGNEE: 'agent',
 };
 
 /**

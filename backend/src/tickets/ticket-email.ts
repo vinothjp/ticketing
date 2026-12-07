@@ -1,4 +1,6 @@
 import { renderLetter } from '../lib/letter-email';
+import type { EmailTemplateContent } from '../email-templates/email-template-types';
+import type { EmailTemplatesService } from '../email-templates/email-templates.service';
 
 /**
  * Ticket emails, worded from the team lead's templates and drawn in the plain
@@ -224,4 +226,49 @@ export function renderTicketEmail(
     signOff: content.signOff,
     orgName: facts.orgName,
   });
+}
+
+/** A ticket's facts as the details rows of a template read them. */
+export function ticketFactMap(f: TicketEmailFacts): Record<string, string | null | undefined> {
+  return {
+    number: f.ticketNumber, subject: f.subject, requestedBy: f.requestedBy, client: f.client, product: f.product,
+    department: f.department, category: f.category, subCategory: f.subCategory, priority: f.priority, status: f.status,
+    assignedTeam: f.assignedTeam, assignedAgent: value(f, 'assignedAgent'), createdDate: f.createdDate, dueDate: f.dueDate,
+    resolvedDate: f.resolvedDate, closedDate: f.closedDate,
+    description: f.description?.trim() ? clip(f.description.trim()) : null,
+    resolution: f.resolution,
+  };
+}
+
+/** The placeholders every ticket email can use. */
+export function ticketVars(f: TicketEmailFacts): Record<string, string | null | undefined> {
+  return { client: f.client ?? f.orgName, ticketNumber: f.ticketNumber, subject: f.subject, status: f.status };
+}
+
+/**
+ * Render a ticket email from its template (client request: the words are the
+ * tenant's email templates). `vars` fill the placeholders, `extraFacts` are
+ * the event's own rows (previous agent, the task…), `linkQuery` the ticket tab
+ * the link opens.
+ */
+export function renderTicketTemplate(
+  templates: Pick<EmailTemplatesService, 'compose'>,
+  template: EmailTemplateContent,
+  facts: TicketEmailFacts,
+  opts: { vars?: Record<string, string | null | undefined>; extraFacts?: Record<string, string | null | undefined>; linkQuery?: string; greetName: string | null },
+): { subject: string; html: string; text: string } {
+  const c = templates.compose(template, { ...ticketVars(facts), ...opts.vars }, { ...ticketFactMap(facts), ...opts.extraFacts });
+  const base = facts.portalUrl?.trim().replace(/\/$/, '');
+  const { html, text } = renderLetter({
+    greetName: opts.greetName,
+    intro: c.intro,
+    table: c.table,
+    sections: c.sections,
+    outro: c.outro,
+    link: c.linkLabel ? { label: c.linkLabel, url: base ? `${base}/tickets/${facts.ticketId}${opts.linkQuery ?? ''}` : null } : undefined,
+    thanks: c.thanks,
+    signOff: c.signOff,
+    orgName: facts.orgName,
+  });
+  return { subject: c.subject, html, text };
 }

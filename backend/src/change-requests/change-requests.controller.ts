@@ -125,11 +125,18 @@ export class ChangeRequestsController {
     return this.crs.findOne(id, req.user.clientId, req.user);
   }
 
+  // The audit history (client request) — money entries are the Admins' alone.
+  @Get(':id/history')
+  async history(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.crs.historyForStaff(id, req.user.clientId, req.user);
+  }
+
   // Provider-side creation is an Admin's alone — customers raise theirs on My Change Requests.
   @Post()
   @Roles('Admin')
   create(@Body() dto: CreateChangeRequestDto, @Request() req: AuthedRequest) {
-    return this.crs.create(dto, req.user.clientId, req.user);
+    return this.crs.createByStaff(dto, req.user.clientId, req.user);
   }
 
   @Patch(':id')

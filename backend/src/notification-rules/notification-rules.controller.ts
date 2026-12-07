@@ -20,8 +20,14 @@ export class NotificationRulesController {
     return this.service.list(req.user.clientId);
   }
 
+  /** The events switched off (declared before any param route). */
+  @Get('disabled')
+  disabled(@Request() req: AuthedRequest) {
+    return this.service.disabledEvents(req.user.clientId);
+  }
+
   @Put()
   save(@Request() req: AuthedRequest, @Body() dto: SaveNotificationRulesDto) {
-    return this.service.save(req.user.clientId, dto.rules);
+    return this.service.save(req.user.clientId, dto.rules, dto.disabledEvents);
   }
 }

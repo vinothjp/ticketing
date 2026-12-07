@@ -8,6 +8,7 @@ import type { ProductsService } from '../products/products.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { CustomerProductsService } from '../customer-companies/customer-products.service';
 import type { NotificationRulesService } from '../notification-rules/notification-rules.service';
+import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { DEFAULT_RULES } from '../notification-rules/notification-vocab';
 
 const CLIENT_ID = 'tenant-1';
@@ -66,7 +67,9 @@ function build(
       findMany: jest.fn().mockResolvedValue([{ id: CLIENT_ID, ticketAutoCloseDays: autoCloseDays }]),
     },
     ticketWorklog: { aggregate: jest.fn().mockResolvedValue({ _sum: { hours: loggedHours } }) },
-    ticketTask: { count: jest.fn().mockResolvedValue(openTasks) },
+    ticketTask: { count: jest.fn().mockResolvedValue(openTasks), findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
+    // A ticket linked to a change request (findOne) — none here.
+    changeRequest: { findFirst: jest.fn().mockResolvedValue(null) },
     // No technical assistance on these tickets.
     ticketTechAssistance: { count: jest.fn().mockResolvedValue(0), findFirst: jest.fn().mockResolvedValue(null) },
     ticket: {
@@ -137,6 +140,8 @@ function build(
     notifications as unknown as NotificationsService,
     {} as CustomerProductsService,
     notificationRules as unknown as NotificationRulesService,
+    // The built-in templates (no tenant edits): what the emails said before templates.
+    new EmailTemplatesService({ emailTemplate: { findUnique: async () => null } } as unknown as PrismaService, notificationRules as unknown as NotificationRulesService),
   );
   return { service, prisma, activity, notifications, mailer, notificationRules };
 }

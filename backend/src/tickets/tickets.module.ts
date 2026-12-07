@@ -1,3 +1,4 @@
+import { EmailTemplatesModule } from '../email-templates/email-templates.module';
 import { Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { TeamViewerInterceptor } from './team-viewer.interceptor';
@@ -17,7 +18,7 @@ import { CustomerCompaniesModule } from '../customer-companies/customer-companie
 import { NotificationRulesModule } from '../notification-rules/notification-rules.module';
 
 @Module({
-  imports: [TemplatesModule, ActivityModule, MailModule, ProductsModule, NotificationsModule, CustomerCompaniesModule, NotificationRulesModule],
+  imports: [TemplatesModule, ActivityModule, MailModule, ProductsModule, NotificationsModule, CustomerCompaniesModule, NotificationRulesModule, EmailTemplatesModule],
   providers: [
     TicketsService, TicketAutoCloseService, TicketSlaEscalationService,
     // Applies to every `api/tickets/:id` write, wherever its controller lives.

@@ -219,11 +219,7 @@ export class ChangeRequestsService {
     // Who hears of it is the Email Configuration's CR_RAISED row (Admins by default).
     this.notify.fire(actor.clientId, 'CR_RAISED', created.id, {
       bellTitle: `New change request from ${company.name}`,
-      staff: {
-        subject: `[Change Request Raised] - ${created.crNumber}`,
-        intro: `${company.name} has raised a new change request. Please review it and decide whether it is commercial or free, and assign the functional agent.`,
-        sections: [{ title: 'Description', body: created.description }],
-      },
+      vars: { customer: company.name },
     });
     return this.prisma.changeRequest.findUnique({ where: { id: created.id }, select: CUSTOMER_SELECT });
   }
@@ -301,6 +297,21 @@ export class ChangeRequestsService {
     if (d.expectedGoLiveDate && d.targetReleaseDate && d.expectedGoLiveDate < d.targetReleaseDate) {
       throw new BadRequestException('Expected Go Live Date must be on or after Target Release Date');
     }
+  }
+
+  /**
+   * An Admin creates a CR for a customer (the provider-side New Change Request).
+   * The customer's people hear of it through Email Configuration's CR_CREATED.
+   */
+  async createByStaff(dto: CreateChangeRequestDto, clientId: string, actor: Actor) {
+    const created = await this.create(dto, clientId, actor);
+    if (created.customerCompanyId && created.changeSource !== 'INTERNAL') {
+      this.notify.fire(clientId, 'CR_CREATED', created.id, {
+        actorId: actor.id,
+        bellTitle: `New change request ${created.crNumber}`,
+      });
+    }
+    return created;
   }
 
   async create(dto: CreateChangeRequestDto, clientId: string, actor: Actor, summary = 'Change request created') {

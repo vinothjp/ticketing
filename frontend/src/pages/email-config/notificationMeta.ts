@@ -18,17 +18,28 @@ export const NOTIFICATION_EVENTS: { value: string; label: string }[] = [
   { value: 'TASK_ASSIGNED', label: 'Task assigned (Functional)' },
   { value: 'TECHNICAL_ASSISTANCE_REQUESTED', label: 'Technical assistance requested' },
   // Change Request (client request — nothing in the CR flow names a recipient)
-  { value: 'CR_RAISED', label: 'Change request raised' },
-  { value: 'CR_REVIEWED', label: 'Change request reviewed (commercial / free)' },
+  { value: 'CR_RAISED', label: 'Change request raised by the customer' },
+  { value: 'CR_CREATED', label: 'Change request created by an Admin' },
+  { value: 'CR_CHARGE_SENT', label: 'Change request reviewed as commercial — charge sent' },
+  { value: 'CR_CHARGE_RESENT', label: 'Change request charge sent again' },
+  { value: 'CR_REVIEWED_FREE', label: 'Change request reviewed as free' },
   { value: 'CR_AGENT_ASSIGNED', label: 'Change request functional agent assigned' },
   { value: 'CR_CHARGE_ACCEPTED', label: 'Change request charge accepted' },
+  { value: 'CR_CHARGE_REJECTED', label: 'Change request charge rejected' },
   { value: 'CR_FSD_SENT', label: 'Change request FSD sent for approval' },
   { value: 'CR_FSD_APPROVED', label: 'Change request FSD approved' },
+  { value: 'CR_FSD_REJECTED', label: 'Change request FSD rejected' },
   { value: 'CR_QUOTE_SENT', label: 'Change request amount sent for approval' },
-  { value: 'CR_QUOTE_APPROVED', label: 'Change request amount approved (work starts)' },
-  { value: 'CR_APPROVAL_REJECTED', label: 'Change request rejected by customer' },
+  { value: 'CR_QUOTE_APPROVED', label: 'Change request amount approved' },
+  { value: 'CR_QUOTE_REJECTED', label: 'Change request amount rejected' },
   { value: 'CR_MESSAGE_POSTED', label: 'Change request chat message' },
   { value: 'CR_TASK_ASSIGNED', label: 'Change request task assigned' },
+  { value: 'CR_UAT_STARTED', label: 'Change request UAT kicked off' },
+  { value: 'CR_UAT_CLOSED', label: 'Change request UAT closed' },
+  { value: 'CR_DEFECT_RAISED', label: 'Change request UAT defect raised' },
+  { value: 'CR_DEFECT_ASSIGNED', label: 'Change request UAT defect assigned' },
+  { value: 'CR_REVIEW_SUBMITTED', label: 'Change request review submitted' },
+  { value: 'CR_CLOSED', label: 'Change request closed' },
 ];
 
 export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
@@ -43,6 +54,7 @@ export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
   { value: 'TASK_ASSIGNEE', label: 'Task assignee' },
   { value: 'TECHNICAL_LEAD', label: 'Technical lead' },
   { value: 'FUNCTIONAL_AGENT', label: 'Functional agent (change request)' },
+  { value: 'DEFECT_ASSIGNEE', label: 'Defect assignee (change request)' },
 ];
 
 /** An address, not a user: it can be emailed but never belled. */
@@ -81,18 +93,33 @@ export const DEFAULT_RULES: NotificationRule[] = [
   row('TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
   row('TECHNICAL_ASSISTANCE_REQUESTED', ['TECHNICAL_LEAD'], true, true),
   row('CR_RAISED', ['TENANT_ADMINS'], true, true),
-  row('CR_REVIEWED', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_CREATED', ['CLIENT_ADMIN'], true, true),
+  row('CR_CHARGE_SENT', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_CHARGE_RESENT', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_REVIEWED_FREE', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
   row('CR_AGENT_ASSIGNED', ['FUNCTIONAL_AGENT'], true, true),
   row('CR_CHARGE_ACCEPTED', ['TENANT_ADMINS'], true, true),
   row('CR_CHARGE_ACCEPTED', ['FUNCTIONAL_AGENT'], false, true),
+  row('CR_CHARGE_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_FSD_SENT', ['CLIENT_ADMIN'], true, true),
   row('CR_FSD_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_FSD_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_QUOTE_SENT', ['CLIENT_ADMIN'], true, true),
   row('CR_QUOTE_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
-  row('CR_APPROVAL_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_QUOTE_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_MESSAGE_POSTED', ['FUNCTIONAL_AGENT', 'CLIENT_ADMIN', 'TENANT_ADMINS'], false, true),
   row('CR_TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
+  row('CR_UAT_STARTED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_UAT_CLOSED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_DEFECT_RAISED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_DEFECT_ASSIGNED', ['DEFECT_ASSIGNEE'], true, true),
+  row('CR_REVIEW_SUBMITTED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
+  row('CR_CLOSED', ['CLIENT_ADMIN', 'FUNCTIONAL_AGENT'], true, true),
 ];
+
+/** Which filter an event sits under on the screen. */
+export type EventDomain = 'TICKET' | 'CR';
+export const eventDomain = (event: string): EventDomain => (event.startsWith('CR_') ? 'CR' : 'TICKET');
 
 export const recipientLabel = (v: string) => NOTIFICATION_RECIPIENTS.find((r) => r.value === v)?.label ?? v;
 

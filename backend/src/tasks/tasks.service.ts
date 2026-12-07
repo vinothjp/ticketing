@@ -490,6 +490,7 @@ export class TasksService {
     // consultant; a functional one by the ticket's owner (or an Admin).
     let entry: { id: string; category: string; consultantUserId: string; status: string } | null = null;
     let leadTask = false;
+    let categoryJustAnnounced = false;
     if (dto.techAssistanceId) {
       entry = await this.prisma.ticketTechAssistance.findFirst({ where: { id: dto.techAssistanceId, ticketId } });
       if (!entry) throw new NotFoundException('Technical assistance category not found on this ticket');
@@ -500,6 +501,10 @@ export class TasksService {
       }
       // A completed category is simply ticked again for new work (client
       // request) — no reopen step. It starts again under the current lead.
+      // The category's lead has just been emailed about it when it is new (no
+      // task under it yet) or restarted here — see the announcement below.
+      categoryJustAnnounced = entry.status === TECH_COMPLETED
+        || !(await this.prisma.ticketTask.count({ where: { techAssistanceId: entry.id } }));
       if (entry.status === TECH_COMPLETED) entry = await this.restartCategory(clientId, ticket, entry, actorId);
       assigneeUserId ??= entry.consultantUserId;
     } else if (enforced) {
@@ -564,11 +569,16 @@ export class TasksService {
     // A task is often raised unassigned and picked up later; only an assignment
     // made here — or a call for technical assistance — is news to anyone. Who
     // hears of it is the Email Configuration's task events.
+    // A category's first task going to its lead is not a second email to the
+    // lead (client request): the "Technical Assistance <category>" one just
+    // reached them. Everyone else the event names is told as before.
+    const leadAlreadyTold = !!entry && categoryJustAnnounced && assigneeUserId === entry.consultantUserId;
     if (assigneeUserId || technical) {
       await this.tickets.announceTask(clientId, ticketId, {
         taskTitle: task.title, taskCode: taskCode(task.taskNumber), description: task.description,
         assigneeUserId: assigneeUserId ?? null, actorId, reassigned: false,
         technicalAssistance: technical && !entry && !leadTask,
+        emailSkipUserIds: leadAlreadyTold && entry ? [entry.consultantUserId] : undefined,
       });
     }
     return task;

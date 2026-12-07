@@ -148,6 +148,8 @@ type EventContext = {
   /** Roles this one occurrence leaves out because they are told another way. */
   skipRoles?: PersonRole[];
   skipUserIds?: (string | null | undefined)[];
+  /** People who keep their bell but get no email this time (already emailed another way). */
+  emailSkipUserIds?: (string | null | undefined)[];
   /** Bells only this time (a client's emailed reply has already reached the agent). */
   emailOff?: boolean;
 };
@@ -939,7 +941,8 @@ export class TicketsService {
       }
       if (ctx.emailOff) return reached;
 
-      const mails = deliveries.filter((d) => d.email && !!d.person.email && EMAIL_RE.test(d.person.email.trim()));
+      const mails = deliveries.filter((d) => d.email && !!d.person.email && EMAIL_RE.test(d.person.email.trim())
+        && !(d.person.id && ctx.emailSkipUserIds?.includes(d.person.id)));
       const helpdeskTo = helpdesk ? await this.helpdeskAddress(clientId) : null;
       if (!mails.length && !helpdeskTo) return reached;
       if (!(await this.mailer.isConfigured(clientId))) {
@@ -1063,6 +1066,8 @@ export class TicketsService {
     actorId: string;
     reassigned: boolean;
     technicalAssistance: boolean;
+    /** Who already got an email for this (a category's lead) — their bell stays, no second email. */
+    emailSkipUserIds?: string[];
   }) {
     try {
       const ticket = await this.prisma.ticket.findUnique({
@@ -1115,6 +1120,7 @@ export class TicketsService {
         ticket, actorId: p.actorId,
         people: { TASK_ASSIGNEE: taskAssigneePeople },
         skipUserIds: [...reached],
+        emailSkipUserIds: p.emailSkipUserIds,
         variant: p.reassigned ? 'reassigned' : 'assigned',
         vars: taskVars,
         extraFacts: taskFacts,
@@ -2272,7 +2278,8 @@ export class TicketsService {
   /** The newest chat message a member of staff wrote on the ticket — its "latest update". */
   private async latestStaffUpdate(ticketId: string): Promise<string | null> {
     const recent = await this.prisma.ticketMessage.findMany({
-      where: { ticketId, authorUserId: { not: null } },
+      // Never the internal chat — this goes into the client's email.
+      where: { ticketId, authorUserId: { not: null }, channel: { not: 'STAFF' } },
       orderBy: { createdAt: 'desc' },
       take: 20,
       select: { authorUserId: true, body: true },
@@ -2641,7 +2648,8 @@ export class TicketsService {
 
   async getActivity(id: string, clientId: string, viewer: TicketViewer) {
     await this.findOne(id, clientId, viewer);
-    const activities = await this.activity.list(id);
+    // The internal chat's entries are the provider's alone.
+    const activities = (await this.activity.list(id)).filter((a) => !(isCustomerSide(viewer) && a.type === 'STAFF_CHAT'));
     // History names people by their full name, not their username — a username
     // is often an employee id (client request). Assignment lines are rebuilt
     // from the ids in `meta`, so entries written before this read the same.

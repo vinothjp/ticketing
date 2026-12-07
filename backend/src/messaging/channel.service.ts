@@ -7,6 +7,20 @@ import { MailerService } from '../mail/mailer.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * The internal chat's channel (client request): a thread on the ticket for the
+ * provider's side alone — Admins and the consultants who can open the ticket.
+ * The client never sees it (not in the thread, not in History, not in any
+ * email's "Latest Update"), and it is never emailed — bells only.
+ */
+export const STAFF_CHAT = 'STAFF';
+
+/** Provider staff, never a customer contact. */
+const isStaffViewer = (v: TicketViewer) =>
+  !v.customerCompanyId
+  && !v.roles.includes('Customer') && !v.roles.includes('CustomerAdmin')
+  && v.roles.some((r) => r === 'Admin' || r === 'Viewer' || r === 'Manager');
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -56,7 +70,8 @@ export class ChannelService {
     // not agent-only: everyone who can see the ticket sees the whole thread. The
     // flag now only separates in-app chat from the emailed replies.
     return this.prisma.ticketMessage.findMany({
-      where: { ticketId },
+      // The internal chat is the provider's alone.
+      where: { ticketId, ...(isStaffViewer(viewer) ? {} : { channel: { not: STAFF_CHAT } }) },
       orderBy: { createdAt: 'asc' },
       include: { attachments: true },
     });
@@ -223,6 +238,7 @@ export class ChannelService {
   ) {
     const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
     if (!input.body?.trim()) throw new BadRequestException('Message body is required');
+    if (input.channel === STAFF_CHAT) return this.postStaffChat(ticket, input.body, files, actor, viewer);
     const internal = input.channel === 'INTERNAL';
     // A manager reading a team ticket joins its Chat, but never replies by email
     // or another outside channel in the ticket's name.
@@ -382,6 +398,75 @@ export class ChannelService {
       await this.prisma.ticket.update({ where: { id: ticketId }, data: { firstResponseAt: new Date() } });
     }
 
+    return message;
+  }
+
+  /**
+   * The internal chat (client request): stored on the ticket for Admins and the
+   * ticket's consultants (whoever may open it on the provider side). No email,
+   * nothing to the client, no first-response stamp — a bell to the ticket's
+   * agent(s), its task assignees and the Admins, less the author.
+   */
+  private async postStaffChat(
+    ticket: { id: string; ticketNumber: string; subject: string; clientId: string },
+    body: string,
+    files: Express.Multer.File[],
+    actor: { id: string },
+    viewer: TicketViewer,
+  ) {
+    if (!isStaffViewer(viewer)) throw new ForbiddenException('The internal chat is for the support team only');
+    const author = await this.prisma.user.findUnique({ where: { id: actor.id }, select: { username: true, name: true, email: true } });
+    const authorName = author ? author.name?.trim() || author.username : null;
+    const message = await this.prisma.ticketMessage.create({
+      data: {
+        ticketId: ticket.id,
+        channel: STAFF_CHAT,
+        direction: 'OUTBOUND',
+        isInternal: true,
+        authorUserId: actor.id,
+        authorName,
+        fromAddress: author?.email ?? null,
+        body,
+        externalId: `staff-${Date.now()}`,
+        attachments: files?.length
+          ? {
+              create: files.map((f) => ({
+                fileName: f.originalname,
+                filePath: `/uploads/messages/${f.filename}`,
+                mimeType: f.mimetype,
+                size: f.size,
+              })),
+            }
+          : undefined,
+      },
+      include: { attachments: true },
+    });
+    // History: hidden from the client by its type (TicketsService.getActivity).
+    await this.activity.log({ ticketId: ticket.id, actorUserId: actor.id, type: 'STAFF_CHAT', summary: 'Internal chat message posted' });
+    try {
+      const [techs, tasks, admins] = await Promise.all([
+        this.prisma.ticketTechnician.findMany({ where: { ticketId: ticket.id }, select: { userId: true } }),
+        this.prisma.ticketTask.findMany({ where: { ticketId: ticket.id, assigneeUserId: { not: null } }, select: { assigneeUserId: true } }),
+        this.prisma.user.findMany({
+          where: { clientId: ticket.clientId, isActive: true, customerCompanyId: null, userRoles: { some: { role: { name: 'Admin' } } } },
+          select: { id: true },
+        }),
+      ]);
+      const recipients = [...new Set([
+        ...techs.map((t) => t.userId), ...tasks.map((t) => t.assigneeUserId!), ...admins.map((a) => a.id),
+      ])].filter((uid) => uid !== actor.id);
+      const preview = body.trim().replace(/\s+/g, ' ');
+      await this.notifications.notifyMany(recipients, {
+        clientId: ticket.clientId,
+        type: 'TICKET_STAFF_CHAT',
+        ticketId: ticket.id,
+        link: `/tickets/${ticket.id}?tab=conversation`,
+        title: `Internal chat on ${ticket.ticketNumber}`,
+        body: `${authorName ?? 'A colleague'} on ${ticket.ticketNumber} — ${ticket.subject}: ${preview.length > 140 ? `${preview.slice(0, 140)}…` : preview}`,
+      });
+    } catch (e) {
+      console.warn('[chat] failed to notify on the internal chat:', e);
+    }
     return message;
   }
 

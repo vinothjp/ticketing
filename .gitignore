@@ -7,6 +7,9 @@ dist-ssr/
 build/
 *.tsbuildinfo
 
+# Database backups taken from the app
+backend/backups/
+
 # Environment variables
 .env
 .env.local

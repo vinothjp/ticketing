@@ -56,7 +56,7 @@ const NO_ASSET = '__none__';
  * decide the request, they do not get to rewrite it. The server enforces the same
  * rule (ApprovalsService.loadManageable) — this only keeps dead controls off screen.
  */
-export default function ApprovalsTab({ ticketId, canManage }: { ticketId: string; canManage: boolean }) {
+export default function ApprovalsTab({ ticketId, canManage, viewOnly = false }: { ticketId: string; canManage: boolean; viewOnly?: boolean }) {
   const { fmtDate } = useDateFormat();
   const qc = useQueryClient();
   const { user } = useAuth();
@@ -194,9 +194,11 @@ export default function ApprovalsTab({ ticketId, canManage }: { ticketId: string
         <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground">
           <ShieldCheck className="size-4" /> Asset requests on this ticket
         </h2>
-        <Button size="sm" onClick={() => { setEditing(null); setApprover(''); setAssetId(NO_ASSET); setAssetType(''); setComment(''); setOpen(true); }}>
-          <Plus className="size-4" /> Request asset
-        </Button>
+        {!viewOnly && (
+          <Button size="sm" onClick={() => { setEditing(null); setApprover(''); setAssetId(NO_ASSET); setAssetType(''); setComment(''); setOpen(true); }}>
+            <Plus className="size-4" /> Request asset
+          </Button>
+        )}
       </div>
 
       <Dialog open={open} onOpenChange={(o) => { if (!o) closeDialog(); }}>

@@ -67,8 +67,11 @@ export default function TasksTab({
   ticketAssigneeId,
   hintNonce = 0,
   settled = false,
+  viewOnly = false,
   timeOptional = false,
 }: {
+  /** A manager reading their team member's ticket — nothing here can be changed. */
+  viewOnly?: boolean;
   ticketId: string;
   /** The ticket is charged by its estimated hours — booking time on a task is optional (client request). */
   timeOptional?: boolean;
@@ -111,6 +114,7 @@ export default function TasksTab({
   const [followsTask, setFollowsTask] = useState<Task | null>(null);
   const { data: tech } = useTechAssistance(ticketId);
   const enforced = !!tech?.enabled;
+  const frozen = settled || viewOnly;
   // Who that is for this ticket, or why nobody — read when the form opens.
   const techLead = useQuery<{ lead: UserOption | null; reason: string | null }>({
     queryKey: ['ticket-technical-lead', ticketId],
@@ -126,7 +130,7 @@ export default function TasksTab({
   // A task's judge runs it too (see `judges` below).
   // A Resolved / Closed ticket freezes its tasks — every edit, Admins included
   // (client request; the server refuses too). `settled` gates every right below.
-  const mayTrack = (t: Task) => !settled && (isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id) || judges(t));
+  const mayTrack = (t: Task) => !frozen && (isAdmin || (!!t.assigneeUserId && t.assigneeUserId === user?.id) || judges(t));
 
   // The ticket's functional authority: its agent now **and** its functional lead
   // (client request — a reassignment doesn't take the lead's rights away), or an
@@ -138,8 +142,8 @@ export default function TasksTab({
   // ticket's agent, the task's own assignee, or an admin — as `assertMayEdit`.
   // Acknowledging finished tasks is the ticket side's (client request; mirrors
   // `TasksService.acknowledge`): its agent, its functional lead or an admin.
-  const mayAcknowledge = !settled && mayReopen;
-  const mayEdit = (t: Task) => !settled && (mayReopen || (!!t.assigneeUserId && t.assigneeUserId === user?.id));
+  const mayAcknowledge = !frozen && mayReopen;
+  const mayEdit = (t: Task) => !frozen && (mayReopen || (!!t.assigneeUserId && t.assigneeUserId === user?.id));
   // Completed / Cancelled keep their assignee and due date until reopened (client request).
   const isLockedFinish = (t: Task) => t.status === COMPLETED_TASK_STATUS || t.status === 'CANCELLED';
   const isCompleted = (t: Task) => t.status === COMPLETED_TASK_STATUS;
@@ -157,7 +161,7 @@ export default function TasksTab({
   // is not the assignee's call (client request; mirrors `TasksService.remove`):
   // an Admin always, a Not completed task only an Admin, and the person a task
   // was handed to only if they also own the ticket or the task's category.
-  const mayDelete = (t: Task) => !settled && (
+  const mayDelete = (t: Task) => !frozen && (
     isAdmin || (t.status !== NOT_COMPLETED_TASK_STATUS
       && !(!!t.assigneeUserId && t.assigneeUserId === user?.id && !mayReopen && !ownsCategory(t))));
   // One hierarchy for every task (client request; mirrors `TasksService.update`).
@@ -167,20 +171,20 @@ export default function TasksTab({
   // optionally. The assignee works it to Resolved / Unable to complete.
   const judges = (t: Task) => (leadOf(t) ? isAdmin || ownsCategory(t) : mayReopen);
   const isAssignee = (t: Task) => !!t.assigneeUserId && t.assigneeUserId === user?.id;
-  const mayReassign = (t: Task) => !settled && !isLockedFinish(t) && judges(t);
+  const mayReassign = (t: Task) => !frozen && !isLockedFinish(t) && judges(t);
   // On a technical task the functional side that raised it may still set the
   // date; on one the lead raised themselves, they have no say either.
-  const mayEditDue = (t: Task) => !settled && !isLockedFinish(t)
+  const mayEditDue = (t: Task) => !frozen && !isLockedFinish(t)
     && (judges(t) || (!!leadOf(t) && t.createdBy !== leadOf(t) && mayReopen));
   // A task's two texts belong to opposite sides (client request): the description
   // to whoever asked for the work, the resolution notes to whoever did it.
-  const mayEditDescription = (t: Task) => !settled && (isAdmin || mayReopen || (!!t.createdBy && t.createdBy === user?.id));
-  const mayEditResolution = (t: Task) => !settled && (judges(t) || isAssignee(t));
+  const mayEditDescription = (t: Task) => !frozen && (isAdmin || mayReopen || (!!t.createdBy && t.createdBy === user?.id));
+  const mayEditResolution = (t: Task) => !frozen && (judges(t) || isAssignee(t));
   const rightsFor = (t: Task) => ({
     track: mayTrack(t),
-    head: !settled && judges(t),
-    reopen: !settled && judges(t),
-    complete: !settled && judges(t),
+    head: !frozen && judges(t),
+    reopen: !frozen && judges(t),
+    complete: !frozen && judges(t),
     technical: !!leadOf(t),
     timeOptional: timeOptional || judges(t),
   });
@@ -749,13 +753,13 @@ export default function TasksTab({
 
                   <TableCell className="w-px whitespace-nowrap" {...stop}>
                     <div className="flex items-center justify-end">
-                      {!settled && !!leadOf(t) && isCompleted(t) && !t.reviewedAt && (isAdmin || ownsCategory(t)) && (
+                      {!frozen && !!leadOf(t) && isCompleted(t) && !t.reviewedAt && (isAdmin || ownsCategory(t)) && (
                         <Button size="icon" variant="ghost" className="size-8 text-emerald-600" title="Review and close"
                           onClick={() => closeTask.mutate(t.id)}>
                           <CheckCheck className="size-4" />
                         </Button>
                       )}
-                      {!settled && t.status === NOT_COMPLETED_TASK_STATUS && rightsFor(t).head && (
+                      {!frozen && t.status === NOT_COMPLETED_TASK_STATUS && rightsFor(t).head && (
                         <Button size="icon" variant="ghost" className="size-8" title="Create follow-up task"
                           onClick={() => followUp(t)}>
                           <Forward className="size-4" />
@@ -786,7 +790,11 @@ export default function TasksTab({
                 the control lives — not in a band of its own above the table. */}
             <TableRow className="hover:bg-transparent">
               <TableCell colSpan={8} className="p-0">
-                {settled ? (
+                {viewOnly ? (
+                  <p className="px-3 py-2.5 text-sm text-muted-foreground">
+                    Your team member’s ticket — its tasks are read-only to you.
+                  </p>
+                ) : settled ? (
                   <p className="px-3 py-2.5 text-sm text-muted-foreground">
                     This ticket is resolved — its tasks are read-only until it is reopened.
                   </p>

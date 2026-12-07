@@ -1,5 +1,8 @@
 FROM node:20-alpine
 
+# pg_dump for the Database Backup screen (matches the postgres:16 server)
+RUN apk add --no-cache postgresql16-client
+
 WORKDIR /app
 
 COPY package*.json ./

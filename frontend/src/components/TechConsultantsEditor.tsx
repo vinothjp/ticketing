@@ -1,3 +1,4 @@
+import { useUnsavedTab } from '@/components/workTabsContext';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Star, X } from 'lucide-react';
@@ -46,6 +47,7 @@ export default function TechConsultantsEditor({
   const normal = (list: TechAssignment[]) =>
     JSON.stringify([...list].sort((a, b) => a.category.localeCompare(b.category)).map((a) => [a.category, a.userIds]));
   const dirty = !onChange && normal(draft) !== normal(saved);
+  useUnsavedTab(dirty);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };

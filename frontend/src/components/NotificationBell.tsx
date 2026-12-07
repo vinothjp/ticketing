@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useContext } from 'react';
+import { WorkTabsContext } from './workTabsContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Bell, CheckCheck } from 'lucide-react';
@@ -82,6 +83,7 @@ function timeAgo(iso: string) {
 export default function NotificationBell() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { openTab } = useContext(WorkTabsContext);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const { data } = useQuery<Feed>({
@@ -101,9 +103,11 @@ export default function NotificationBell() {
     setMenuOpen(false); // close the dropdown when a notification is opened
     // `link` is the explicit destination. Client-visit notifications predating it
     // still land on the visit list rather than falling through to a ticket.
-    if (n.link) navigate(n.link);
-    else if (n.type.startsWith('CLIENT_VISIT')) navigate('/client-visits');
-    else if (n.ticketId) navigate(`/tickets/${n.ticketId}`);
+    // Opened in its own work tab, so whatever is on screen is left as it was.
+    const go = (to: string) => (openTab ? openTab(to, { exact: true }) : navigate(to));
+    if (n.link) go(n.link);
+    else if (n.type.startsWith('CLIENT_VISIT')) go('/client-visits');
+    else if (n.ticketId) go(`/tickets/${n.ticketId}`);
   };
 
   return (

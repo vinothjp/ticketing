@@ -38,6 +38,8 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { AssetsModule } from './assets/assets.module';
 import { CommunicationsModule } from './communications/communications.module';
 import { GalleryModule } from './gallery/gallery.module';
+import { TeamModule } from './team/team.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 
 @Module({
   imports: [
@@ -78,6 +80,8 @@ import { GalleryModule } from './gallery/gallery.module';
     AssetsModule,
     CommunicationsModule,
     GalleryModule,
+    TeamModule,
+    MaintenanceModule,
   ],
   controllers: [AppController],
   providers: [AppService],

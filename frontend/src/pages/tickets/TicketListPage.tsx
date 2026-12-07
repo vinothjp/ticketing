@@ -35,7 +35,7 @@ interface MyTask {
   ticket: { id: string; ticketNumber: string; subject: string; ticketStatus: string; priority?: string | null };
 }
 
-type ViewKey = 'all' | 'mine' | 'today' | 'overdue' | 'unassigned' | 'tasks' | 'pending';
+type ViewKey = 'all' | 'mine' | 'today' | 'overdue' | 'unassigned' | 'tasks' | 'pending' | 'team';
 type SortKey = 'newest' | 'oldest' | 'priority' | 'due';
 
 const OPEN_STATUSES = '__open__';
@@ -227,6 +227,7 @@ export default function TicketListPage() {
     unassigned: byType.filter((t) => t.technicians.length === 0).length,
     tasks: myTasks.length,
     pending: byType.filter(awaitsMe).length,
+    team: byType.filter((t) => t.teamTicket).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
   }), [byType, user?.id, myTasks.length, isAdmin, isCustomerAdmin, isCustomer]);
 
@@ -237,6 +238,7 @@ export default function TicketListPage() {
     if (view === 'overdue') list = list.filter(isOverdueTicket);
     if (view === 'unassigned') list = list.filter((t) => t.technicians.length === 0);
     if (view === 'pending') list = list.filter(awaitsMe);
+    if (view === 'team') list = list.filter((t) => t.teamTicket);
     if (priorityFilter !== 'all') list = list.filter((t) => (t.priority ?? '').toLowerCase() === priorityFilter);
     if (categoryFilter !== 'all') list = list.filter((t) => t.ticketCategory === categoryFilter);
     if (statusFilter === OPEN_STATUSES) list = list.filter((t) => !isSettledStatus(t.ticketStatus));
@@ -271,6 +273,8 @@ export default function TicketListPage() {
   const allViews: { key: ViewKey; label: string; count: number }[] = [
     { key: 'all', label: 'All tickets', count: viewCounts.all },
     { key: 'mine', label: 'Assigned tickets', count: viewCounts.mine },
+    // A manager's reports' tickets — only for someone who has any.
+    ...(viewCounts.team ? [{ key: 'team' as const, label: 'My team', count: viewCounts.team }] : []),
     { key: 'tasks', label: 'Assigned tasks', count: viewCounts.tasks },
     { key: 'today', label: 'Created today', count: viewCounts.today },
     { key: 'overdue', label: 'Overdue', count: viewCounts.overdue },
@@ -583,7 +587,7 @@ export default function TicketListPage() {
                       <AssignedTo
                         ticket={t}
                         // The client product's project manager assigns its tickets too.
-                        isAdmin={isAdmin || !!t.managedByMe}
+                        isAdmin={isAdmin || !!t.managedByMe || !!t.teamManaged}
                         onAssign={(userIds) => assignMutation.mutate({ id: t.id, userIds })}
                       />
                       {sep}

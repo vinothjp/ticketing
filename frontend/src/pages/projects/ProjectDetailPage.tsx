@@ -1,3 +1,4 @@
+import { useTabTitle } from '@/components/workTabsContext';
 import { useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -58,6 +59,8 @@ export default function ProjectDetailPage() {
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error updating project'),
   });
+
+  useTabTitle(project?.projectNumber);
 
   if (isLoading || !project) return <p className="text-muted-foreground">Loading...</p>;
 

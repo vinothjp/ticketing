@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { teamIds, teamTicketWhere } from '../tickets/team-scope';
 
 /** Who is searching — same shape the ticket service scopes visibility with. */
 export type SearchViewer = {
@@ -64,7 +65,7 @@ export class SearchService {
   ): Promise<SearchHit[]> {
     // Mirrors TicketsService.findAll — the same visibility rule, so search can
     // never surface a ticket the list screen would hide.
-    const scope: Prisma.TicketWhereInput = isCustomerAdmin(viewer)
+    const base: Prisma.TicketWhereInput = isCustomerAdmin(viewer)
       ? { customerCompanyId: viewer.customerCompanyId ?? '__none__' }
       : isCustomerEmployee(viewer)
       ? { customerCompanyId: viewer.customerCompanyId ?? '__none__', requestorUserId: viewer.id }
@@ -78,6 +79,9 @@ export class SearchService {
             { tasks: { some: { assigneeUserId: viewer.id } } },
           ],
         };
+    // A manager also finds the tickets of the people reporting to them.
+    const team = isCustomerSide(viewer) || isAdmin(viewer) ? [] : await teamIds(this.prisma, clientId, viewer.id);
+    const scope: Prisma.TicketWhereInput = team.length ? { OR: [base, teamTicketWhere(team)] } : base;
     const rows = await this.prisma.ticket.findMany({
       where: {
         clientId,

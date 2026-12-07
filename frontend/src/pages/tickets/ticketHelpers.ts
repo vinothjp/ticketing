@@ -34,6 +34,10 @@ export interface TicketSummary {
   secondaryConsultantIds?: string[];
   /** The viewer is the project manager of this ticket's client product — they may assign it. */
   managedByMe?: boolean;
+  /** Someone reporting to the viewer holds it or has a task on it. */
+  teamTicket?: boolean;
+  /** …and the viewer may reassign it within their team. */
+  teamManaged?: boolean;
 }
 
 /**

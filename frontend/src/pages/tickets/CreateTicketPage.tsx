@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useIsTabActive } from '@/components/workTabsContext';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Clock } from 'lucide-react';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -272,6 +273,8 @@ export default function CreateTicketPage() {
   // Looked up after mount: the Layout's slot is committed in the same pass.
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeaderSlot(document.getElementById('header-slot')); }, []);
+  // The header is shared: only the tab on screen puts its chip there.
+  const tabActive = useIsTabActive();
 
   const picklistKeys = useMemo(
     () => Array.from(new Set(visibleFields.map((f) => f.picklistKey).filter((k): k is string => !!k))),
@@ -561,7 +564,7 @@ export default function CreateTicketPage() {
             {/* Support hours ride in the app header, left of the bell, once a
                 product is picked. An internal ticket draws on no customer
                 contract, so there is no pool to show. */}
-            {headerSlot && routing.productId && !isInternalTicket && createPortal(
+            {tabActive && headerSlot && routing.productId && !isInternalTicket && createPortal(
               <span
                 title={spentHint}
                 className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border bg-muted/40 px-2 py-1 text-xs text-foreground"

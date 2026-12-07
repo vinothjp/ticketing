@@ -378,8 +378,10 @@ export class TasksService {
    * open. Hiding the tasks they delegated from the person accountable for the
    * ticket would break both.
    */
-  private async taskScope(ticketId: string, viewer: TicketViewer) {
+  private async taskScope(ticketId: string, viewer: TicketViewer, clientId: string) {
     if (viewer.roles.includes('Admin')) return {};
+    // A manager whose team is on the ticket reads the whole board.
+    if ((await this.tickets.teamOnTicket(ticketId, clientId, viewer)).length) return {};
     // The functional side — the ticket's agent and its functional lead — sees the whole board.
     return (await this.ownsTicket(ticketId, viewer.id))
       ? {}
@@ -389,7 +391,7 @@ export class TasksService {
 
   async list(ticketId: string, clientId: string, viewer: TicketViewer) {
     await this.tickets.findOne(ticketId, clientId, viewer);
-    const scope = await this.taskScope(ticketId, viewer);
+    const scope = await this.taskScope(ticketId, viewer, clientId);
     const [tasks, booked] = await Promise.all([
       this.prisma.ticketTask.findMany({
         where: { ticketId, ...scope },
@@ -415,7 +417,7 @@ export class TasksService {
     await this.tickets.findOne(ticketId, clientId, viewer);
     // Scoped like the list: a task an agent is not shown must not open by id
     // either, or the filter is only a filter on the grid.
-    const scope = await this.taskScope(ticketId, viewer);
+    const scope = await this.taskScope(ticketId, viewer, clientId);
     const task = await this.prisma.ticketTask.findFirst({
       where: { id: taskId, ticketId, ...scope },
       include: {

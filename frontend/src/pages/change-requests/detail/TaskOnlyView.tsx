@@ -1,38 +1,32 @@
 import { shownStage, type ChangeRequest } from '../changeRequestMeta';
 import StagePipeline from './StagePipeline';
 import CrTasksPanel from './CrTasksPanel';
-import { DetailsCard, Field, detailsSummary } from './section';
+import UatPanel from './UatPanel';
+import CrHistory from './CrHistory';
 
 /**
- * What someone sees on a CR they don't handle (client request): a task
- * assignee, or the CAB approver. Only an Admin and the functional agent handle
- * a CR, so this is read-only — where the change is, what it is, and the tasks,
- * where the assignee moves their own task's status. CAB Evaluation is hidden
- * from them (client request). No chat, no other stage, no Save or Move.
+ * What someone sees on a CR they don't handle (client request): a task or
+ * defect assignee. Only an Admin and the functional agent handle a CR, so this
+ * is read-only — where the change is, the tasks (where the assignee moves their
+ * own task's status), UAT and the audit history, from which the server keeps
+ * every charge / amount entry (client request). CAB Evaluation is hidden from
+ * them. The details open from the page header. No chat, no Save or Move.
  */
-export default function TaskOnlyView({ cr }: { cr: ChangeRequest; userId?: string }) {
-  const row = (label: string, value?: string | null) => (
-    <Field label={label}><p className="text-sm whitespace-pre-wrap">{value?.trim() || '—'}</p></Field>
+export default function TaskOnlyView({ cr, userId }: { cr: ChangeRequest; userId?: string }) {
+  const card = (title: string, body: React.ReactNode) => (
+    <div className="overflow-hidden rounded-xl border">
+      <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">{title}</div>
+      <div className="min-w-0 p-4">{body}</div>
+    </div>
   );
   return (
     <div className="space-y-4">
       {/* Shows where the change is; picking a stage changes nothing here. */}
-      {/* Never an Admin here, so CAB Evaluation is hidden (client request). */}
       <StagePipeline cr={cr} selected={shownStage(cr.stage, true)} onSelect={() => {}} hideCab />
-      <DetailsCard summary={detailsSummary(cr.title, cr.changeType, cr.changeGroup)}>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <div className="md:col-span-2">{row('Title', cr.title)}</div>
-          {row('Change Group', cr.changeGroup)}
-          {row('Change Type', cr.changeType)}
-          <div className="md:col-span-2">{row('Description', cr.description)}</div>
-          <div className="md:col-span-2">{row('Reason for the change', cr.reasonForCr)}</div>
-          {row('Functional agent', cr.functionalAgentName)}
-        </div>
-      </DetailsCard>
-      <div className="overflow-hidden rounded-xl border">
-        <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">Tasks</div>
-        <div className="min-w-0 p-4"><CrTasksPanel cr={cr} /></div>
-      </div>
+      {card('Tasks', <CrTasksPanel cr={cr} />)}
+      {/* UAT defects: an assignee moves their defect's status and logs time on it. */}
+      {card('UAT', <UatPanel crId={cr.id} side="provider" userId={userId} />)}
+      {card('Audit history', <CrHistory url={`/api/change-requests/${cr.id}/history`} />)}
     </div>
   );
 }

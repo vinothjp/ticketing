@@ -9,6 +9,7 @@ import { CrNotifyService } from './cr-notify.service';
 import { assertCrWithinContract } from './cr-limits';
 import { crAgentCandidates, crProductsFor, resolveCrProduct } from './cr-product';
 import { changedCustomerFields, CUSTOMER_SELECT, logCrActivity } from './cr-activity';
+import { dueOutsideWindow, windowText } from './cr-task-window';
 
 type Actor = { id: string; username?: string; roles?: string[] };
 type CustomerActor = { id: string; clientId: string; customerCompanyId: string };
@@ -229,6 +230,29 @@ export class ChangeRequestsService {
     return this.prisma.changeRequest.findUnique({ where: { id }, select: CUSTOMER_SELECT });
   }
 
+  /**
+   * The CR's audit history on the provider side (client request), oldest first.
+   * Money is the Admins' alone: anyone else gets no charge / amount entries and
+   * no commercial review, and — CAB Evaluation being hidden from them — the
+   * hand-over to CAB is left out and the move on from it reads from Planning.
+   */
+  async historyForStaff(id: string, clientId: string, actor: Actor) {
+    const rows = await this.prisma.changeRequestActivity.findMany({
+      where: { changeRequestId: id, clientId },
+      select: { id: true, type: true, summary: true, actorName: true, createdAt: true, meta: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const out = rows.map(({ meta, ...r }) => ({ ...r, meta: (meta ?? {}) as { from?: string; to?: string } }));
+    if (this.isAdmin(actor)) return out.map(({ meta: _m, ...r }) => r);
+    const MONEY = new Set(['CHARGE_APPROVED', 'CHARGE_REJECTED', 'QUOTE_SENT', 'QUOTE_APPROVED', 'QUOTE_REJECTED']);
+    return out
+      .filter((r) => !MONEY.has(r.type))
+      .filter((r) => r.type !== 'REVIEWED' || r.summary === 'Reviewed — free of charge')
+      .filter((r) => !(r.type === 'STAGE_CHANGED' && r.meta.to === CAB_STAGE))
+      .map(({ meta, ...r }) => (r.type === 'STAGE_CHANGED' && meta.from === CAB_STAGE
+        ? { ...r, summary: r.summary.replace(CAB_STAGE, 'Planning') } : r));
+  }
+
   /** The CR's audit history, oldest first, for the customer it was sent to. */
   async historyForCustomer(id: string, actor: CustomerActor) {
     await this.findOwnedByCustomer(id, actor);
@@ -424,6 +448,18 @@ export class ChangeRequestsService {
       expectedGoLiveDate: has('expectedGoLiveDate') ? toDate(dto.expectedGoLiveDate) : cr.expectedGoLiveDate,
     };
     this.validateDates(merged);
+    // A narrowed schedule may not strand a task's due date outside it (client request).
+    if (has('crStartDate') || has('crEndDate')) {
+      const tasks = await this.prisma.changeRequestTask.findMany({
+        where: { changeRequestId: id, dueDate: { not: null } }, select: { title: true, dueDate: true },
+      });
+      const out = tasks.filter((t) => dueOutsideWindow(t.dueDate, merged.crStartDate, merged.crEndDate));
+      if (out.length) {
+        throw new BadRequestException(
+          `${out.length === 1 ? `Task "${out[0].title}" is` : `${out.length} tasks are`} due outside that schedule — the dates must keep every task ${windowText(merged.crStartDate, merged.crEndDate)}. Move their due dates first.`,
+        );
+      }
+    }
 
     // Development dates (Phase 6): completion must be on or after the start.
     const devStart = has('developmentStartDate') ? toDate(dto.developmentStartDate) : cr.developmentStartDate;

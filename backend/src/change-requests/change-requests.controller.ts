@@ -67,6 +67,14 @@ export class ChangeRequestsController {
   }
 
   // Who the Submission review may name as functional agent (null = any staff).
+  // Who a CR task may be given to (client request): the client's consultants for its product.
+  @Get(':id/task-assignees')
+  async taskAssignees(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    await this.crs.assertHandler(id, req.user.clientId, req.user);
+    return this.flow.taskAssignees(id, req.user.clientId);
+  }
+
   @Get(':id/agent-candidates')
   @Roles('Admin')
   agentCandidates(@Param('id') id: string, @Request() req: AuthedRequest) {

@@ -16,6 +16,11 @@ import BluePrintTab from './detail/BluePrintTab';
 import SupportiveDocumentsTab from './detail/SupportiveDocumentsTab';
 import ImpactAnalysisTab from './detail/ImpactAnalysisTab';
 import TaskOnlyView from './detail/TaskOnlyView';
+import ContentPanel from './detail/ContentPanel';
+import CrDetailsView from './detail/CrDetailsView';
+import CrChat from './detail/CrChat';
+import CrHistory from './detail/CrHistory';
+import { DetailsPanel, DetailsToggle, useDetailsOpen } from './detail/section';
 import { useAuth } from '../../context/AuthContext';
 
 export default function ChangeRequestDetailPage() {
@@ -29,6 +34,7 @@ export default function ChangeRequestDetailPage() {
 
   const qc = useQueryClient();
   const { user } = useAuth();
+  const [detailsOpen, toggleDetails] = useDetailsOpen();
   const { data: cr, isLoading } = useQuery<ChangeRequest>({
     queryKey: ['change-requests', id],
     queryFn: async () => (await api.get(`/api/change-requests/${id}`)).data,
@@ -102,6 +108,8 @@ export default function ChangeRequestDetailPage() {
           <Building2 className="size-4" />
           {cr.changeSource === 'INTERNAL' ? 'Internal change' : <span className="font-medium text-foreground">{cr.customer || 'No customer yet'}</span>}
         </span>
+        {/* The change's own details open from here (client request). */}
+        <DetailsToggle open={detailsOpen} onToggle={toggleDetails} />
         {/* The approval bar that used to carry this was removed — the badge above
             already reported the outcome. Only the action needed a home, so it
             sits beside the badge it drives. Nothing to do once sent or approved. */}
@@ -117,6 +125,15 @@ export default function ChangeRequestDetailPage() {
         </div>
       )}
 
+      {/* Kept mounted while closed, so typing in it survives a toggle. */}
+      <div hidden={!detailsOpen} className="mb-6">
+        {handler ? <ContentPanel cr={cr} /> : (
+          <DetailsPanel>
+            <CrDetailsView cr={cr} extra={[{ label: 'Functional agent', value: cr.functionalAgentName }]} />
+          </DetailsPanel>
+        )}
+      </div>
+
       {!handler ? <TaskOnlyView cr={cr} userId={user?.id} /> : (
       <Tabs value={tab} onValueChange={setTab}>
         {/* Section chooser: the remaining sections share the width equally.
@@ -126,8 +143,11 @@ export default function ChangeRequestDetailPage() {
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="business">Business Requirement</TabsTrigger>
           <TabsTrigger value="blueprint">Blue Print</TabsTrigger>
-          <TabsTrigger value="documents">Supportive Documents</TabsTrigger>
+          <TabsTrigger value="documents">Documents</TabsTrigger>
           <TabsTrigger value="impact">Impact Analysis</TabsTrigger>
+          {/* The chat has its own section (client request) — an internal change has nobody to chat with. */}
+          {cr.changeSource !== 'INTERNAL' && <TabsTrigger value="chat">Chat</TabsTrigger>}
+          <TabsTrigger value="history">Audit history</TabsTrigger>
         </TabsList>
 
         {/* The pipeline spans the full width so every stage label fits. */}
@@ -143,6 +163,18 @@ export default function ChangeRequestDetailPage() {
           <TabsContent value="blueprint"><BluePrintTab cr={cr} /></TabsContent>
           <TabsContent value="documents"><SupportiveDocumentsTab cr={cr} /></TabsContent>
           <TabsContent value="impact"><ImpactAnalysisTab cr={cr} /></TabsContent>
+          <TabsContent value="chat">
+            <div className="overflow-hidden rounded-xl border">
+              <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">Chat with the customer</div>
+              <div className="p-4"><CrChat crId={cr.id} base={`/api/change-requests/${cr.id}`} /></div>
+            </div>
+          </TabsContent>
+          <TabsContent value="history">
+            <div className="overflow-hidden rounded-xl border">
+              <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">Audit history</div>
+              <div className="p-4"><CrHistory url={`/api/change-requests/${cr.id}/history`} /></div>
+            </div>
+          </TabsContent>
         </div>
       </Tabs>
       )}

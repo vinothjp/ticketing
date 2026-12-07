@@ -109,21 +109,31 @@ export function useDetailsOpen() {
     try { localStorage.setItem(DETAILS_OPEN_KEY, o ? '0' : '1'); } catch { /* storage disabled */ }
     return !o;
   });
+  return [open, toggle] as const;
+}
+
+/** The header's Details button — a chevron that opens the panel under the header. */
+export function DetailsToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
-    <div className="overflow-hidden rounded-xl border">
-      <div className={`flex items-center justify-between gap-2 bg-muted/40 px-4 py-2 ${open ? 'border-b' : ''}`}>
-        <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? '' : '-rotate-90'}`} />
-          <span className="shrink-0 text-sm font-semibold text-foreground">Details</span>
-          {!open && <span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span>}
-        </button>
-        {open && action}
-      </div>
-      {open && <div className="p-4">{children}</div>}
-    </div>
+    <button
+      type="button" onClick={onToggle} aria-expanded={open}
+      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm hover:bg-accent hover:text-accent-foreground"
+    >
+      Details
+      <ChevronDown className={`size-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
+    </button>
   );
 }
 
-/** "Change type · Change group" — the collapsed Details line, dashes skipped. */
-export const detailsSummary = (...parts: (string | null | undefined)[]) =>
-  parts.map((p) => p?.trim()).filter(Boolean).join(' · ') || 'Click to view';
+/** The Details panel itself — opened from the header; `action` is its Save. */
+export function DetailsPanel({ action, children }: { action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-xl border">
+      <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
+        <span className="text-sm font-semibold text-foreground">Details</span>
+        {action}
+      </div>
+      <div className="p-4">{children}</div>
+    </div>
+  );
+}

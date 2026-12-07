@@ -60,23 +60,34 @@ export async function resolveCrProduct(
 /**
  * Who may be a CR's functional agent: the client's own Functional consultants
  * for its product — that module's row (or every module's, when none was picked)
- * for a product assigned per module, the whole-product row otherwise. With
+ * for a product assigned per module — modules switched off for the client left
+ * out — the whole-product row otherwise. With
  * nobody there, the client's default Functional consultants. Primary first;
  * active staff only.
  */
 export async function crAgentCandidates(
   prisma: PrismaService, clientId: string,
   cr: { customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+  /** `null` = every track — the task assignee list (client request); else the one track. */
+  track: string | null = 'FUNCTIONAL',
 ) {
   if (!cr.customerCompanyId || !cr.productId) return null; // older CR — any staff member
   const product = await prisma.product.findFirst({ where: { id: cr.productId, clientId }, select: { consultantMode: true } });
   const perModule = product?.consultantMode === 'MODULES';
-  const base = { clientId, customerCompanyId: cr.customerCompanyId, track: 'FUNCTIONAL' };
+  const base = { clientId, customerCompanyId: cr.customerCompanyId, ...(track ? { track } : {}) };
   const order = [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }];
+  // No module picked: every module's consultants, less the modules switched off
+  // for this client (a person also on a live module stays, through that row).
+  const off = perModule && !cr.moduleId
+    ? (await prisma.customerCompanyProduct.findFirst({
+      where: { customerCompanyId: cr.customerCompanyId, productId: cr.productId },
+      select: { inactiveModuleIds: true },
+    }))?.inactiveModuleIds ?? []
+    : [];
   let rows = await prisma.customerConsultant.findMany({
     where: {
       ...base, productId: cr.productId,
-      moduleId: perModule ? (cr.moduleId ?? { not: null }) : null,
+      moduleId: perModule ? (cr.moduleId ?? { not: null, notIn: off }) : null,
     },
     orderBy: order,
     select: { userId: true },
@@ -94,4 +105,26 @@ export async function crAgentCandidates(
   });
   const byId = new Map(users.map((u) => [u.id, u]));
   return ids.map((id) => byId.get(id)).filter((u): u is NonNullable<typeof u> => !!u);
+}
+
+/**
+ * Who may be given a CR task (client request): the client's own consultants for
+ * the CR's product, every track — chosen as the functional agent's list is,
+ * with the same fallback to the client's default consultants — plus the
+ * functional agent. `null` for an older CR with no product: any staff member.
+ */
+export async function crTaskAssignees(
+  prisma: PrismaService, clientId: string,
+  cr: { customerCompanyId: string | null; productId: string | null; moduleId: string | null; functionalAgentUserId: string | null },
+) {
+  const list = await crAgentCandidates(prisma, clientId, cr, null);
+  if (!list) return null;
+  if (cr.functionalAgentUserId && !list.some((u) => u.id === cr.functionalAgentUserId)) {
+    const agent = await prisma.user.findFirst({
+      where: { id: cr.functionalAgentUserId, clientId, customerCompanyId: null, isActive: true },
+      select: { id: true, name: true, username: true },
+    });
+    if (agent) list.unshift(agent);
+  }
+  return list;
 }

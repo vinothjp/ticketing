@@ -86,7 +86,11 @@ const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', sta
  * set by hand). The functional agent and Admins add, edit, reorder and delete;
  * an assignee moves their own task's status.
  */
-export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeRequest; readOnly?: boolean }) {
+export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
+  cr: ChangeRequest; readOnly?: boolean;
+  /** The Implementation schedule as it stands on screen — `unsaved` while it differs from the record. */
+  schedule?: { start: string; end: string; unsaved: boolean };
+}) {
   const qc = useQueryClient();
   const { user } = useAuth();
   const { fmtDate } = useDateFormat();
@@ -103,9 +107,14 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
     queryKey: key,
     queryFn: async () => (await api.get(`/api/change-requests/${cr.id}/tasks`)).data,
   });
+  // Who a task may go to (client request): the client's consultants for the
+  // CR's product (any track, + the functional agent); an older CR with no
+  // product still offers every staff member.
   const { data: staff = [] } = useQuery<StaffUser[]>({
-    queryKey: ['users'],
-    queryFn: async () => (await api.get('/api/users')).data,
+    queryKey: ['change-requests', cr.id, 'task-assignees', !!cr.productId],
+    queryFn: async () => (cr.productId
+      ? (await api.get(`/api/change-requests/${cr.id}/task-assignees`)).data.users
+      : (await api.get('/api/users')).data),
     enabled: manager,
   });
   const rows = useMemo(() => wbsRows(tasks), [tasks]);
@@ -118,12 +127,18 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
   });
   const toggle = (id: string) => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const staffOptions = staff.filter((u) => u.isActive !== false).map((u) => ({ value: u.id, label: u.name?.trim() || u.username }));
+  // A task's current assignee stays pickable even when outside today's list.
+  const current = editing && editing !== 'new' && editing.assigneeUserId && !staffOptions.some((o) => o.value === editing.assigneeUserId)
+    ? [{ value: editing.assigneeUserId, label: editing.assigneeName || 'Current assignee' }] : [];
 
   const invalidate = () => qc.invalidateQueries({ queryKey: key });
   const err = (e: any) => toast.error(e.response?.data?.message || 'Could not save the task');
 
   const save = useMutation({
     mutationFn: async () => {
+      // The server checks the due date against the saved schedule — so an
+      // unsaved one is saved first, by its own Save (client request).
+      if (schedule?.unsaved && form.dueDate) throw new Error('UNSAVED_SCHEDULE');
       const payload = {
         title: form.title.trim(),
         description: form.description.trim() || null,
@@ -136,7 +151,9 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
       return api.patch(`/api/change-requests/${cr.id}/tasks/${t.id}`, rowOf.get(t.id)?.hasChildren ? payload : { ...payload, status: form.status });
     },
     onSuccess: () => { invalidate(); setEditing(null); toast.success(editing === 'new' ? 'Task added' : 'Task saved'); },
-    onError: err,
+    onError: (e: any) => (e?.message === 'UNSAVED_SCHEDULE'
+      ? toast.error('Save the scheduled dates first (Save at the top of the stage) — the due date is checked against them')
+      : err(e)),
   });
   const setStatus = useMutation({
     mutationFn: (v: { id: string; status: string }) => api.patch(`/api/change-requests/${cr.id}/tasks/${v.id}`, { status: v.status }),
@@ -172,6 +189,18 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
   const mayMove = (r: Row) => !readOnly && !r.hasChildren && (manager || r.task.assigneeUserId === user?.id);
   const editingRow = editing && editing !== 'new' ? rowOf.get(editing.id) : undefined;
   const parentRow = form.parentTaskId ? rowOf.get(form.parentTaskId) : undefined;
+  // The due date is offered only inside its window (client request; the server
+  // holds the same rule): from the scheduled start — or the latest due date of
+  // this task's own sub-tasks — up to the scheduled end, or its main task's due date.
+  const iso = (v?: string | null) => dateVal(v) || '';
+  const parentDue = iso(parentRow?.task.dueDate);
+  const childDue = editing && editing !== 'new'
+    ? tasks.filter((t) => t.parentTaskId === editing.id).map((t) => iso(t.dueDate)).filter(Boolean).sort().pop() ?? ''
+    : '';
+  const start = schedule ? schedule.start : iso(cr.crStartDate);
+  const end = schedule ? schedule.end : iso(cr.crEndDate);
+  const dueMin = [start, childDue].filter(Boolean).sort().pop() || undefined;
+  const dueMax = [end, parentDue].filter(Boolean).sort()[0] || undefined;
 
   return (
     <div className="space-y-2">
@@ -299,7 +328,7 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
                 <label className="text-sm font-medium">Assignee</label>
                 <Combobox
                   value={form.assigneeUserId}
-                  options={[{ value: '', label: 'Unassigned' }, ...staffOptions]}
+                  options={[{ value: '', label: 'Unassigned' }, ...staffOptions, ...current]}
                   onChange={(v) => setForm((f) => (v === f.assigneeUserId ? f : { ...f, assigneeUserId: v }))}
                   placeholder="Unassigned"
                   maxRows={5}
@@ -308,7 +337,7 @@ export default function CrTasksPanel({ cr, readOnly = false }: { cr: ChangeReque
               </div>
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">Due date</label>
-                <DateField value={form.dueDate} onChange={(v) => setForm((f) => ({ ...f, dueDate: v }))} />
+                <DateField value={form.dueDate} onChange={(v) => setForm((f) => ({ ...f, dueDate: v }))} min={dueMin} max={dueMax} />
               </div>
             </div>
             {editing !== 'new' && editingRow?.hasChildren && (

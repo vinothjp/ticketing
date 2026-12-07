@@ -138,11 +138,18 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
 
   const done = useMutation({
     mutationFn: async () => {
+      // Leaving Implementation needs every task finished — say that first, before
+      // saving the stage can trip over anything else (the server checks it too).
+      if (stage === 'Implementation') {
+        const tasks = (await api.get(`/api/change-requests/${cr.id}/tasks`)).data as { status: string }[];
+        const open = tasks.filter((t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS').length;
+        if (open) throw new Error(`${open} task${open === 1 ? ' is' : 's are'} still open — complete or cancel ${open === 1 ? 'it' : 'them'} before leaving Implementation`);
+      }
       await api.patch(`/api/change-requests/${cr.id}`, buildPayload());
       await api.post(`/api/change-requests/${cr.id}/advance-stage`, { targetStage: nextStage });
     },
     onSuccess: () => { invalidate(); toast.success(hideCab && nextStage === CAB_STAGE ? 'Planning completed' : `Completed ${stage} → ${nextStage}`); },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not complete the stage'),
+    onError: (e: any) => toast.error(e.response?.data?.message || e.message || 'Could not complete the stage'),
   });
 
   // Review is the customer's (client request): its one action is Acknowledge,
@@ -255,35 +262,31 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
                 <Input type="number" min="0" step="0.5" value={form.estimatedHours} onChange={(e) => set({ estimatedHours: e.target.value })} placeholder="0" />
               </Field>
             </fieldset>
-            <Field label="Tasks"><CrTasksPanel cr={cr} readOnly={readOnly} /></Field>
+            <Field label="Tasks"><CrTasksPanel cr={cr} readOnly={readOnly}
+              schedule={{ start: form.crStartDate, end: form.crEndDate, unsaved: form.crStartDate !== dateVal(cr.crStartDate) || form.crEndDate !== dateVal(cr.crEndDate) }} /></Field>
           </>
         )}
-        {stage === 'Implementation' && cr.billing === 'FREE' && (
-          <Field label="Chat with the customer"><CrChat crId={cr.id} base={`/api/change-requests/${cr.id}`} /></Field>
-        )}
 
-        <fieldset disabled={readOnly} className="space-y-3 disabled:opacity-70">
-          {stage === 'Planning' && (
-            <>
+        {/* Planning (client request): Impact over Risk on the left, Benefit and
+            Services affected as tall boxes beside them; then the FSD at full
+            width; then the stage notes. */}
+        {stage === 'Planning' && (
+          <fieldset disabled={readOnly} className="grid grid-cols-1 gap-3 disabled:opacity-70 md:grid-cols-3">
+            <div className="space-y-3">
               <Field label="Impact"><OptionSelect listKey="impact" value={form.impact} onChange={(v) => set({ impact: v })} /></Field>
               <Field label="Risk"><OptionSelect listKey="risk" value={form.risk} onChange={(v) => set({ risk: v })} /></Field>
-              <Field label="Benefit to business of the change"><Textarea rows={2} value={form.benefitToCustomer} onChange={(e) => set({ benefitToCustomer: e.target.value })} /></Field>
-              <Field label="Services Affected"><Textarea rows={2} value={form.servicesAffected} onChange={(e) => set({ servicesAffected: e.target.value })} /></Field>
-            </>
-          )}
+            </div>
+            <Field label="Benefit to business of the change" className="flex flex-col">
+              <Textarea className="min-h-24 flex-1 resize-none" value={form.benefitToCustomer} onChange={(e) => set({ benefitToCustomer: e.target.value })} />
+            </Field>
+            <Field label="Services Affected" className="flex flex-col">
+              <Textarea className="min-h-24 flex-1 resize-none" value={form.servicesAffected} onChange={(e) => set({ servicesAffected: e.target.value })} />
+            </Field>
+          </fieldset>
+        )}
+        {stage === 'Planning' && cr.billing === 'COMMERCIAL' && <PlanningApprovals cr={cr} readOnly={readOnly} completed={relation === 'done' || waitingOnAdmin} />}
 
-          {stage === 'UAT' && (
-            <>
-              <Field label="Test Case"><Textarea rows={2} value={form.testCase} onChange={(e) => set({ testCase: e.target.value })} /></Field>
-              <Field label="Testing Person" hint={ROLE_HINTS.testingPerson}><EntitySelect source="person" value={form.testingPerson} onChange={(v) => set({ testingPerson: v })} /></Field>
-              <Field label="Testing Status"><OptionSelect listKey="test_status" value={form.testingStatus} onChange={(v) => set({ testingStatus: v })} /></Field>
-              <Field label="UAT Performed By" hint={ROLE_HINTS.uatPerformedBy}><EntitySelect source="person" value={form.uatPerformedBy} onChange={(v) => set({ uatPerformedBy: v })} /></Field>
-              <Field label="Defect Count"><Input type="number" min="0" step="1" value={form.defectCount} onChange={(e) => set({ defectCount: e.target.value })} /></Field>
-              <Field label="Retest"><OptionSelect listKey="yes_no" value={form.retest} onChange={(v) => set({ retest: v })} /></Field>
-              <Field label="Approval"><OptionSelect listKey="approval" value={form.testApproval} onChange={(v) => set({ testApproval: v })} /></Field>
-            </>
-          )}
-
+        <fieldset disabled={readOnly} className="space-y-3 disabled:opacity-70">
           {stage === 'Release' && (
             <>
               <Field label="Deployment Plan"><Textarea rows={3} value={form.deploymentPlan} onChange={(e) => set({ deploymentPlan: e.target.value })} /></Field>

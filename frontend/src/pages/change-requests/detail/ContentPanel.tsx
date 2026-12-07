@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { OptionSelect } from '../OptionSelect';
 import type { ChangeRequest } from '../changeRequestMeta';
-import { DetailsCard, Field, detailsSummary } from './section';
+import { DetailsPanel, Field } from './section';
 
 // The change's own details — what it is, who it's for, who owns it. They belong
 // to the record rather than to any one stage, so they stay on screen (and stay
@@ -62,8 +62,7 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
   });
 
   return (
-    <DetailsCard
-      summary={detailsSummary(cr.title, cr.changeType, cr.changeGroup)}
+    <DetailsPanel
       action={
         <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? 'Saving…' : 'Save'}
@@ -88,6 +87,6 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
         <Field label="Reason for the change" className="md:col-span-2"><Textarea rows={3} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
         <Field label="Comments" className="md:col-span-2 xl:col-span-4"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
       </div>
-    </DetailsCard>
+    </DetailsPanel>
   );
 }

@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrNotifyService } from './cr-notify.service';
 import { logCrActivity } from './cr-activity';
-import { crAgentCandidates } from './cr-product';
+import { assertCoversChildren, assertDueInWindow, assertWithinParent } from './cr-task-window';
+import { crAgentCandidates, crTaskAssignees } from './cr-product';
 import { CAB_STAGE, type ApprovalKind } from './change-stage';
 import type { CreateCrTaskDto, UpdateCrTaskDto } from './dto/change-request.dto';
 
@@ -430,10 +431,29 @@ export class CrFlowService {
     }));
   }
 
-  private async assertAssignee(clientId: string, userId?: string | null) {
+  /** The task assignee list for a CR (client request) — see `crTaskAssignees`. */
+  async taskAssignees(id: string, clientId: string) {
+    const cr = await this.crs.findOne(id, clientId);
+    const users = await crTaskAssignees(this.prisma, clientId, cr);
+    return { scoped: users !== null, users: users ?? [] };
+  }
+
+  // An active staff member from the CR's assignee list; the task's current
+  // assignee is always allowed to stay (they may predate the rule).
+  private async assertAssignee(
+    clientId: string, userId: string | null | undefined,
+    cr: { customerCompanyId: string | null; productId: string | null; moduleId: string | null; functionalAgentUserId: string | null },
+    current?: string | null,
+  ) {
     if (!userId) return null;
     const u = await this.prisma.user.findFirst({ where: { id: userId, clientId, customerCompanyId: null, isActive: true }, select: { id: true } });
     if (!u) throw new BadRequestException('Pick an active staff member as the assignee');
+    if (userId !== current) {
+      const allowed = await crTaskAssignees(this.prisma, clientId, cr);
+      if (allowed && !allowed.some((a) => a.id === userId)) {
+        throw new BadRequestException("Pick one of the client's consultants for this product as the assignee");
+      }
+    }
     return u.id;
   }
 
@@ -483,12 +503,15 @@ export class CrFlowService {
   async createTask(id: string, dto: CreateCrTaskDto, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can add tasks');
-    const assignee = await this.assertAssignee(clientId, dto.assigneeUserId);
+    const assignee = await this.assertAssignee(clientId, dto.assigneeUserId, cr);
+    assertDueInWindow(dto.dueDate ? new Date(dto.dueDate) : null, cr);
     // A sub-task hangs off a task of the same CR.
     const parentTaskId = dto.parentTaskId || null;
-    if (parentTaskId && !(await this.prisma.changeRequestTask.findFirst({ where: { id: parentTaskId, changeRequestId: id }, select: { id: true } }))) {
-      throw new BadRequestException('The parent task is not on this change request');
-    }
+    const parent = parentTaskId
+      ? await this.prisma.changeRequestTask.findFirst({ where: { id: parentTaskId, changeRequestId: id }, select: { id: true, dueDate: true } })
+      : null;
+    if (parentTaskId && !parent) throw new BadRequestException('The parent task is not on this change request');
+    assertWithinParent(dto.dueDate ? new Date(dto.dueDate) : null, parent?.dueDate);
     const task = await this.prisma.$transaction(async (tx) => {
       const last = await tx.changeRequestTask.aggregate({ where: { changeRequestId: id }, _max: { taskNumber: true } });
       const lastSibling = await tx.changeRequestTask.aggregate({ where: { changeRequestId: id, parentTaskId }, _max: { sortOrder: true } });
@@ -540,10 +563,21 @@ export class CrFlowService {
     if (dto.title !== undefined) data.title = dto.title.trim();
     if (dto.description !== undefined) data.description = dto.description?.trim() || null;
     if (statusMoves) data.status = dto.status;
-    if (dto.dueDate !== undefined) data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
+    if (dto.dueDate !== undefined) {
+      data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
+      const due = data.dueDate as Date | null;
+      assertDueInWindow(due, cr);
+      // Inside its main task's due date, and never before its own sub-tasks'.
+      if (task.parentTaskId) {
+        const parent = await this.prisma.changeRequestTask.findUnique({ where: { id: task.parentTaskId }, select: { dueDate: true } });
+        assertWithinParent(due, parent?.dueDate);
+      }
+      const children = await this.prisma.changeRequestTask.findMany({ where: { parentTaskId: taskId }, select: { dueDate: true } });
+      assertCoversChildren(due, children.map((c) => c.dueDate));
+    }
     let newAssignee: string | null | undefined;
     if (dto.assigneeUserId !== undefined) {
-      newAssignee = await this.assertAssignee(clientId, dto.assigneeUserId);
+      newAssignee = await this.assertAssignee(clientId, dto.assigneeUserId, cr, task.assigneeUserId);
       data.assigneeUserId = newAssignee;
     }
     const updated = await this.prisma.changeRequestTask.update({ where: { id: taskId }, data });

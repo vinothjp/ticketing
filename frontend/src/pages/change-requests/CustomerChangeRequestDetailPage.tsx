@@ -1,22 +1,23 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  ArrowLeft, CheckCircle2, Circle, FilePlus2, Flag, Lock, Pencil, Send, ShieldCheck, ShieldX, Workflow, XCircle,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { stagesFor, stageIndexIn, latestOf, type CrApproval } from './changeRequestMeta';
-import { CustomerApprovals, CustomerDocuments, FsdDocs } from './CustomerCommercial';
+import { CustomerApprovals, CustomerDocuments } from './CustomerCommercial';
 import CrChat from './detail/CrChat';
 import StagePipeline from './detail/StagePipeline';
-import { DetailsCard, detailsSummary } from './detail/section';
+import { DetailsPanel, DetailsToggle, ReadField, useDetailsOpen } from './detail/section';
+import CrDetailsView from './detail/CrDetailsView';
+import CrHistory from './detail/CrHistory';
+import ApprovalHistoryGrid, { type ApprovalKind } from './detail/ApprovalHistoryGrid';
+import UatPanel from './detail/UatPanel';
 
 // What the server returns to a customer (CUSTOMER_SELECT, cr-activity.ts): the
 // fields of the New Change Request form — the same ones a Change Request ticket
@@ -53,44 +54,12 @@ interface CR {
   approvalReason?: string | null;
 }
 
-interface HistoryEntry {
-  id: string;
-  type: string;
-  summary: string;
-  actorName?: string | null;
-  createdAt: string;
-}
-
-const HISTORY_ICON: Record<string, typeof Circle> = {
-  CREATED: FilePlus2,
-  SENT_FOR_APPROVAL: Send,
-  CUSTOMER_APPROVED: CheckCircle2,
-  CUSTOMER_REJECTED: XCircle,
-  STAGE_CHANGED: Workflow,
-  STATUS_CHANGED: Flag,
-  UPDATED: Pencil,
-  CAB_APPROVED: ShieldCheck,
-  CAB_REJECTED: ShieldX,
-  TICKET_APPROVED: CheckCircle2,
-  TICKET_REJECTED: XCircle,
-};
-
 // NONE = one the customer raised that the provider hasn't sent back for approval yet.
 const badge = (s: string) =>
   s === 'NONE' ? { label: 'With provider', cls: 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30' }
   : s === 'PENDING' ? { label: 'Awaiting your approval', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
   : s === 'APPROVED' ? { label: 'Approved', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30' }
   : { label: 'Rejected', cls: 'bg-destructive/15 text-destructive border-destructive/30' };
-
-function Row({ label, value, className = '' }: { label: string; value?: string | number | null; className?: string }) {
-  const v = value === 0 || value ? String(value) : '';
-  return (
-    <div className={className}>
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="whitespace-pre-wrap text-sm text-foreground">{v || '—'}</div>
-    </div>
-  );
-}
 
 // What the customer is told at each stage once it is reached. The provider's
 // own fields for a stage (CAB, tasks, UAT records…) are internal and never sent.
@@ -227,6 +196,7 @@ export default function CustomerChangeRequestDetailPage() {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [tab, setTab] = useState('general');
+  const [detailsOpen, toggleDetails] = useDetailsOpen();
   // The stage panel shows the open stage — the current one unless they pick another.
   const [selectedStage, setSelectedStage] = useState<string | null>(null);
 
@@ -235,12 +205,6 @@ export default function CustomerChangeRequestDetailPage() {
     queryFn: async () => (await api.get(`/api/my-change-requests/${id}`)).data,
     enabled: !!id,
   });
-  const { data: history = [] } = useQuery<HistoryEntry[]>({
-    queryKey: ['my-change-requests', id, 'history'],
-    queryFn: async () => (await api.get(`/api/my-change-requests/${id}/history`)).data,
-    enabled: !!id,
-  });
-  const { fmtDateTime } = useDateFormat();
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['my-change-requests'] });
     qc.invalidateQueries({ queryKey: ['notifications'] });
@@ -275,6 +239,8 @@ export default function CustomerChangeRequestDetailPage() {
           <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
             Stage: {cr.stage ?? 'Submission'}
           </span>
+          {/* The details open from here, as on the provider's screen (client request). */}
+          <DetailsToggle open={detailsOpen} onToggle={toggleDetails} />
         </div>
         {cr.approvalStatus === 'PENDING' && !cr.billing && (
           <div className="flex gap-2">
@@ -290,11 +256,18 @@ export default function CustomerChangeRequestDetailPage() {
         </div>
       )}
 
-      {/* The provider's layout (client request): tabs, the stage pipeline, the
-          details across the top and the open stage at full width below. */}
+      {detailsOpen && (
+        <div className="mb-5">
+          <DetailsPanel><CrDetailsView cr={cr} /></DetailsPanel>
+        </div>
+      )}
+
+      {/* The provider's layout (client request): tabs, the stage pipeline and
+          the open stage at full width below; the chat has its own tab. */}
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex w-full items-center gap-1 [&>*]:flex-1">
           <TabsTrigger value="general">General</TabsTrigger>
+          <TabsTrigger value="chat">Chat</TabsTrigger>
           <TabsTrigger value="documents">Documents</TabsTrigger>
           <TabsTrigger value="history">Audit history</TabsTrigger>
         </TabsList>
@@ -302,60 +275,24 @@ export default function CustomerChangeRequestDetailPage() {
         <TabsContent value="general" className="space-y-4 pt-4">
           <StagePipeline cr={{ ...cr, changeType: cr.changeType ?? null }} selected={stage} onSelect={setSelectedStage} showWorkflow={false} />
 
-          <DetailsCard summary={detailsSummary(cr.title, cr.changeType, cr.changeGroup)}>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {cr.productName && <Row label="Product" value={cr.productName} />}
-              {cr.productName && <Row label="Module" value={cr.moduleName} />}
-              <Row label="Title" value={cr.title} className={cr.productName ? 'md:col-span-2 xl:col-start-1' : 'md:col-span-2'} />
-              <Row label="Change type" value={cr.changeType} />
-              <Row label="Change group" value={cr.changeGroup} />
-              <Row label="CR type" value={cr.crType} />
-              {cr.projectName && <Row label="Project" value={cr.projectName} />}
-              {!cr.productName && cr.moduleName && <Row label="Module" value={cr.moduleName} />}
-              <Row label="Description" value={cr.description} className="md:col-span-2 xl:col-span-4" />
-              <Row label="Objective" value={cr.objective} className="md:col-span-2" />
-              <Row label="Reason for the change" value={cr.reasonForCr} className="md:col-span-2" />
-              <Row label="Benefit to you" value={cr.benefitToCustomer} className="md:col-span-2 xl:col-span-4" />
-            </div>
-          </DetailsCard>
-
           <CustomerStagePanel key={stage} cr={cr} stage={stage} />
 
-          <Card>
-            <CardHeader><CardTitle className="text-sm">Chat with your provider</CardTitle></CardHeader>
-            <CardContent className="pb-5"><CrChat crId={cr.id} base={`/api/my-change-requests/${cr.id}`} /></CardContent>
-          </Card>
+        </TabsContent>
+
+        <TabsContent value="chat" className="pt-4">
+          <div className="overflow-hidden rounded-xl border">
+            <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">Chat with your provider</div>
+            <div className="p-4"><CrChat crId={cr.id} base={`/api/my-change-requests/${cr.id}`} /></div>
+          </div>
         </TabsContent>
 
         <TabsContent value="documents" className="pt-4"><CustomerDocuments crId={cr.id} /></TabsContent>
 
         <TabsContent value="history" className="pt-4">
-          <Card>
-            <CardContent className="py-5">
-              {history.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No history yet.</p>
-              ) : (
-                <ol className="space-y-3">
-                  {history.map((h) => {
-                    const Icon = HISTORY_ICON[h.type] ?? Circle;
-                    return (
-                      <li key={h.id} className="flex gap-3">
-                        <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                          <Icon className="size-3.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm text-foreground">{h.summary}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {h.actorName ? `${h.actorName} · ` : ''}{fmtDateTime(h.createdAt)}
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </CardContent>
-          </Card>
+          <div className="overflow-hidden rounded-xl border">
+            <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">Audit history</div>
+            <div className="p-4"><CrHistory url={`/api/my-change-requests/${cr.id}/history`} /></div>
+          </div>
         </TabsContent>
       </Tabs>
 

@@ -309,6 +309,39 @@ export class CustomerReviewDto {
   @IsString() @IsNotEmpty() notes!: string;
 }
 
+// ---- UAT (client request) ----
+export class CustomerUatScenarioDto {
+  @IsOptional() @IsString() scenario?: string;
+  @IsOptional() @IsString() startAt?: string | null;   // ISO date-time
+  @IsOptional() @IsString() endAt?: string | null;
+  @IsOptional() @IsString() clientRepresentative?: string | null;
+  @IsOptional() @IsIn(['PASS', 'FAIL', '']) status?: string | null;
+  @IsOptional() @IsString() clientRemarks?: string | null;
+  @IsOptional() @IsString() ownership?: string | null;
+}
+
+export class ProviderUatScenarioDto {
+  @IsOptional() @IsString() consultantRemarks?: string | null;
+  @IsOptional() @IsString() ownership?: string | null;
+}
+
+export class CustomerUatDefectDto {
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsString() scenarioId?: string | null;
+  @IsOptional() @IsString() comments?: string | null;
+}
+
+export class ProviderUatDefectDto {
+  @IsOptional() @IsString() assigneeUserId?: string | null;
+  @IsOptional() @IsString() status?: string;
+  @IsOptional() @IsString() comments?: string | null;
+}
+
+export class UatTimeDto {
+  @IsNumber() @Min(0.01) hours!: number;
+  @IsOptional() @IsString() note?: string;
+}
+
 export class MoveCrTaskDto {
   @IsIn(['up', 'down']) direction!: 'up' | 'down';
 }

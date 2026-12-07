@@ -7,6 +7,8 @@ type Actor = { id: string };
 // Seeded-by-default lists for the CR module (from the Change Request sheet).
 // People / customer / project / module lists start empty for admins to fill.
 const DEFAULT_OPTIONS: Record<string, string[]> = {
+  // UAT defect statuses (client request — admin-editable, never hard-coded).
+  defect_status: ['Open', 'In progress', 'Fixed', 'Retest', 'Closed'],
   // Change Management (ITIL) lists — General section.
   change_type: ['Emergency', 'Major', 'Minor', 'Standard'],
   change_group: ['Infrastructure', 'Software'],
@@ -26,6 +28,9 @@ const DEFAULT_OPTIONS: Record<string, string[]> = {
   yes_no: ['Yes', 'No'],
   approval: ['Approved', 'Pending', 'Rejected'],
 };
+
+// Lists added to DEFAULT_OPTIONS after tenants were first seeded.
+const LISTS_ADDED_LATER = ['defect_status'];
 
 // Dependent lists seeded with a parentValue (subcategory shows under its category).
 const DEFAULT_DEPENDENT_OPTIONS: Record<string, { value: string; parentValue: string }[]> = {
@@ -48,7 +53,18 @@ export class CrOptionsService {
   // so admin customisations/deletions are never overwritten).
   async ensureDefaults(clientId: string) {
     const count = await this.prisma.changeRequestOption.count({ where: { clientId } });
-    if (count > 0) return;
+    if (count > 0) {
+      // A list added after this tenant was seeded arrives empty — seed just it,
+      // and only while it has no values, so an admin's edits are never undone.
+      for (const listKey of LISTS_ADDED_LATER) {
+        if (await this.prisma.changeRequestOption.count({ where: { clientId, listKey } })) continue;
+        await this.prisma.changeRequestOption.createMany({
+          data: DEFAULT_OPTIONS[listKey].map((value, sortOrder) => ({ clientId, listKey, value, label: value, sortOrder, parentValue: null })),
+          skipDuplicates: true,
+        });
+      }
+      return;
+    }
     const data = [
       ...Object.entries(DEFAULT_OPTIONS).flatMap(([listKey, values]) =>
         values.map((value, sortOrder) => ({ clientId, listKey, value, label: value, sortOrder, parentValue: null as string | null })),

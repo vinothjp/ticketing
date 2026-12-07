@@ -1,23 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Check, Lock } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useDateFormat } from '@/lib/dateFormat';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { DateField } from '@/components/ui/date-field';
-import { OptionSelect, EntitySelect } from '../OptionSelect';
+import { OptionSelect } from '../OptionSelect';
 import { useAuth } from '../../../context/AuthContext';
 import {
   CAB_STAGE, stagesFor, stageIndexIn, dateVal, hidesCab, shownStage, type ChangeRequest,
 } from '../changeRequestMeta';
-import { Field, ROLE_HINTS, InfoTip } from './section';
-import CrAttachments from './CrAttachments';
-import CrChat from './CrChat';
+import { Field, InfoTip } from './section';
 import CrTasksPanel from './CrTasksPanel';
 import { CabApprovals, PlanningApprovals, ReviewSection } from './CommercialPanels';
+import UatPanel from './UatPanel';
 
 // What each stage is for — shown on hover of the ⓘ beside the stage's name,
 // never as a line in the panel (client request).
@@ -26,10 +25,10 @@ const STAGE_HINTS: Record<string, string> = {
   Planning: 'The functional agent sends the FSD for the customer’s approval. Once it is approved, Planning can be completed.',
   'CAB Evaluation': 'Admins only: send the commercial amount for the customer’s approval; once they approve it, move the change to Implementation.',
   Implementation: 'The work itself, as tasks — added by the functional agent or an Admin.',
-  UAT: 'Record testing — who tested, the status, who performed UAT, any retest and the approval.',
+  UAT: 'Run by the customer: they kick it off, record the scenarios and raise defects, then close it. You add consultant remarks, assign the defects and log time. Release waits for their closure.',
   Release: 'Record how and when the change was released to production.',
   Review: 'The customer writes their review of the change. Acknowledging it closes the change request.',
-  Close: 'The change request is closed. A closed change cannot move further.',
+  Close: 'Reached when the customer’s review is acknowledged. The change request is closed.',
 };
 
 // Only the fields a stage owns live here — the change's own content sits in the
@@ -54,14 +53,6 @@ const seed = (cr: ChangeRequest) => ({
   transportNumber: cr.transportNumber ?? '',
   gitRepository: cr.gitRepository ?? '',
   buildNumber: cr.buildNumber ?? '',
-  // UAT (formerly the Testing section)
-  testCase: cr.testCase ?? '',
-  testingPerson: cr.testingPerson ?? '',
-  testingStatus: cr.testingStatus ?? '',
-  uatPerformedBy: cr.uatPerformedBy ?? '',
-  defectCount: cr.defectCount === null || cr.defectCount === undefined ? '' : String(cr.defectCount),
-  retest: cr.retest ?? '',
-  testApproval: cr.testApproval ?? '',
   // Release (formerly the Deployment section)
   deploymentPlan: cr.deploymentPlan ?? '',
   goLiveChecklist: cr.goLiveChecklist ?? '',
@@ -81,7 +72,8 @@ const OWNED: Record<string, FormKey[]> = {
   'CAB Evaluation': [],
   // The tasks grid replaced the build fields here (client request); they save themselves.
   Implementation: ['crStartDate', 'crEndDate', 'estimatedHours'],
-  UAT: ['testCase', 'testingPerson', 'testingStatus', 'uatPerformedBy', 'defectCount', 'retest', 'testApproval'],
+  // The UAT grids save themselves (client request; they replaced the old UAT fields).
+  UAT: [],
   Release: ['deploymentPlan', 'goLiveChecklist', 'rollbackPlan', 'transportList', 'deploymentDate', 'supportWindow'],
   Review: [],
   Close: [],
@@ -113,8 +105,14 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   // Hidden from this viewer: the change has left Planning for CAB, where only
   // an Admin moves it on — Planning stays "current" for them, without Move.
   const waitingOnAdmin = hideCab && cr.stage === CAB_STAGE;
-  const readOnly = relation === 'future' || waitingOnAdmin;
+  // UAT and Release open from Implementation, whether or not the change has
+  // reached them yet, and are never locked again — not even once the CR is
+  // closed (client request: consultants edit them at any point after Implementation).
+  const implIdx = ALL.indexOf('Implementation');
+  const openFromImplementation = (stage === 'UAT' || stage === 'Release') && stageIndexIn(ALL, cr.stage) >= implIdx;
+  const readOnly = openFromImplementation ? false : (relation === 'future' || waitingOnAdmin);
   const canAdvance = relation === 'current' && !!nextStage && !waitingOnAdmin;
+  const handlerHere = !!user && (user.roles.includes('Admin') || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id));
   // From Planning a non-Admin hands over to the (hidden) CAB stage.
   const moveLabel = hideCab && nextStage === CAB_STAGE ? 'Complete Planning' : `Move to ${nextStage}`;
 
@@ -123,7 +121,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
     for (const k of OWNED[stage] ?? []) {
       const v = form[k];
       if (DATE_KEYS.includes(k)) payload[k] = v || null;
-      else if (k === 'defectCount' || k === 'estimatedHours') payload[k] = String(v).trim() ? Number(v) : null;
+      else if (k === 'estimatedHours') payload[k] = String(v).trim() ? Number(v) : null;
       else payload[k] = v;
     }
     payload.stageNotes = { ...(cr.stageNotes ?? {}), [stage]: note };
@@ -161,8 +159,11 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   const relationBadge = useMemo(() => {
     if (relation === 'done') return <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Completed</span>;
     if (relation === 'current') return <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground">Current stage</span>;
-    return <span className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"><Lock className="h-3 w-3" />Locked</span>;
-  }, [relation]);
+    // Not reached yet but already editable (UAT / Release) — never shown as locked.
+    if (openFromImplementation) return <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">Open</span>;
+    // A stage not reached yet carries no badge (client request — no lock icons).
+    return null;
+  }, [relation, openFromImplementation]);
 
   return (
     <div className="overflow-hidden rounded-xl border">
@@ -175,16 +176,17 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           {STAGE_HINTS[stage] && <InfoTip hint={STAGE_HINTS[stage]} label={`About the ${stage} stage`} />}
           {relationBadge}
         </div>
-        {!readOnly && atReview ? (
-          <Button size="sm" disabled={busy || !reviewWritten}
-            title={reviewWritten ? "Acknowledge the customer's review and close the change request" : 'Waiting for the customer to write their review'}
-            onClick={() => acknowledge.mutate()}>
-            <Check className="mr-1 h-3.5 w-3.5" />Acknowledge
-          </Button>
-        ) : !readOnly && (canAdvance ? (
-          <Button size="sm" disabled={busy} title={hideCab && nextStage === CAB_STAGE ? 'Save this stage and complete it' : `Save this stage and move the change to ${nextStage}`} onClick={() => done.mutate()}>
-            <Check className="mr-1 h-3.5 w-3.5" />{moveLabel}
-          </Button>
+        {/* Review and Close carry nothing of the provider's to save: Review's one
+            action, Acknowledge, sits under the customer's review (client request). */}
+        {/* The current stage saves without moving on too — its schedule, notes
+            and fields can be stored before the stage is finished. */}
+        {!readOnly && stage !== 'Review' && stage !== 'Close' && (canAdvance ? (
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => save.mutate()}>Save</Button>
+            <Button size="sm" disabled={busy} title={hideCab && nextStage === CAB_STAGE ? 'Save this stage and complete it' : `Save this stage and move the change to ${nextStage}`} onClick={() => done.mutate()}>
+              <Check className="mr-1 h-3.5 w-3.5" />{moveLabel}
+            </Button>
+          </div>
         ) : (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => save.mutate()}>Save</Button>
         ))}
@@ -224,24 +226,25 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
             </p>
           )
         )}
+        {/* Acknowledge, below the review it acknowledges: it closes the change. */}
+        {atReview && (
+          <div className="flex justify-end">
+            <Button size="sm" disabled={busy || !reviewWritten}
+              title={reviewWritten ? "Acknowledge the customer's review and close the change request" : 'Waiting for the customer to write their review'}
+              onClick={() => acknowledge.mutate()}>
+              <Check className="mr-1 h-3.5 w-3.5" />Acknowledge
+            </Button>
+          </div>
+        )}
 
         {stage === 'Submission' && <ReviewSection cr={cr} />}
 
-        {/* Planning on a commercial change: the FSD goes to the customer, with
-            the chat beside it. */}
-        {stage === 'Planning' && cr.billing === 'COMMERCIAL' && (
-          <>
-            <PlanningApprovals cr={cr} readOnly={readOnly} />
-            <Field label="Chat with the customer"><CrChat crId={cr.id} base={`/api/change-requests/${cr.id}`} /></Field>
-          </>
-        )}
-
         {/* CAB Evaluation on a commercial change: the amount (Admins only — the
             stage is hidden from everyone else). */}
-        {stage === CAB_STAGE && cr.billing === 'COMMERCIAL' && <CabApprovals cr={cr} readOnly={readOnly} />}
+        {stage === CAB_STAGE && cr.billing === 'COMMERCIAL' && <CabApprovals cr={cr} readOnly={readOnly} completed={relation === 'done'} />}
 
-        {/* Implementation: the tasks grid heads the stage. A free change has no
-            Planning stage, so its chat lives here too. */}
+        {/* Implementation: the schedule, then the tasks grid. The chat has its
+            own tab (client request). */}
         {stage === 'Implementation' && (
           <>
             {/* Saved with the stage's Save / Move; the customer sees them on their screen. */}
@@ -292,18 +295,14 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
             </>
           )}
 
-          {/* Review's notes are the customer's own review, shown above. */}
-          {stage !== 'Review' && <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>}
+          {/* Review's notes are the customer's own review, shown above; UAT's
+              record is its grids. */}
+          {/* Close has no stage notes on either side — it only says the CR is closed. */}
+          {stage !== 'Review' && stage !== 'UAT' && stage !== 'Close' && <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>}
         </fieldset>
 
-        {/* The UAT sign-off document belongs to the UAT stage, so it travelled
-            here with the rest of the old Testing section. */}
-        {stage === 'UAT' && (
-          <Field label="UAT Document">
-            <p className="text-xs text-muted-foreground">Attach the UAT sign-off document (upload a file or paste a link).</p>
-            <CrAttachments crId={cr.id} entityType="uat" />
-          </Field>
-        )}
+        {/* UAT is the customer's to run; the provider remarks, assigns and logs time. */}
+        {stage === 'UAT' && <UatPanel crId={cr.id} side="provider" handler={handlerHere} userId={user?.id} />}
       </div>
     </div>
   );

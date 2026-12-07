@@ -61,6 +61,8 @@ export const CUSTOMER_SELECT = {
   // The Implementation schedule and estimate — shown to the customer (client request).
   // The customer's own review (Review stage) and when it was acknowledged.
   customerReview: true,
+  uatStartedAt: true,
+  uatClosedAt: true,
   customerReviewAt: true,
   reviewAcknowledgedAt: true,
   crStartDate: true,

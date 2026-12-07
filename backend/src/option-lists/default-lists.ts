@@ -228,4 +228,5 @@ export const DEFAULT_LISTS: DefaultList[] = [
   { code: 'CHANGE_DOC_TITLE', name: 'Document Title', source: 'CHANGE_REQUEST', listKey: 'doc_title' },
   { code: 'CHANGE_YES_NO', name: 'Yes / No', source: 'CHANGE_REQUEST', listKey: 'yes_no' },
   { code: 'CHANGE_APPROVAL', name: 'Approval', source: 'CHANGE_REQUEST', listKey: 'approval' },
+  { code: 'CHANGE_DEFECT_STATUS', name: 'UAT Defect Status', source: 'CHANGE_REQUEST', listKey: 'defect_status', description: 'Statuses of a defect raised during UAT. A new defect takes the first active value.' },
 ];

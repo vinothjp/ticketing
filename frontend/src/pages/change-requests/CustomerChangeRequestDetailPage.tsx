@@ -99,7 +99,7 @@ const STAGE_TEXT: Record<string, string> = {
   Planning: 'Your provider is preparing the functional specification (FSD).',
   'CAB Evaluation': 'Your provider is preparing the commercial amount for your approval.',
   Implementation: 'Your provider is building the change.',
-  UAT: 'The change is being tested — your provider may ask you to try it.',
+  UAT: 'Kick off UAT, record the scenarios you test and any defects, then close UAT.',
   Release: 'The change is being released to your live system.',
   Review: 'The change is live — please write your review of it.',
   Close: 'This change request is closed.',
@@ -166,6 +166,8 @@ function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
   const idx = stages.indexOf(stage as (typeof stages)[number]);
   const relation = idx < current ? 'done' : idx === current ? 'current' : 'upcoming';
   const kinds = STAGE_APPROVALS[stage] ?? [];
+  // UAT is theirs to run from Implementation until the CR closes (client request).
+  const uatOpen = stage === 'UAT' && current >= stages.indexOf('Implementation' as (typeof stages)[number]);
   const approvals = (cr.approvals ?? []).filter((a) => kinds.includes(a.kind));
 
   return (
@@ -174,41 +176,43 @@ function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
         <span className="text-sm font-semibold text-foreground">{stage}</span>
         {relation === 'done' && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Completed</span>}
         {relation === 'current' && <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground">Current stage</span>}
-        {relation === 'upcoming' && <span className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"><Lock className="h-3 w-3" />Not started</span>}
       </div>
-      <div className="space-y-4 p-4">
-        {relation === 'upcoming' ? (
+      {/* A stage with nothing to show keeps its header only — no empty box. */}
+      <div className="space-y-4 p-4 empty:hidden">
+        {stage === 'UAT' && uatOpen ? (
+          <UatPanel crId={cr.id} side="customer" />
+        ) : relation === 'upcoming' ? (
           <p className="text-sm text-muted-foreground">This stage hasn't started yet.</p>
         ) : (
           <>
             {stage === 'Submission' && cr.billing && (
-              <p className="text-sm">
-                <span className="font-medium text-foreground">{cr.billing === 'COMMERCIAL' ? 'Commercial (chargeable)' : 'Free of charge'}</span>
-                {cr.functionalAgentName && <span className="text-muted-foreground"> · Functional agent: {cr.functionalAgentName}</span>}
-              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <ReadField label="Commercial / Free">{cr.billing === 'COMMERCIAL' ? 'Commercial (chargeable)' : 'Free of charge'}</ReadField>
+                <ReadField label="Functional agent">{cr.functionalAgentName}</ReadField>
+              </div>
             )}
             {/* Once the stage is behind them, the decisions say what happened. */}
             {relation === 'current' && approvals.length === 0 && !(stage === 'Submission' && cr.billing) && stage !== 'Review' && stage !== 'Close' && (
               <p className="text-sm text-muted-foreground">{STAGE_TEXT[stage]}</p>
             )}
-            {relation === 'done' && approvals.length === 0 && !(stage === 'Submission' && cr.billing) && (
-              <p className="text-sm text-muted-foreground">This stage is complete.</p>
-            )}
+            {/* A completed stage says so in its header pill alone (client request). */}
             {stage === 'Review' && <ReviewBox cr={cr} current={relation === 'current'} />}
             {stage === 'Close' && relation === 'current' && (
               <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
                 {cr.crNumber} {cr.title} has been closed successfully
               </p>
             )}
-            {stage === 'Planning' && <FsdDocs crId={cr.id} />}
             {stage === 'Implementation' && (cr.crStartDate || cr.crEndDate || cr.estimatedHours != null) && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <Row label="Scheduled start" value={cr.crStartDate ? fmtDate(cr.crStartDate) : null} />
-                <Row label="Scheduled end" value={cr.crEndDate ? fmtDate(cr.crEndDate) : null} />
-                <Row label="Estimated hours" value={cr.estimatedHours != null ? Number(cr.estimatedHours) : null} />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <ReadField label="Scheduled start">{cr.crStartDate ? fmtDate(cr.crStartDate) : null}</ReadField>
+                <ReadField label="Scheduled end">{cr.crEndDate ? fmtDate(cr.crEndDate) : null}</ReadField>
+                <ReadField label="Estimated hours">{cr.estimatedHours != null ? String(Number(cr.estimatedHours)) : null}</ReadField>
               </div>
             )}
             <CustomerApprovals crId={cr.id} approvals={cr.approvals ?? []} kinds={kinds} fsdComments={cr.fsdComments} amount={cr.commercialAmount} />
+            {/* Every time each approval was sent to them and what they decided —
+                one grid per approval, as on the provider's side (client request). */}
+            {kinds.map((k) => <ApprovalHistoryGrid key={k} crId={cr.id} kind={k as ApprovalKind} side="customer" />)}
           </>
         )}
       </div>

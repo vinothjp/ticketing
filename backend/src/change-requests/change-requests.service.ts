@@ -42,6 +42,7 @@ export class ChangeRequestsService {
         { functionalAgentUserId: actor.id, reviewedAt: { not: null } },
         { createdBy: actor.id },
         { tasks: { some: { assigneeUserId: actor.id } } },
+        { uatDefects: { some: { assigneeUserId: actor.id } } },
       ],
     };
   }
@@ -577,6 +578,10 @@ export class ChangeRequestsService {
     if (target === -1) throw new BadRequestException('Unknown stage');
     if (target !== current + 1) {
       throw new BadRequestException('Stages must be completed in order — you cannot skip or jump a stage');
+    }
+    // UAT is the customer's: Release waits for them to close it (client request).
+    if (cr.stage === 'UAT' && !cr.uatClosedAt) {
+      throw new BadRequestException('The customer has not closed UAT yet');
     }
     // Review is the customer's: it ends only when their review is acknowledged.
     if (cr.stage === 'Review') {

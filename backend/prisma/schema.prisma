@@ -1868,6 +1868,12 @@ model ChangeRequest {
   customerReviewByName   String?
   reviewAcknowledgedAt   DateTime?
   reviewAcknowledgedById String?
+  // UAT is run by the customer (client request): kickoff and closure are theirs.
+  // Closure marks UAT done (Move to Release waits for it) but never locks it.
+  uatStartedAt           DateTime?
+  uatStartedByName       String?
+  uatClosedAt            DateTime?
+  uatClosedByName        String?
   // The ticket this CR was registered from (a Change Request-template ticket,
   // tickets/change-request-register.ts) — null for a CR raised in this module.
   // A plain id, no FK, like the other links here.
@@ -1992,6 +1998,8 @@ model ChangeRequest {
   approvals            ChangeRequestApproval[]
   messages             ChangeRequestMessage[]
   tasks                ChangeRequestTask[]
+  uatScenarios         ChangeRequestUatScenario[]
+  uatDefects           ChangeRequestUatDefect[]
 
   @@unique([clientId, crNumber])
   @@index([clientId, status])
@@ -2105,6 +2113,65 @@ model ChangeRequestTask {
   @@unique([changeRequestId, taskNumber])
   @@index([assigneeUserId])
   @@index([parentTaskId])
+}
+
+// The UAT grids (client request; they replaced the old UAT fields). The customer
+// records the scenarios they test; defects are raised against them by hand.
+model ChangeRequestUatScenario {
+  id                   String        @id @default(uuid())
+  clientId             String
+  changeRequestId      String
+  changeRequest        ChangeRequest @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)
+  seq                  Int                                          // S.no, per CR, max+1
+  scenario             String
+  startAt              DateTime?                                    // date + time
+  endAt                DateTime?
+  clientRepresentative String?
+  status               String?                                      // PASS | FAIL
+  clientRemarks        String?                                      // required when FAIL
+  ownership            String?                                      // free text
+  consultantRemarks    String?                                      // the provider's
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  defects              ChangeRequestUatDefect[]
+
+  @@index([changeRequestId])
+}
+
+model ChangeRequestUatDefect {
+  id              String                       @id @default(uuid())
+  clientId        String
+  changeRequestId String
+  changeRequest   ChangeRequest                @relation(fields: [changeRequestId], references: [id], onDelete: Cascade)
+  defectNumber    Int                                                    // per CR, max+1, never reused
+  scenarioId      String?
+  scenario        ChangeRequestUatScenario?    @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
+  description     String
+  assigneeUserId  String?
+  status          String                                                 // a value of the `defect_status` option list
+  comments        String?
+  createdById     String?
+  createdAt       DateTime                     @default(now())
+  updatedAt       DateTime                     @updatedAt
+  timeLogs        ChangeRequestUatDefectTime[]
+
+  @@unique([changeRequestId, defectNumber])
+  @@index([assigneeUserId])
+}
+
+// Time logged on a defect, summed into its Time spent — like task time. A
+// record only: CRs draw on no support-hours pool.
+model ChangeRequestUatDefectTime {
+  id        String                 @id @default(uuid())
+  defectId  String
+  defect    ChangeRequestUatDefect @relation(fields: [defectId], references: [id], onDelete: Cascade)
+  hours     Decimal
+  note      String?
+  userId    String?
+  userName  String?
+  createdAt DateTime               @default(now())
+
+  @@index([defectId])
 }
 
 // ---------------------------------------------------------------------------

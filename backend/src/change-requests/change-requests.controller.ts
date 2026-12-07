@@ -1,17 +1,20 @@
 import {
   Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Request,
-  UseInterceptors, UploadedFiles,
+  UseInterceptors, UploadedFiles, UploadedFile, BadRequestException,
 } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import { APPROVAL_KINDS, type ApprovalKind } from './change-stage';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { unlink } from 'fs/promises';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrFlowService } from './cr-flow.service';
+import { CrUatService } from './cr-uat.service';
 import { CR_UPLOAD } from './cr-upload';
 import { CrOptionsService } from './cr-options.service';
 import { CrAttachmentsService } from './cr-attachments.service';
 import {
   CreateChangeRequestDto, UpdateChangeRequestDto,
   CreateCrOptionDto, UpdateCrOptionDto, CrAttachmentLinkDto,
-  AdvanceStageDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto, MoveCrTaskDto,
+  AdvanceStageDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto, MoveCrTaskDto, ProviderUatScenarioDto, ProviderUatDefectDto, UatTimeDto,
 } from './dto/change-request.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
@@ -30,6 +33,7 @@ export class ChangeRequestsController {
     private options: CrOptionsService,
     private attachments: CrAttachmentsService,
     private flow: CrFlowService,
+    private uat: CrUatService,
   ) {}
 
   // ---- CR option store (declared before ':id' so "options" isn't a CR id) ----
@@ -158,6 +162,31 @@ export class ChangeRequestsController {
   @Post(':id/review')
   review(@Param('id') id: string, @Body() dto: ReviewCrDto, @Request() req: AuthedRequest) {
     return this.flow.review(id, dto, req.user.clientId, req.user);
+  }
+
+  // ---- UAT (run by the customer; the provider remarks, assigns and logs time) ----
+  @Get(':id/uat')
+  async uatView(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.uat.view(id);
+  }
+
+  @Patch(':id/uat/scenarios/:scenarioId')
+  async uatScenario(@Param('id') id: string, @Param('scenarioId') sid: string, @Body() dto: ProviderUatScenarioDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.uat.updateScenarioAsProvider(id, sid, dto, req.user.clientId, req.user);
+  }
+
+  @Patch(':id/uat/defects/:defectId')
+  async uatDefect(@Param('id') id: string, @Param('defectId') did: string, @Body() dto: ProviderUatDefectDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.uat.updateDefectAsProvider(id, did, dto, req.user.clientId, req.user);
+  }
+
+  @Post(':id/uat/defects/:defectId/time')
+  async uatTime(@Param('id') id: string, @Param('defectId') did: string, @Body() dto: UatTimeDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.uat.logTime(id, did, dto, req.user.clientId, req.user);
   }
 
   // Acknowledging the customer's review closes the change — Admin or functional agent.

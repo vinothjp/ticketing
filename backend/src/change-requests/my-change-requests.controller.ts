@@ -1,11 +1,13 @@
-import { Controller, Get, Post, Body, Param, Query, UseGuards, Request, UseInterceptors, UploadedFiles } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Request, UseInterceptors, UploadedFiles, BadRequestException } from '@nestjs/common';
+import { APPROVAL_KINDS, type ApprovalKind } from './change-stage';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { CrFlowService } from './cr-flow.service';
+import { CrUatService } from './cr-uat.service';
 import { CrAttachmentsService, CUSTOMER_ATTACHMENT_TYPES } from './cr-attachments.service';
 import { CR_UPLOAD } from './cr-upload';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrOptionsService } from './cr-options.service';
-import { CreateCustomerChangeRequestDto, CrApprovalDecisionDto, CrRejectDto, CustomerReviewDto } from './dto/change-request.dto';
+import { CreateCustomerChangeRequestDto, CrApprovalDecisionDto, CrRejectDto, CustomerReviewDto, CustomerUatScenarioDto, CustomerUatDefectDto } from './dto/change-request.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { CustomerAdminGuard } from '../auth/customer-admin.guard';
@@ -21,6 +23,7 @@ export class MyChangeRequestsController {
     private crs: ChangeRequestsService,
     private options: CrOptionsService,
     private flow: CrFlowService,
+    private uat: CrUatService,
     private attachments: CrAttachmentsService,
   ) {}
 
@@ -64,6 +67,46 @@ export class MyChangeRequestsController {
   @Post(':id/reject')
   reject(@Param('id') id: string, @Body() dto: CrRejectDto, @Request() req: AuthedRequest) {
     return this.crs.customerReject(id, dto, req.user);
+  }
+
+  // ---- UAT: theirs to run (client request) ----
+  @Get(':id/uat')
+  uatView(@Param('id') id: string, @Request() req: AuthedRequest) { return this.uat.customerView(id, req.user); }
+
+  @Post(':id/uat/kickoff')
+  uatKickoff(@Param('id') id: string, @Request() req: AuthedRequest) { return this.uat.kickoff(id, req.user); }
+
+  @Post(':id/uat/close')
+  uatClose(@Param('id') id: string, @Request() req: AuthedRequest) { return this.uat.closeUat(id, req.user); }
+
+  @Post(':id/uat/scenarios')
+  uatAddScenario(@Param('id') id: string, @Body() dto: CustomerUatScenarioDto, @Request() req: AuthedRequest) {
+    return this.uat.addScenario(id, dto, req.user);
+  }
+
+  @Patch(':id/uat/scenarios/:scenarioId')
+  uatEditScenario(@Param('id') id: string, @Param('scenarioId') sid: string, @Body() dto: CustomerUatScenarioDto, @Request() req: AuthedRequest) {
+    return this.uat.updateScenario(id, sid, dto, req.user);
+  }
+
+  @Delete(':id/uat/scenarios/:scenarioId')
+  uatDeleteScenario(@Param('id') id: string, @Param('scenarioId') sid: string, @Request() req: AuthedRequest) {
+    return this.uat.removeScenario(id, sid, req.user);
+  }
+
+  @Post(':id/uat/defects')
+  uatAddDefect(@Param('id') id: string, @Body() dto: CustomerUatDefectDto, @Request() req: AuthedRequest) {
+    return this.uat.addDefect(id, dto, req.user);
+  }
+
+  @Patch(':id/uat/defects/:defectId')
+  uatEditDefect(@Param('id') id: string, @Param('defectId') did: string, @Body() dto: CustomerUatDefectDto, @Request() req: AuthedRequest) {
+    return this.uat.updateDefectAsCustomer(id, did, dto, req.user);
+  }
+
+  @Delete(':id/uat/defects/:defectId')
+  uatDeleteDefect(@Param('id') id: string, @Param('defectId') did: string, @Request() req: AuthedRequest) {
+    return this.uat.removeDefectAsCustomer(id, did, req.user);
   }
 
   // The Review stage is theirs: they write the review (client request).

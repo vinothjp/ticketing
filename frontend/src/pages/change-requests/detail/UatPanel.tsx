@@ -1,0 +1,495 @@
+import { useMemo, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import {
+  AlignLeft, AtSign, Bug, CalendarClock, CircleDot, Clock, Flag, Hash, ListChecks, MessageSquare, MessageSquareReply,
+  Pencil, Play, Plus, Timer, Trash2, User, UserCog, type LucideIcon,
+} from 'lucide-react';
+import api from '../../../lib/api';
+import { useDateFormat } from '@/lib/dateFormat';
+import { useConfirm } from '@/hooks/useConfirm';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Combobox } from '@/components/ui/combobox';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { OptionSelect } from '../OptionSelect';
+import { crOptionsQuery } from '../changeRequestMeta';
+
+interface Scenario {
+  id: string; seq: number; scenario: string; startAt?: string | null; endAt?: string | null;
+  clientRepresentative?: string | null; status?: 'PASS' | 'FAIL' | null; clientRemarks?: string | null;
+  ownership?: string | null; consultantRemarks?: string | null;
+}
+interface TimeLog { id: string; hours: number; note?: string | null; userName?: string | null; createdAt: string }
+interface Defect {
+  id: string; defectNumber: number; scenarioId?: string | null; scenarioSeq?: number | null; description: string;
+  assigneeUserId?: string | null; assigneeName?: string | null; status: string; comments?: string | null;
+  timeSpent: number; timeLogs: TimeLog[];
+}
+interface UatView {
+  startedAt?: string | null; startedByName?: string | null; closedAt?: string | null; closedByName?: string | null;
+  editable: boolean; providerEditable: boolean; scenarios: Scenario[]; defects: Defect[];
+}
+type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
+
+const defectCode = (n: number) => `D-${String(n).padStart(3, '0')}`;
+// "2026-12-07T10:30" for <input type="datetime-local">, in the browser's own zone.
+const toLocalInput = (v?: string | null) => {
+  if (!v) return '';
+  const d = new Date(v);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : null);
+
+/**
+ * UAT (client request; it replaced the old UAT fields). The customer kicks it
+ * off, records the scenarios they test and raises defects against them, then
+ * closes it; the provider adds consultant remarks, assigns and works the
+ * defects and logs time on them. Editable from Implementation until the CR is
+ * closed — closure marks UAT done (Release waits for it) but never locks it.
+ *
+ * `side` picks the routes and the controls: the customer's columns are theirs,
+ * consultant remarks / assignee / status / time are the provider's.
+ */
+export default function UatPanel({
+  crId, side, handler = false, userId,
+}: { crId: string; side: 'customer' | 'provider'; handler?: boolean; userId?: string }) {
+  const qc = useQueryClient();
+  const { fmtDateTime } = useDateFormat();
+  const { confirm, ConfirmDialog } = useConfirm();
+  const customer = side === 'customer';
+  const base = customer ? `/api/my-change-requests/${crId}/uat` : `/api/change-requests/${crId}/uat`;
+  const key = ['cr-uat', side, crId];
+
+  const { data: uat } = useQuery<UatView>({ queryKey: key, queryFn: async () => (await api.get(base)).data });
+  const { data: staff = [] } = useQuery<StaffUser[]>({
+    queryKey: ['users'], queryFn: async () => (await api.get('/api/users')).data, enabled: !customer && handler,
+  });
+
+  const [scenarioEdit, setScenarioEdit] = useState<Scenario | 'new' | null>(null);
+  const [defectEdit, setDefectEdit] = useState<Defect | 'new' | null>(null);
+  const [timeFor, setTimeFor] = useState<Defect | null>(null);
+  const [filter, setFilter] = useState<string>('');
+
+  const refresh = (data?: UatView) => {
+    if (data) qc.setQueryData(key, data);
+    qc.invalidateQueries({ queryKey: key });
+    qc.invalidateQueries({ queryKey: customer ? ['my-change-requests'] : ['change-requests'] });
+  };
+  const err = (e: any) => toast.error(e.response?.data?.message || 'Could not save');
+  const post = (path: string, body?: unknown) => api.post(`${base}${path}`, body).then((r) => r.data as UatView);
+  const patch = (path: string, body: unknown) => api.patch(`${base}${path}`, body).then((r) => r.data as UatView);
+  const del = (path: string) => api.delete(`${base}${path}`).then((r) => r.data as UatView);
+
+  const kickoff = useMutation({ mutationFn: () => post('/kickoff'), onSuccess: (d) => { refresh(d); toast.success('UAT kicked off'); }, onError: err });
+  const closeUat = useMutation({ mutationFn: () => post('/close'), onSuccess: (d) => { refresh(d); toast.success('UAT closed'); }, onError: err });
+  const removeScenario = useMutation({ mutationFn: (id: string) => del(`/scenarios/${id}`), onSuccess: (d) => { refresh(d); toast.success('Scenario deleted'); }, onError: err });
+  const removeDefect = useMutation({ mutationFn: (id: string) => del(`/defects/${id}`), onSuccess: (d) => { refresh(d); toast.success('Defect deleted'); }, onError: err });
+  // Assignee and Status are picked straight in the grid (client request); each
+  // pick saves just that field — the PATCH is partial.
+  const quickDefect = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) => patch(`/defects/${id}`, body),
+    onSuccess: (d) => { refresh(d); toast.success('Defect saved'); }, onError: err,
+  });
+  const { data: statusOpts = [] } = useQuery({ ...crOptionsQuery('defect_status'), enabled: !customer });
+
+  const scenarios = useMemo(() => uat?.scenarios ?? [], [uat]);
+  const defects = (uat?.defects ?? []).filter((d) => !filter || (filter === '__none__' ? !d.scenarioId : d.scenarioId === filter));
+  const scenarioLabel = (id?: string | null) => {
+    const s = scenarios.find((x) => x.id === id);
+    return s ? `${s.seq}. ${s.scenario}` : '—';
+  };
+
+  if (!uat) return <p className="text-sm text-muted-foreground">Loading UAT…</p>;
+  const started = !!uat.startedAt;
+  // The customer's side closes with the CR; the provider's never does once
+  // Implementation is reached (client request).
+  const open = (customer ? uat.editable : uat.providerEditable) && started;
+  const stop = { onClick: (e: SyntheticEvent) => e.stopPropagation() };
+
+  // ---- before kickoff ----
+  if (!started) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed p-4">
+        <p className="text-sm text-muted-foreground">
+          {!uat.editable ? 'UAT opens once the change reaches Implementation.'
+            : customer ? 'Start UAT to record the scenarios you test and any defects you find.'
+              : 'Waiting for the customer to kick off UAT.'}
+        </p>
+        {customer && uat.editable && (
+          <Button size="sm" disabled={kickoff.isPending} onClick={() => kickoff.mutate()}><Play className="size-3.5" />UAT kickoff</Button>
+        )}
+      </div>
+    );
+  }
+
+  const mayEditDefect = (d: Defect) => !customer && open && (handler || (!!userId && d.assigneeUserId === userId));
+  const staffOptions = [{ value: '', label: 'Unassigned' }, ...staff.filter((u) => u.isActive !== false).map((u) => ({ value: u.id, label: u.name?.trim() || u.username }))];
+  // Active statuses, plus a defect's current one if it has since been retired.
+  const statusChoices = (current: string) => {
+    const active = statusOpts.filter((o) => o.isActive).map((o) => ({ value: o.value, label: o.label }));
+    return active.some((o) => o.value === current) || !current ? active : [{ value: current, label: current }, ...active];
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* State and the customer's closure button. */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-2.5">
+        <div className="text-sm">
+          <span className="text-muted-foreground">Kicked off {fmtDateTime(uat.startedAt)}{uat.startedByName ? ` by ${uat.startedByName}` : ''}</span>
+          {uat.closedAt
+            ? <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">Closed {fmtDateTime(uat.closedAt)}{uat.closedByName ? ` by ${uat.closedByName}` : ''}</span>
+            : <span className="ml-2 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">In progress</span>}
+        </div>
+        {customer && open && !uat.closedAt && (
+          <Button size="sm" variant="outline" disabled={closeUat.isPending}
+            onClick={async () => {
+              if (await confirm({ title: 'Close UAT?', description: 'This marks UAT as done. You can still edit the scenarios and defects until the change request is closed.', confirmText: 'Close UAT' })) closeUat.mutate();
+            }}>
+            <Flag className="size-3.5" />UAT closure
+          </Button>
+        )}
+      </div>
+
+      {/* ---- Grid 1: scenarios ---- */}
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Scenarios</h3>
+          {customer && open && <Button size="sm" variant="outline" onClick={() => setScenarioEdit('new')}><Plus className="size-3.5" />Add scenario</Button>}
+        </div>
+        <div className="overflow-x-auto rounded-lg border">
+          <Table className="min-w-[64rem]">
+            <TableHeader>
+              <TableRow className="bg-muted/50 hover:bg-muted/50">
+                <TableHead className="w-px border-r"><HeadLabel icon={Hash}>S.no</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={ListChecks}>Scenario</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={CalendarClock}>Start</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={CalendarClock}>End</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={User}>Client representative</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={MessageSquare}>Client remarks</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={UserCog}>Ownership</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={MessageSquareReply}>Consultant remarks</HeadLabel></TableHead>
+                <TableHead className="w-px" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {scenarios.length === 0 ? (
+                <TableRow className="hover:bg-transparent"><TableCell colSpan={10} className="text-center text-muted-foreground">No scenarios yet.</TableCell></TableRow>
+              ) : scenarios.map((s) => (
+                <TableRow key={s.id}>
+                  <TableCell className="border-r font-mono text-xs text-muted-foreground">{s.seq}</TableCell>
+                  <TableCell className="border-r">{clip(s.scenario)}</TableCell>
+                  <TableCell className="border-r whitespace-nowrap">{s.startAt ? fmtDateTime(s.startAt) : '—'}</TableCell>
+                  <TableCell className="border-r whitespace-nowrap">{s.endAt ? fmtDateTime(s.endAt) : '—'}</TableCell>
+                  <TableCell className="border-r">{clip(s.clientRepresentative)}</TableCell>
+                  <TableCell className="border-r">
+                    {s.status ? (
+                      <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${s.status === 'PASS' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300'}`}>{s.status}</span>
+                    ) : <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  <TableCell className="border-r">{clip(s.clientRemarks)}</TableCell>
+                  <TableCell className="border-r">{clip(s.ownership)}</TableCell>
+                  <TableCell className="border-r">{clip(s.consultantRemarks)}</TableCell>
+                  <TableCell className="w-px whitespace-nowrap" {...stop}>
+                    {open && (customer || handler) && (
+                      <div className="flex justify-end">
+                        <Button size="icon" variant="ghost" className="size-8" title="Edit" onClick={() => setScenarioEdit(s)}><Pencil className="size-4" /></Button>
+                        {customer && (
+                          <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Delete"
+                            onClick={async () => { if (await confirm({ title: `Delete scenario ${s.seq}?`, description: 'Its defects stay, without a scenario.', confirmText: 'Delete', destructive: true })) removeScenario.mutate(s.id); }}>
+                            <Trash2 className="size-4" />
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </section>
+
+      {/* ---- Grid 2: defects ---- */}
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Defects</h3>
+          <div className="flex items-center gap-2">
+            {/* The scenario filter (client request). */}
+            <select value={filter} onChange={(e) => setFilter(e.target.value)}
+              className="h-8 rounded-md border border-input bg-background px-2 text-sm">
+              <option value="">All scenarios</option>
+              {scenarios.map((s) => <option key={s.id} value={s.id}>{s.seq}. {s.scenario}</option>)}
+              <option value="__none__">No scenario</option>
+            </select>
+            {customer && open && <Button size="sm" variant="outline" onClick={() => setDefectEdit('new')}><Plus className="size-3.5" />Add defect</Button>}
+          </div>
+        </div>
+        <div className="overflow-x-auto rounded-lg border">
+          <Table className="min-w-[56rem]">
+            <TableHeader>
+              <TableRow className="bg-muted/50 hover:bg-muted/50">
+                <TableHead className="w-px border-r"><HeadLabel icon={Bug}>Defect ID</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={ListChecks}>Scenario</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={AlignLeft}>Description</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={AtSign}>Assignee</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={MessageSquare}>Comments</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={Clock}>Time spent</HeadLabel></TableHead>
+                {!customer && <TableHead className="w-px border-r"><HeadLabel icon={Timer}>Log time</HeadLabel></TableHead>}
+                <TableHead className="w-px" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {defects.length === 0 ? (
+                <TableRow className="hover:bg-transparent"><TableCell colSpan={customer ? 8 : 9}className="text-center text-muted-foreground">{filter ? 'No defects for this scenario.' : 'No defects raised.'}</TableCell></TableRow>
+              ) : defects.map((d) => (
+                <TableRow key={d.id}>
+                  <TableCell className="border-r font-mono text-xs whitespace-nowrap text-muted-foreground">{defectCode(d.defectNumber)}</TableCell>
+                  <TableCell className="border-r">{clip2(scenarioLabel(d.scenarioId))}</TableCell>
+                  <TableCell className="border-r">{clip2(d.description)}</TableCell>
+                  <TableCell className="border-r whitespace-nowrap" {...stop}>
+                    {handler && mayEditDefect(d) ? (
+                      <Combobox size="sm" className="w-32" value={d.assigneeUserId ?? ''} options={staffOptions} placeholder="Unassigned" maxRows={5}
+                        disabled={quickDefect.isPending}
+                        onChange={(v) => { if (v !== (d.assigneeUserId ?? '')) quickDefect.mutate({ id: d.id, body: { assigneeUserId: v || null } }); }} />
+                    ) : d.assigneeName || <span className="text-muted-foreground">Unassigned</span>}
+                  </TableCell>
+                  <TableCell className="border-r whitespace-nowrap" {...stop}>
+                    {mayEditDefect(d) ? (
+                      <Combobox size="sm" className="w-32" value={d.status} options={statusChoices(d.status)} placeholder="Status" maxRows={5}
+                        disabled={quickDefect.isPending}
+                        onChange={(v) => { if (v && v !== d.status) quickDefect.mutate({ id: d.id, body: { status: v } }); }} />
+                    ) : <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-bold uppercase">{d.status}</span>}
+                  </TableCell>
+                  <TableCell className="border-r">{clip2(d.comments)}</TableCell>
+                  <TableCell className={`border-r tabular-nums whitespace-nowrap ${d.timeSpent ? 'font-semibold' : 'text-muted-foreground'}`}>{d.timeSpent ? `${d.timeSpent} h` : '—'}</TableCell>
+                  {!customer && (
+                    <TableCell className="w-px border-r whitespace-nowrap" {...stop}>
+                      <Button size="icon" variant="ghost" className="size-8 disabled:opacity-40" title={mayEditDefect(d) ? 'Log time on this defect' : 'Only the assignee, the functional agent or an Admin can log time'}
+                        disabled={!mayEditDefect(d)} onClick={() => setTimeFor(d)}>
+                        <Clock className="size-4" />
+                      </Button>
+                    </TableCell>
+                  )}
+                  <TableCell className="w-px whitespace-nowrap" {...stop}>
+                    <div className="flex justify-end">
+                      {(customer ? open : mayEditDefect(d)) && (
+                        <Button size="icon" variant="ghost" className="size-8" title="Edit" onClick={() => setDefectEdit(d)}><Pencil className="size-4" /></Button>
+                      )}
+                      {customer && open && d.timeSpent === 0 && (
+                        <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Delete"
+                          onClick={async () => { if (await confirm({ title: `Delete ${defectCode(d.defectNumber)}?`, description: d.description, confirmText: 'Delete', destructive: true })) removeDefect.mutate(d.id); }}>
+                          <Trash2 className="size-4" />
+                        </Button>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </section>
+
+      {scenarioEdit && (
+        <ScenarioDialog key={scenarioEdit === 'new' ? 'new' : scenarioEdit.id} row={scenarioEdit} customer={customer}
+          onClose={() => setScenarioEdit(null)}
+          save={(body) => (scenarioEdit === 'new' ? post('/scenarios', body) : patch(`/scenarios/${scenarioEdit.id}`, body))}
+          onSaved={(d) => { refresh(d); setScenarioEdit(null); toast.success('Scenario saved'); }} onError={err} />
+      )}
+      {defectEdit && (
+        <DefectDialog key={defectEdit === 'new' ? 'new' : defectEdit.id} row={defectEdit} customer={customer} handler={handler}
+          scenarios={scenarios} staff={staff}
+          onClose={() => setDefectEdit(null)}
+          save={(body) => (defectEdit === 'new' ? post('/defects', body) : patch(`/defects/${defectEdit.id}`, body))}
+          onSaved={(d) => { refresh(d); setDefectEdit(null); toast.success('Defect saved'); }} onError={err} />
+      )}
+      {timeFor && (
+        <TimeDialog defect={(uat.defects.find((x) => x.id === timeFor.id) ?? timeFor)} onClose={() => setTimeFor(null)}
+          save={(body) => post(`/defects/${timeFor.id}/time`, body)}
+          onSaved={(d) => { refresh(d); toast.success('Time logged'); }} onError={err} />
+      )}
+      {ConfirmDialog}
+    </div>
+  );
+}
+
+// The defects grid wraps its text to two lines rather than widening the row.
+const clip2 = (v?: string | null) => (v?.trim()
+  ? <span className="line-clamp-2 block max-w-48 whitespace-normal" title={v}>{v}</span>
+  : <span className="text-muted-foreground">—</span>);
+const clip = (v?: string | null) => (v?.trim()
+  ? <span className="block max-w-56 truncate" title={v}>{v}</span>
+  : <span className="text-muted-foreground">—</span>);
+
+function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
+  row: Scenario | 'new'; customer: boolean; onClose: () => void;
+  save: (body: Record<string, unknown>) => Promise<UatView>; onSaved: (d: UatView) => void; onError: (e: any) => void;
+}) {
+  const s = row === 'new' ? undefined : row;
+  const [f, setF] = useState({
+    scenario: s?.scenario ?? '', startAt: toLocalInput(s?.startAt), endAt: toLocalInput(s?.endAt),
+    clientRepresentative: s?.clientRepresentative ?? '', status: s?.status ?? '', clientRemarks: s?.clientRemarks ?? '',
+    ownership: s?.ownership ?? '', consultantRemarks: s?.consultantRemarks ?? '',
+  });
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  const m = useMutation({
+    mutationFn: () => save(customer ? {
+      scenario: f.scenario.trim(), startAt: fromLocalInput(f.startAt), endAt: fromLocalInput(f.endAt),
+      clientRepresentative: f.clientRepresentative, status: f.status, clientRemarks: f.clientRemarks, ownership: f.ownership,
+    } : { consultantRemarks: f.consultantRemarks, ownership: f.ownership }),
+    onSuccess: onSaved, onError,
+  });
+  const failNeedsRemarks = customer && f.status === 'FAIL' && !f.clientRemarks.trim();
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader><DialogTitle>{row === 'new' ? 'Add scenario' : `Scenario ${s!.seq}`}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          {customer ? (
+            <>
+              <F label="Scenario *"><Input value={f.scenario} onChange={(e) => set({ scenario: e.target.value })} placeholder="e.g. Master screen validation" /></F>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <F label="Start (date and time)"><Input type="datetime-local" value={f.startAt} onChange={(e) => set({ startAt: e.target.value })} /></F>
+                <F label="End (date and time)"><Input type="datetime-local" value={f.endAt} min={f.startAt || undefined} onChange={(e) => set({ endAt: e.target.value })} /></F>
+                <F label="Client representative"><Input value={f.clientRepresentative} onChange={(e) => set({ clientRepresentative: e.target.value })} /></F>
+                <F label="Status">
+                  <select value={f.status} onChange={(e) => set({ status: e.target.value as typeof f.status })} className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+                    <option value="">Not tested yet</option><option value="PASS">Pass</option><option value="FAIL">Fail</option>
+                  </select>
+                </F>
+              </div>
+              <F label={`Client remarks${f.status === 'FAIL' ? ' *' : ''}`}><Textarea rows={2} value={f.clientRemarks} onChange={(e) => set({ clientRemarks: e.target.value })} placeholder={f.status === 'FAIL' ? 'Required for a failed scenario' : ''} /></F>
+              <F label="Ownership"><Input value={f.ownership} onChange={(e) => set({ ownership: e.target.value })} /></F>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">{s!.scenario}</p>
+              <F label="Ownership"><Input value={f.ownership} onChange={(e) => set({ ownership: e.target.value })} /></F>
+              <F label="Consultant remarks"><Textarea rows={3} value={f.consultantRemarks} onChange={(e) => set({ consultantRemarks: e.target.value })} /></F>
+            </>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={m.isPending || (customer && !f.scenario.trim()) || failNeedsRemarks} onClick={() => m.mutate()}>{m.isPending ? 'Saving…' : 'Save'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save, onSaved, onError }: {
+  row: Defect | 'new'; customer: boolean; handler: boolean; scenarios: Scenario[]; staff: StaffUser[]; onClose: () => void;
+  save: (body: Record<string, unknown>) => Promise<UatView>; onSaved: (d: UatView) => void; onError: (e: any) => void;
+}) {
+  const d = row === 'new' ? undefined : row;
+  const [f, setF] = useState({
+    scenarioId: d?.scenarioId ?? '', description: d?.description ?? '', comments: d?.comments ?? '',
+    assigneeUserId: d?.assigneeUserId ?? '', status: d?.status ?? '',
+  });
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  const m = useMutation({
+    mutationFn: () => save(customer
+      ? { scenarioId: f.scenarioId || null, description: f.description.trim(), comments: f.comments }
+      : { ...(handler ? { assigneeUserId: f.assigneeUserId || null } : {}), status: f.status, comments: f.comments }),
+    onSuccess: onSaved, onError,
+  });
+  const staffOptions = [{ value: '', label: 'Unassigned' }, ...staff.filter((u) => u.isActive !== false).map((u) => ({ value: u.id, label: u.name?.trim() || u.username }))];
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader><DialogTitle>{row === 'new' ? 'Add defect' : defectCode(d!.defectNumber)}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          {customer ? (
+            <>
+              <F label="Scenario">
+                <select value={f.scenarioId} onChange={(e) => set({ scenarioId: e.target.value })} className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+                  <option value="">No scenario</option>
+                  {scenarios.map((s) => <option key={s.id} value={s.id}>{s.seq}. {s.scenario}</option>)}
+                </select>
+              </F>
+              <F label="Defect description *"><Textarea rows={3} value={f.description} onChange={(e) => set({ description: e.target.value })} /></F>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">{d!.description}</p>
+              {handler && (
+                <F label="Assignee">
+                  <Combobox value={f.assigneeUserId} options={staffOptions} onChange={(v) => set({ assigneeUserId: v })} placeholder="Unassigned" maxRows={5} className="w-full" />
+                </F>
+              )}
+              <F label="Status"><OptionSelect listKey="defect_status" value={f.status} onChange={(v) => { if (v) set({ status: v }); }} placeholder="Select a status" /></F>
+            </>
+          )}
+          <F label="Comments"><Textarea rows={2} value={f.comments} onChange={(e) => set({ comments: e.target.value })} /></F>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={m.isPending || (customer && !f.description.trim())} onClick={() => m.mutate()}>{m.isPending ? 'Saving…' : 'Save'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function TimeDialog({ defect, onClose, save, onSaved, onError }: {
+  defect: Defect; onClose: () => void;
+  save: (body: { hours: number; note?: string }) => Promise<UatView>; onSaved: (d: UatView) => void; onError: (e: any) => void;
+}) {
+  const { fmtDateTime } = useDateFormat();
+  const [hours, setHours] = useState('');
+  const [note, setNote] = useState('');
+  const m = useMutation({
+    mutationFn: () => save({ hours: Number(hours), note: note.trim() || undefined }),
+    onSuccess: (d) => { onSaved(d); setHours(''); setNote(''); },
+    onError,
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader><DialogTitle>Log time · {defectCode(defect.defectNumber)}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          {defect.timeLogs.length > 0 && (
+            <ul className="divide-y rounded-md border text-sm">
+              {defect.timeLogs.map((t) => (
+                <li key={t.id} className="flex justify-between gap-3 px-3 py-1.5">
+                  <span className="min-w-0 truncate">{t.userName || '—'}{t.note ? ` · ${t.note}` : ''}</span>
+                  <span className="shrink-0 text-muted-foreground">{t.hours} h · {fmtDateTime(t.createdAt)}</span>
+                </li>
+              ))}
+              <li className="flex justify-between px-3 py-1.5 font-medium"><span>Total</span><span>{defect.timeSpent} h</span></li>
+            </ul>
+          )}
+          <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
+            <F label="Hours *"><Input type="number" min="0" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} /></F>
+            <F label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was done" /></F>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Close</Button>
+          <Button disabled={!(Number(hours) > 0) || m.isPending} onClick={() => m.mutate()}>{m.isPending ? 'Logging…' : 'Log time'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function F({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="space-y-1.5"><label className="text-sm font-medium">{label}</label>{children}</div>;
+}
+
+/** A column heading: its icon, then its label (copied per page, as the list screens do). */
+function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-muted-foreground">
+      <Icon className="size-3.5 shrink-0" />
+      {children}
+    </span>
+  );
+}

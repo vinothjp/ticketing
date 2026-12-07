@@ -124,12 +124,26 @@ export class MyChangeRequestsController {
     return this.flow.customerDecide(id, approvalId, dto, req.user);
   }
 
-  // Their own requirement document and the FSD sent to them.
+  // An approval's audit grid (?kind=CHARGE|FSD|QUOTE), as the provider sees
+  // it (client request): every time it was sent to them and what they decided.
+  @Get(':id/approval-history')
+  async approvalHistory(@Param('id') id: string, @Query('kind') kind: string, @Request() req: AuthedRequest) {
+    await this.crs.findOneForCustomer(id, req.user);
+    if (!APPROVAL_KINDS.includes(kind as ApprovalKind)) throw new BadRequestException('Unknown approval');
+    return (await this.flow.approvalHistory(id, kind as ApprovalKind)).map(({ requestedById: _u, ...r }) => r);
+  }
+
+  // Their own requirement document and the FSD sent to them. The FSD is the
+  // copy taken when it was last sent (ChangeRequestApproval.files), never the
+  // live attachment — a draft the provider is still working on stays theirs.
   @Get(':id/attachments')
   async attachmentList(@Param('id') id: string, @Request() req: AuthedRequest) {
     await this.crs.findOneForCustomer(id, req.user);
     const all = await this.attachments.list(id, undefined, req.user.clientId);
-    return all.filter((a) => CUSTOMER_ATTACHMENT_TYPES.includes(a.entityType));
+    const own = all.filter((a) => a.entityType !== 'fsd' && CUSTOMER_ATTACHMENT_TYPES.includes(a.entityType));
+    const sent = await this.crs.latestApproval(id, 'FSD');
+    const files = Array.isArray(sent?.files) ? (sent.files as { fileName?: string | null; filePath?: string | null; url?: string | null }[]) : [];
+    return [...own, ...files.map((f, i) => ({ id: `${sent!.id}-${i}`, entityType: 'fsd', fileName: f.fileName ?? null, filePath: f.filePath ?? null, url: f.url ?? null }))];
   }
 
   @Post(':id/attachments/upload')

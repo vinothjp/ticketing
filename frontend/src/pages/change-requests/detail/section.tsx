@@ -78,15 +78,30 @@ export function useCrSaver(crId: string) {
   });
 }
 
+/**
+ * A saved value, read-only: the label above, the value in a quiet box the
+ * height of an input — so a record reads like the form it was written on
+ * rather than as "label: value" prose (client request).
+ */
+export function ReadField({ label, children, className = '' }: { label: string; children?: React.ReactNode; className?: string }) {
+  const empty = children == null || children === '' || children === false;
+  return (
+    <div className={`min-w-0 space-y-1.5 ${className}`}>
+      <div className="text-sm font-medium text-foreground">{label}</div>
+      <div className="min-h-9 whitespace-pre-wrap break-words rounded-md border bg-muted/30 px-3 py-2 text-sm text-foreground">
+        {empty ? <span className="text-muted-foreground">—</span> : children}
+      </div>
+    </div>
+  );
+}
+
 const DETAILS_OPEN_KEY = 'cr-details-open';
 
 /**
- * The CR's own details, across the top of every stage (client request — the
- * side-by-side split was dropped so each stage gets the full width). Collapsed
- * it is one line — `summary` — and open it shows `children`; the choice is
- * remembered per browser. `action` (Save) shows only while open.
+ * Whether the CR's Details panel is open — toggled from the page header
+ * (client request: the Details card moved up there), remembered per browser.
  */
-export function DetailsCard({ summary, action, children }: { summary: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
+export function useDetailsOpen() {
   const [open, setOpen] = useState(() => {
     try { return localStorage.getItem(DETAILS_OPEN_KEY) === '1'; } catch { return false; }
   });

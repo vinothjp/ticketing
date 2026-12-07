@@ -1,19 +1,41 @@
+import { useQuery } from '@tanstack/react-query';
+import api from '../../../lib/api';
 import { type ChangeRequest } from '../changeRequestMeta';
+import { docList, type CrDoc } from '../CustomerCommercial';
 import CrAttachments from './CrAttachments';
 
-// Supportive Documents = a titled list of files/links (Emails, Minutes,
-// Additional docs, …). Reuses the CR attachment slot entityType='supportive',
-// with the Document Title driven by the `doc_title` option list.
+/**
+ * The provider's Documents tab, laid out as the customer's (client request):
+ * three plain columns — the customer's requirement, the FSD last sent to them
+ * (the copy kept on that send) and Others: the provider's own documents
+ * (emails, minutes, …; entityType 'supportive', titled from `doc_title`).
+ */
 export default function SupportiveDocumentsTab({ cr }: { cr: ChangeRequest }) {
+  const { data: requirement = [] } = useQuery<CrDoc[]>({
+    queryKey: ['cr-attachments', cr.id, 'requirement'],
+    queryFn: async () => (await api.get(`/api/change-requests/${cr.id}/attachments`, { params: { entityType: 'requirement' } })).data,
+  });
+  const { data: fsdSends = [] } = useQuery<{ id: string; files?: { fileName?: string | null; filePath?: string | null; url?: string | null }[] | null }[]>({
+    queryKey: ['cr-approval-history', cr.id, 'FSD'],
+    queryFn: async () => (await api.get(`/api/change-requests/${cr.id}/approval-history`, { params: { kind: 'FSD' } })).data,
+  });
+  const last = fsdSends[fsdSends.length - 1];
+  const fsd: CrDoc[] = (last?.files ?? []).map((f, i) => ({ id: `${last.id}-${i}`, entityType: 'fsd', ...f }));
+
   return (
-    <div className="space-y-4">
-      <section className="rounded-lg border p-4">
-        <h2 className="mb-1 text-sm font-semibold text-foreground">Supportive Documents</h2>
-        <p className="mb-3 text-xs text-muted-foreground">
-          Attach emails, meeting minutes, and additional documents. Pick a document title, then upload a file or paste a link.
-        </p>
+    <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
+      <div className="min-w-0 space-y-2">
+        <div className="text-sm font-semibold text-foreground">Customer's requirement</div>
+        {docList(requirement)}
+      </div>
+      <div className="min-w-0 space-y-2">
+        <div className="text-sm font-semibold text-foreground">Functional specification</div>
+        {docList(fsd)}
+      </div>
+      <div className="min-w-0 space-y-2">
+        <div className="text-sm font-semibold text-foreground">Others</div>
         <CrAttachments crId={cr.id} entityType="supportive" withTitle titleListKey="doc_title" />
-      </section>
+      </div>
     </div>
   );
 }

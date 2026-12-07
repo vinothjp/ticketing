@@ -1,23 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Send } from 'lucide-react';
+import { Paperclip, Send, Upload, X } from 'lucide-react';
+import { acceptAttr, MAX_UPLOAD_MB, splitAllowed, uploadHint } from '../../../lib/uploads';
 import api from '../../../lib/api';
 import { useAuth } from '../../../context/AuthContext';
 import { useDateFormat } from '@/lib/dateFormat';
-import { formatMoney } from '@/lib/currencies';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Combobox } from '@/components/ui/combobox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
-  approvalText, approvalTone, latestOf, type ChangeRequest, type CrApproval,
+  approvalText, latestOf, type ChangeRequest, type CrApproval,
 } from '../changeRequestMeta';
 import { CR_LIST_ROWS } from '../OptionSelect';
-import { Field } from './section';
-import CrAttachments from './CrAttachments';
-import FsdHistoryGrid from './FsdHistoryGrid';
+import { Field, ReadField } from './section';
+import ApprovalHistoryGrid from './ApprovalHistoryGrid';
 
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
 
@@ -33,25 +32,22 @@ function useRefresh(crId: string) {
   return () => {
     qc.invalidateQueries({ queryKey: ['change-requests'] });
     qc.invalidateQueries({ queryKey: ['cr-approvals', crId] });
-    qc.invalidateQueries({ queryKey: ['cr-fsd-history', crId] });
+    qc.invalidateQueries({ queryKey: ['cr-approval-history', crId] });
   };
 }
 
-function Status({ a, by }: { a?: CrApproval; by?: string | null }) {
-  return <span className={`text-sm font-medium ${approvalTone(a?.status)}`}>{approvalText(a, by)}</span>;
-}
+const PILL_CLS: Record<string, string> = {
+  APPROVED: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+  REJECTED: 'border-destructive/30 bg-destructive/15 text-destructive',
+  PENDING: 'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-400',
+};
 
-/**
- * The two optional comments on one approval — what was sent with it and what
- * the customer said deciding it. Shared by the provider and customer screens.
- */
-export function ApprovalComments({ a, sentLabel = 'Comment sent', replyLabel = "Customer's comment" }: { a?: CrApproval; sentLabel?: string; replyLabel?: string }) {
-  if (!a || (!a.requestComment?.trim() && !a.reason?.trim())) return null;
+/** Where an approval stands, as a pill — "Approved by <customer>", "Awaiting the customer", … */
+export function ApprovalPill({ a, by }: { a?: CrApproval; by?: string | null }) {
   return (
-    <div className="space-y-1 text-sm">
-      {a.requestComment?.trim() && <p className="whitespace-pre-wrap"><span className="text-muted-foreground">{sentLabel}: </span>{a.requestComment}</p>}
-      {a.reason?.trim() && <p className="whitespace-pre-wrap"><span className="text-muted-foreground">{replyLabel}: </span>{a.reason}</p>}
-    </div>
+    <span className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold ${PILL_CLS[a?.status ?? ''] ?? 'border-border bg-muted text-muted-foreground'}`}>
+      {approvalText(a, by)}
+    </span>
   );
 }
 
@@ -119,21 +115,55 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the review'),
   });
 
-  // Past Submission the review is a record: read-only for everyone, Admins included.
+  const commercialRecord = cr.billing === 'COMMERCIAL' && isAdmin;
+  const agentField = (
+    <Field label="Functional agent">
+      <Combobox
+        value={agentId}
+        options={agentOptions}
+        onChange={(v) => { if (v && v !== agentId) setAgentId(v); }}
+        placeholder="Select the functional agent"
+        maxRows={CR_LIST_ROWS}
+        className="w-full"
+      />
+      {cr.productId && candidates && candidates.users.length === 0 && (
+        <p className="text-xs text-amber-700">
+          {cr.customer || 'This client'} has no functional consultant for {cr.productName}{cr.moduleName ? ` · ${cr.moduleName}` : ''} — add one on the client's product page.
+        </p>
+      )}
+    </Field>
+  );
+
+  // Past Submission the review is a record: read-only for everyone, Admins
+  // included — in the order it happened: the decision, the charge and what was
+  // said about it (money: Admins only), then the agent picked after.
   if (!isAdmin || !atSubmission) {
     return (
-      <div className="space-y-3 rounded-lg border p-3">
-        <Field label="Commercial / Free"><p className="text-sm">{cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : 'Not reviewed yet'}</p></Field>
-        <Field label="Functional agent"><p className="text-sm">{cr.functionalAgentName || '—'}</p></Field>
-        {/* The charge is money: Admins only (the server sends nobody else its row). */}
-        {isAdmin && cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
-        {isAdmin && cr.billing === 'COMMERCIAL' && <ApprovalComments a={charge} />}
+      <div className="space-y-3">
+        {/* Once the stage is behind it, the title line goes (client request) — the grid is the record. */}
+        {atSubmission && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold">Review</span>
+            {commercialRecord && <ApprovalPill a={charge} by={cr.customer} />}
+          </div>
+        )}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <ReadField label="Commercial / Free">{cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : 'Not reviewed yet'}</ReadField>
+        </div>
+        {commercialRecord && <ApprovalHistoryGrid crId={cr.id} kind="CHARGE" />}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <ReadField label="Functional agent">{cr.functionalAgentName}</ReadField>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-3 rounded-lg border p-3">
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">Review</span>
+        {savedCommercial && charge && <ApprovalPill a={charge} by={cr.customer} />}
+      </div>
       <Field label="Commercial / Free">
         {/* The hand-rolled radio fires on a re-pick too — ignore it. */}
         <RadioGroup
@@ -156,31 +186,18 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
               : internal ? 'An internal change can only be free.' : 'Decide whether this change is chargeable.'}
         </p>
       </Field>
-      {showAgent && <Field label="Functional agent">
-        <Combobox
-          value={agentId}
-          options={agentOptions}
-          onChange={(v) => { if (v && v !== agentId) setAgentId(v); }}
-          placeholder="Select the functional agent"
-          maxRows={CR_LIST_ROWS}
-          className="w-full"
-        />
-        {cr.productId && candidates && candidates.users.length === 0 && (
-          <p className="text-xs text-amber-700">
-            {cr.customer || 'This client'} has no functional consultant for {cr.productName}{cr.moduleName ? ` · ${cr.moduleName}` : ''} — add one on the client's product page.
-          </p>
-        )}
-      </Field>}
+      {/* Commercial, in the order it happens: the charge (and the customer's
+          answer), and only then the functional agent. */}
+      {savedCommercial && charge && billing === 'COMMERCIAL' && <ApprovalHistoryGrid crId={cr.id} kind="CHARGE" />}
       {asksCharge && (
-        <Field label="Comment (optional)">
+        <Field label={charge ? 'Comment for the customer (optional)' : 'Comment (optional)'}>
           <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Sent to the customer with the charge to accept" />
         </Field>
       )}
-      {cr.billing === 'COMMERCIAL' && <p className="text-sm"><span className="font-medium text-foreground">Customer acceptance of the charge:</span> <Status a={charge} by={cr.customer} /></p>}
-      {cr.billing === 'COMMERCIAL' && <ApprovalComments a={charge} />}
       {chargePending && billing === 'COMMERCIAL' && (
         <p className="text-xs text-muted-foreground">The functional agent is picked once the customer accepts the charge.</p>
       )}
+      {showAgent && agentField}
       {(asksCharge || showAgent) && (
         <div className="flex justify-end">
           <Button size="sm" disabled={save.isPending || (showAgent && (!agentId || !dirty))} onClick={() => save.mutate()}>
@@ -199,48 +216,80 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
  * comments) goes to the customer for approval. The amount follows at CAB
  * Evaluation (`CabApprovals`).
  */
-export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnly: boolean }) {
+export function PlanningApprovals({ cr, readOnly, completed = false }: { cr: ChangeRequest; readOnly: boolean; completed?: boolean }) {
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
   const mayFsd = isAdmin || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user?.id);
   const refresh = useRefresh(cr.id);
   const { data: approvals = [] } = useCrApprovals(cr.id);
   const fsd = latestOf(approvals, 'FSD');
-  const [comments, setComments] = useState(cr.fsdComments ?? '');
-  useEffect(() => { setComments(cr.fsdComments ?? ''); }, [cr.fsdComments]);
+  // One send is one FSD (client request): the file and the comment go out
+  // together on Upload. Before that the file can be changed or removed; once
+  // sent the composer is gone until the customer decides, and a rejection
+  // brings it back empty — nothing of the last send carries over.
+  const [file, setFile] = useState<File | null>(null);
+  const [comments, setComments] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
 
   const fsdOpen = !fsd || fsd.status === 'REJECTED' || fsd.status === 'WITHDRAWN';
 
   const sendFsd = useMutation({
-    mutationFn: () => api.post(`/api/change-requests/${cr.id}/fsd/send`, { comments }),
-    onSuccess: () => { refresh(); toast.success('FSD sent to the customer for approval'); },
+    mutationFn: () => {
+      const body = new FormData();
+      body.append('file', file!);
+      if (comments.trim()) body.append('comments', comments.trim());
+      return api.post(`/api/change-requests/${cr.id}/fsd/send`, body);
+    },
+    onSuccess: () => { refresh(); setFile(null); setComments(''); toast.success('FSD sent to the customer for approval'); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not send'),
   });
 
+  const pick = (f?: File) => {
+    if (!f) return;
+    const { ok, tooBig, badType } = splitAllowed([f]);
+    if (tooBig.length) return toast.error(`The file is over ${MAX_UPLOAD_MB} MB`);
+    if (badType.length) return toast.error(`That file type isn't accepted (${uploadHint()})`);
+    setFile(ok[0]);
+  };
+
+  const editable = !readOnly && mayFsd && fsdOpen;
   return (
-    <div className="space-y-3 rounded-lg border p-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold">Functional specification (FSD)</span>
-        <Status a={fsd} by={cr.customer} />
-      </div>
-      <Field label="FSD document (optional)">
-        <CrAttachments crId={cr.id} entityType="fsd" canEdit={!readOnly && mayFsd && fsdOpen} />
-      </Field>
-      {/* The comment sent lives in the box below; only the customer's reply is extra. */}
-      {fsd?.reason?.trim() && <p className="whitespace-pre-wrap text-sm"><span className="text-muted-foreground">Customer's comment: </span>{fsd.reason}</p>}
-      <Field label="Comments (optional)">
-        <Textarea rows={2} value={comments} disabled={readOnly || !mayFsd || !fsdOpen}
-          onChange={(e) => setComments(e.target.value)} placeholder="Sent to the customer with the FSD" />
-      </Field>
-      {!readOnly && mayFsd && fsdOpen && (
-        <div className="flex justify-end">
-          <Button size="sm" disabled={sendFsd.isPending} onClick={() => sendFsd.mutate()}>
-            <Send className="size-3.5" /> {fsd?.status === 'REJECTED' ? 'Resend FSD for approval' : 'Send FSD for customer approval'}
+    <div className="space-y-3">
+      {/* Once the stage is completed the title line goes (client request) — the grid is the record. */}
+      {!completed && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold">Functional specification (FSD)</span>
+          <ApprovalPill a={fsd} by={cr.customer} />
+        </div>
+      )}
+      {editable && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={picker} type="file" hidden accept={acceptAttr()}
+            onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+          {file ? (
+            <span className="flex h-9 max-w-64 items-center gap-1.5 rounded-md border bg-muted/30 pl-2.5 pr-1 text-sm" title={file.name}>
+              <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+              <button type="button" className="truncate hover:underline" title="Change the file" onClick={() => picker.current?.click()}>{file.name}</button>
+              <button type="button" aria-label="Remove the file" className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => setFile(null)}>
+                <X className="size-3.5" />
+              </button>
+            </span>
+          ) : (
+            <Button type="button" variant="outline" size="sm" className="h-9" onClick={() => picker.current?.click()} title={uploadHint()}>
+              <Paperclip className="size-3.5" /> Choose FSD
+            </Button>
+          )}
+          <Input className="min-w-48 flex-1" value={comments} onChange={(e) => setComments(e.target.value)} placeholder="Comment for the customer (optional)" />
+          <Button size="sm" className="h-9" disabled={!file || sendFsd.isPending} onClick={() => sendFsd.mutate()}>
+            <Upload className="size-3.5" /> {sendFsd.isPending ? 'Uploading…' : 'Upload'}
           </Button>
         </div>
       )}
-      {/* Every FSD sent and what became of it — Admin and the functional agent only. */}
-      {mayFsd && <FsdHistoryGrid crId={cr.id} />}
+      {fsd?.status === 'PENDING' && (
+        <p className="text-xs text-muted-foreground">Sent to {cr.customer || 'the customer'} — a new FSD can be uploaded if they reject it.</p>
+      )}
+      {/* Every FSD sent and what became of it. */}
+      {mayFsd && <ApprovalHistoryGrid crId={cr.id} kind="FSD" />}
     </div>
   );
 }
@@ -251,7 +300,7 @@ export function PlanningApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnl
  * stage is shown to Admins only, and the server keeps the amount from
  * everyone else.
  */
-export function CabApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnly: boolean }) {
+export function CabApprovals({ cr, readOnly, completed = false }: { cr: ChangeRequest; readOnly: boolean; completed?: boolean }) {
   const { user } = useAuth();
   const { currency } = useDateFormat();
   const isAdmin = !!user?.roles.includes('Admin');
@@ -270,20 +319,23 @@ export function CabApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnly: bo
 
   if (!isAdmin) return null;
   return (
-    <div className="space-y-3 rounded-lg border p-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold">Commercial amount</span>
-        <Status a={quote} by={cr.customer} />
-      </div>
-      {quote?.amount != null && !quoteOpen && (
-        <p className="text-sm">Amount sent: <span className="font-semibold">{formatMoney(Number(quote.amount), currency)}</span></p>
+    <div className="space-y-3">
+      {/* Once the stage is completed the title line goes (client request) — the grid is the record. */}
+      {!completed && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold">Commercial amount</span>
+          <ApprovalPill a={quote} by={cr.customer} />
+        </div>
       )}
-      <ApprovalComments a={quote} />
+      {/* Every amount sent and the customer's answer, then the next send. */}
+      <ApprovalHistoryGrid crId={cr.id} kind="QUOTE" />
       {!readOnly && quoteOpen && (
         <>
-          <Field label={`Amount (${currency})`}>
-            <Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
-          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={`Amount (${currency})`}>
+              <Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+            </Field>
+          </div>
           <Field label="Comment (optional)">
             <Textarea rows={2} value={quoteComment} onChange={(e) => setQuoteComment(e.target.value)} placeholder="Sent to the customer with the amount" />
           </Field>
@@ -294,7 +346,7 @@ export function CabApprovals({ cr, readOnly }: { cr: ChangeRequest; readOnly: bo
           </div>
         </>
       )}
-      {quote?.status === 'APPROVED' && (
+      {quote?.status === 'APPROVED' && !completed && (
         <p className="text-xs text-muted-foreground">Approved — move the change to Implementation when ready.</p>
       )}
     </div>

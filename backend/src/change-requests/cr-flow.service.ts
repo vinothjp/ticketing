@@ -186,15 +186,17 @@ export class CrFlowService {
   }
 
   /**
-   * The FSD audit grid (provider side; Admin + functional agent): every FSD
-   * sent, oldest first, with its files, both comments and the decision.
+   * An approval's audit grid (client request — one grid per kind, the same on
+   * every stage): every time it was sent, oldest first, with what went with it
+   * (the FSD's files, the amount), both comments and the customer's decision.
+   * Who may read which kind is the routes' call.
    */
-  async fsdHistory(id: string) {
+  async approvalHistory(id: string, kind: ApprovalKind) {
     const rows = await this.prisma.changeRequestApproval.findMany({
-      where: { changeRequestId: id, kind: 'FSD' },
+      where: { changeRequestId: id, kind, status: { not: 'WITHDRAWN' } },
       orderBy: { requestedAt: 'asc' },
       select: {
-        id: true, status: true, files: true, requestComment: true, reason: true,
+        id: true, status: true, files: true, amount: true, requestComment: true, reason: true,
         requestedById: true, requestedAt: true, decidedByName: true, decidedAt: true,
       },
     });
@@ -212,22 +214,19 @@ export class CrFlowService {
     if (last?.status === 'APPROVED') throw new BadRequestException(`The customer has already approved the ${KIND_LABEL[kind]}`);
   }
 
-  async sendFsd(id: string, dto: { comments?: string }, clientId: string, actor: Actor) {
+  async sendFsd(id: string, dto: { comments?: string }, file: Express.Multer.File | undefined, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can send the FSD');
     if (cr.billing !== 'COMMERCIAL' || cr.stage !== 'Planning') {
       throw new BadRequestException('The FSD is sent for approval at the Planning stage of a commercial change');
     }
     await this.assertCanAsk(id, 'FSD');
+    if (!file) throw new BadRequestException('Choose the FSD document to upload');
     const comments = dto.comments?.trim() || null;
-    // What is attached right now is the version being sent — kept on the row, so
-    // a later re-upload never rewrites what an earlier decision was made on.
-    // (Removing an attachment leaves its file on disk, so these links hold.)
-    const files = (await this.prisma.changeRequestAttachment.findMany({
-      where: { changeRequestId: id, entityType: 'fsd' },
-      select: { fileName: true, filePath: true, url: true },
-      orderBy: { uploadedAt: 'asc' },
-    })).map((f) => ({ fileName: f.fileName, filePath: f.filePath, url: f.url }));
+    // One send is one FSD (client request): the file uploaded with it lives on
+    // the approval row alone, so a rejection leaves nothing behind for the next
+    // send and a later upload can never rewrite what was decided on.
+    const files = [{ fileName: file.originalname, filePath: `/uploads/change-requests/${file.filename}`, url: null }];
     await this.prisma.$transaction([
       this.prisma.changeRequest.update({ where: { id }, data: { fsdComments: comments, updatedBy: actor.id } }),
       this.prisma.changeRequestApproval.create({

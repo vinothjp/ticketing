@@ -205,11 +205,16 @@ export class ChangeRequestsController {
   }
 
   // FSD audit grid — Admin and the functional agent only.
-  @Get(':id/fsd-history')
-  async fsdHistory(@Param('id') id: string, @Request() req: AuthedRequest) {
+  // An approval's audit grid (?kind=CHARGE|FSD|QUOTE). The FSD's is the
+  // functional agent's and the Admins'; the charge and the amount are money,
+  // so the Admins' alone.
+  @Get(':id/approval-history')
+  async approvalHistory(@Param('id') id: string, @Query('kind') kind: string, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
     await this.crs.assertHandler(id, req.user.clientId, req.user);
-    return this.flow.fsdHistory(id);
+    if (!APPROVAL_KINDS.includes(kind as ApprovalKind)) throw new BadRequestException('Unknown approval');
+    if (kind !== 'FSD') this.crs.assertAdmin(req.user, 'see the commercial approvals');
+    return this.flow.approvalHistory(id, kind as ApprovalKind);
   }
 
   @Get(':id/approvals')
@@ -218,10 +223,18 @@ export class ChangeRequestsController {
     return this.flow.listApprovals(id, req.user);
   }
 
+  // One send = the FSD file + an optional comment, multipart (client request):
+  // the file goes straight onto the approval row, never into the attachments.
   @Post(':id/fsd/send')
-  async sendFsd(@Param('id') id: string, @Body() dto: SendFsdDto, @Request() req: AuthedRequest) {
-    await this.crs.assertVisible(id, req.user.clientId, req.user);
-    return this.flow.sendFsd(id, dto, req.user.clientId, req.user);
+  @UseInterceptors(FileInterceptor('file', CR_UPLOAD))
+  async sendFsd(@Param('id') id: string, @Body() dto: SendFsdDto, @UploadedFile() file: Express.Multer.File | undefined, @Request() req: AuthedRequest) {
+    try {
+      await this.crs.assertVisible(id, req.user.clientId, req.user);
+      return await this.flow.sendFsd(id, dto, file, req.user.clientId, req.user);
+    } catch (e) {
+      if (file) await unlink(file.path).catch(() => undefined); // refused: keep no orphan on disk
+      throw e;
+    }
   }
 
   @Post(':id/quote/send')

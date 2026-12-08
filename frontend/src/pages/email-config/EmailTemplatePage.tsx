@@ -7,6 +7,7 @@ import api from '../../lib/api';
 import { useConfirm } from '@/hooks/useConfirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { NOTIFICATION_EVENTS, recipientLabel } from './notificationMeta';
@@ -216,15 +217,20 @@ export default function EmailTemplatePage() {
                               onClick={() => set({ fields: draft.fields.filter((_, j) => j !== i) })}><Trash2 className="size-4" /></Button>
                           </div>
                         ))}
-                        <select value="" onChange={(e) => {
-                          if (e.target.value === '__text') return set({ fields: [...draft.fields, { key: 'text', label: '', value: '' }] });
-                          const f = data.fields.find((x) => x.key === e.target.value);
-                          if (f) set({ fields: [...draft.fields, { key: f.key, label: f.label }] });
-                        }} className="h-8 rounded-md border border-input bg-background px-2 text-sm">
-                          <option value="">+ Add a row…</option>
-                          <option value="__text">A row of your own text</option>
-                          {unusedFields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-                        </select>
+                        {/* Typeable, at most 5 rows then it scrolls (client request) — a native
+                            select can't cap its list. Stays on its placeholder: a pick adds a row. */}
+                        <Combobox
+                          value=""
+                          options={[{ value: '__text', label: 'A row of your own text' }, ...unusedFields.map((f) => ({ value: f.key, label: f.label }))]}
+                          onChange={(v) => {
+                            if (v === '__text') return set({ fields: [...draft.fields, { key: 'text', label: '', value: '' }] });
+                            const f = data.fields.find((x) => x.key === v);
+                            if (f) set({ fields: [...draft.fields, { key: f.key, label: f.label }] });
+                          }}
+                          placeholder="+ Add a row…"
+                          maxRows={5}
+                          className="w-64"
+                        />
                       </div>
                     </div>
 

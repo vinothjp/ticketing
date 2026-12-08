@@ -483,6 +483,7 @@ export class CrFlowService {
   /** Move a task up or down among its siblings — the Admin's or the functional agent's. */
   async moveTask(id: string, taskId: string, direction: 'up' | 'down', clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
+    this.crs.assertNotClosed(cr);
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can reorder tasks');
     const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id }, select: { parentTaskId: true } });
     if (!task) throw new NotFoundException('Task not found');
@@ -502,6 +503,7 @@ export class CrFlowService {
 
   async createTask(id: string, dto: CreateCrTaskDto, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
+    this.crs.assertNotClosed(cr);
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can add tasks');
     const assignee = await this.assertAssignee(clientId, dto.assigneeUserId, cr);
     assertDueInWindow(dto.dueDate ? new Date(dto.dueDate) : null, cr);
@@ -541,6 +543,7 @@ export class CrFlowService {
 
   async updateTask(id: string, taskId: string, dto: UpdateCrTaskDto, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
+    this.crs.assertNotClosed(cr);
     const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id } });
     if (!task) throw new NotFoundException('Task not found');
     const manager = this.isAgentOrAdmin(cr, actor);
@@ -596,6 +599,7 @@ export class CrFlowService {
 
   async removeTask(id: string, taskId: string, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
+    this.crs.assertNotClosed(cr);
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can delete tasks');
     const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id }, select: { id: true, parentTaskId: true } });
     if (!task) throw new NotFoundException('Task not found');

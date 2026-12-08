@@ -68,6 +68,13 @@ export const CUSTOMER_SELECT = {
   crStartDate: true,
   crEndDate: true,
   estimatedHours: true,
+  // The Release stage's record — shown to the customer too (client request).
+  deploymentPlan: true,
+  goLiveChecklist: true,
+  rollbackPlan: true,
+  transportList: true,
+  deploymentDate: true,
+  supportWindow: true,
   approvals: {
     select: { id: true, kind: true, status: true, amount: true, requestComment: true, reason: true, requestedAt: true, decidedAt: true, decidedByName: true },
     orderBy: { requestedAt: 'desc' },

@@ -347,7 +347,7 @@ export function CabApprovals({ cr, readOnly, completed = false }: { cr: ChangeRe
         </>
       )}
       {quote?.status === 'APPROVED' && !completed && (
-        <p className="text-xs text-muted-foreground">Approved — move the change to Implementation when ready.</p>
+        <p className="text-xs text-muted-foreground">Approved — Save the stage to move the change to Implementation.</p>
       )}
     </div>
   );

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Mail, Plus, Power, RotateCcw, Trash2, Users, X, Zap } from 'lucide-react';
+import { FileText, Mail, Plus, RotateCcw, Search, Trash2, Users, X, Zap } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -52,6 +53,15 @@ export default function EmailConfigurationPage() {
   // Tickets and Change Requests in one table, told apart by this filter (client request).
   const [domain, setDomain] = useState<'ALL' | EventDomain | 'OTHER'>('ALL');
   const inDomain = (event: string) => domain === 'ALL' || !event || eventDomain(event) === domain;
+  // Search by event name (client request); a row still being set up (no event yet) always shows.
+  const [q, setQ] = useState('');
+  const matches = (event: string) => {
+    const needle = q.trim().toLowerCase();
+    if (!needle || !event) return true;
+    const label = NOTIFICATION_EVENTS.find((e) => e.value === event)?.label ?? event;
+    return label.toLowerCase().includes(needle) || event.toLowerCase().includes(needle);
+  };
+  const shown = (event: string) => inDomain(event) && matches(event);
   // The "Other" emails — fixed recipients, only their wording is a template (client request).
   const { data: others = [] } = useQuery<{ event: string; label: string; recipient: { key: string; label: string } }[]>({
     queryKey: ['email-template-others'],
@@ -156,6 +166,10 @@ export default function EmailConfigurationPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-xs">
+          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search events…" className="h-8 pl-8" />
+        </div>
         <Select value={domain} onValueChange={(v) => { if (v) setDomain(v as typeof domain); }}>
           <SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger>
           <SelectContent>
@@ -213,7 +227,6 @@ export default function EmailConfigurationPage() {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/50 hover:bg-muted/50">
-              <TableHead className="w-px border-r whitespace-nowrap"><HeadLabel icon={Power}>Enabled</HeadLabel></TableHead>
               <TableHead className="w-1/2 border-r"><HeadLabel icon={Zap}>Event</HeadLabel></TableHead>
               <TableHead className="w-px border-r whitespace-nowrap"><HeadLabel icon={Users}>Email recipient</HeadLabel></TableHead>
               <TableHead className="w-1/2 border-r whitespace-nowrap"><HeadLabel icon={Mail}>Communication mode</HeadLabel></TableHead>
@@ -222,14 +235,15 @@ export default function EmailConfigurationPage() {
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow><TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">Loading…</TableCell></TableRow>
-            ) : rows.filter((r) => inDomain(r.event)).length === 0 ? (
-              <TableRow><TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">No rows — add one, or reset to the defaults.</TableCell></TableRow>
+              <TableRow><TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">Loading…</TableCell></TableRow>
+            ) : rows.filter((r) => shown(r.event)).length === 0 ? (
+              <TableRow><TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">{q.trim() ? 'No event matches your search.' : 'No rows — add one, or reset to the defaults.'}</TableCell></TableRow>
             ) : (
-              rows.filter((r) => inDomain(r.event)).map((row) => (
+              rows.filter((r) => shown(r.event)).map((row) => (
                 <TableRow key={row.key} className={row.event && off.includes(row.event) ? 'opacity-60' : undefined}>
+                  {/* The on/off switch sits beside the event's name (client request) — no column of its own. */}
                   <TableCell className="border-r align-top">
-                    <div className="flex h-8 items-center justify-center">
+                    <div className="flex items-center gap-2">
                       <Switch
                         checked={!row.event || !off.includes(row.event)}
                         disabled={!row.event}
@@ -237,11 +251,8 @@ export default function EmailConfigurationPage() {
                         title={row.event && off.includes(row.event) ? 'Off — this event sends nothing' : 'On'}
                         aria-label="Event enabled"
                       />
-                    </div>
-                  </TableCell>
-                  <TableCell className="border-r align-top">
                     <Select value={row.event || undefined} onValueChange={(v) => { if (v) patchRow(row.key, { event: v }); }}>
-                      <SelectTrigger className="h-8 w-full border-0 bg-transparent px-1 shadow-none dark:bg-transparent"><SelectValue placeholder="Pick an event" /></SelectTrigger>
+                      <SelectTrigger className="h-8 w-full min-w-0 border-0 bg-transparent px-1 shadow-none dark:bg-transparent"><SelectValue placeholder="Pick an event" /></SelectTrigger>
                       <SelectContent>
                         {/* Each event has one row, so an event another row holds is not offered. */}
                         {NOTIFICATION_EVENTS.filter((e) => (e.value === row.event || !usedEvents.has(e.value)) && inDomain(e.value)).map((e) => (
@@ -249,6 +260,7 @@ export default function EmailConfigurationPage() {
                         ))}
                       </SelectContent>
                     </Select>
+                    </div>
                   </TableCell>
                   <TableCell className="border-r align-top whitespace-nowrap">
                     <div className="flex flex-col gap-1">

@@ -5,6 +5,7 @@ import { ChangeRequestsService } from './change-requests.service';
 import { CrOptionsService } from './cr-options.service';
 import { CrNotifyService } from './cr-notify.service';
 import { logCrActivity } from './cr-activity';
+import { crTaskAssignees } from './cr-product';
 import { stagesFor } from './change-stage';
 import type {
   CustomerUatDefectDto, CustomerUatScenarioDto, ProviderUatDefectDto, ProviderUatScenarioDto, UatTimeDto,
@@ -53,16 +54,16 @@ export class CrUatService {
 
   /**
    * The provider's side (consultant remarks, defects, time) opens at
-   * Implementation and never closes — not even once the CR is closed (client
-   * request: consultants edit UAT at any point after Implementation).
+   * Implementation and stays open until the CR is closed (client request —
+   * once closed, nothing on a change request is edited).
    */
   private providerEditable(cr: Pick<CrState, 'stage' | 'billing'>) {
     const stages = stagesFor(cr.billing);
-    return stages.indexOf((cr.stage ?? 'Submission') as (typeof stages)[number]) >= stages.indexOf('Implementation');
+    return cr.stage !== 'Close' && stages.indexOf((cr.stage ?? 'Submission') as (typeof stages)[number]) >= stages.indexOf('Implementation');
   }
 
   private assertProviderEditable(cr: CrState) {
-    if (!this.providerEditable(cr)) throw new BadRequestException('UAT opens once the change reaches Implementation');
+    if (!this.providerEditable(cr)) throw new BadRequestException(cr.stage === 'Close' ? 'The change request is closed' : 'UAT opens once the change reaches Implementation');
   }
 
   private assertStarted(cr: CrState) {
@@ -330,6 +331,18 @@ export class CrUatService {
       if (dto.assigneeUserId) {
         const u = await this.prisma.user.findFirst({ where: { id: dto.assigneeUserId, clientId, customerCompanyId: null, isActive: true }, select: { id: true } });
         if (!u) throw new BadRequestException('Pick an active staff member as the assignee');
+        // The same people as the Implementation tasks (client request): the
+        // client's consultants for the CR's product, plus the functional agent.
+        // The defect's current assignee may stay.
+        if (dto.assigneeUserId !== row.assigneeUserId) {
+          const scope = await this.prisma.changeRequest.findUnique({
+            where: { id: crId }, select: { customerCompanyId: true, productId: true, moduleId: true, functionalAgentUserId: true },
+          });
+          const allowed = scope ? await crTaskAssignees(this.prisma, clientId, scope) : null;
+          if (allowed && !allowed.some((a) => a.id === dto.assigneeUserId)) {
+            throw new BadRequestException("Pick one of the client's consultants for this product as the assignee");
+          }
+        }
       }
       data.assigneeUserId = dto.assigneeUserId || null;
     }

@@ -108,16 +108,17 @@ export async function crAgentCandidates(
 }
 
 /**
- * Who may be given a CR task (client request): the client's own consultants for
- * the CR's product, every track — chosen as the functional agent's list is,
- * with the same fallback to the client's default consultants — plus the
- * functional agent. `null` for an older CR with no product: any staff member.
+ * Who may be given a CR task (client request): the client's own Functional
+ * consultants for the CR's product — the same list the functional agent is
+ * picked from, with the same fallback to the client's default Functional
+ * consultants — plus the functional agent. `null` for an older CR with no
+ * product: any staff member.
  */
 export async function crTaskAssignees(
   prisma: PrismaService, clientId: string,
   cr: { customerCompanyId: string | null; productId: string | null; moduleId: string | null; functionalAgentUserId: string | null },
 ) {
-  const list = await crAgentCandidates(prisma, clientId, cr, null);
+  const list = await crAgentCandidates(prisma, clientId, cr);
   if (!list) return null;
   if (cr.functionalAgentUserId && !list.some((u) => u.id === cr.functionalAgentUserId)) {
     const agent = await prisma.user.findFirst({

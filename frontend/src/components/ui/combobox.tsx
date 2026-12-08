@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 
@@ -37,6 +37,9 @@ export function Combobox({
   placement = 'auto',
   hintInline = false,
   className = '',
+  bare = false,
+  leading,
+  inputClassName = '',
 }: {
   value: string;
   options: ComboboxOption[];
@@ -53,6 +56,15 @@ export function Combobox({
   /** Put the hint straight after the label (`TCK-000227 - subject`) instead of at the row's far end. */
   hintInline?: boolean;
   className?: string;
+  /**
+   * Reads as the cell's plain value, not as a field: no border or fill, the
+   * chevron only on hover — for a value picked straight in a grid row.
+   */
+  bare?: boolean;
+  /** Shown before the selected value while closed (e.g. the assignee's avatar). */
+  leading?: ReactNode;
+  /** Extra classes on the box itself (e.g. a status's bold capitals). */
+  inputClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -102,7 +114,10 @@ export function Combobox({
   const pick = (v: string) => { onChange(v); close(); inputRef.current?.blur(); };
 
   return (
-    <div className={`relative ${className}`}>
+    <div className={`group relative ${className}`}>
+      {leading && !open && selected && (
+        <span className="pointer-events-none absolute top-1/2 left-1 z-10 -translate-y-1/2">{leading}</span>
+      )}
       <input
         ref={inputRef}
         // Closed, it reads as the current selection; open, it is the search box.
@@ -131,10 +146,12 @@ export function Combobox({
             if (open) { e.preventDefault(); close(); }
           }
         }}
-        className={`${size === 'sm' ? 'h-8' : 'h-9'} w-full truncate rounded-md border border-input bg-transparent px-3 py-1 pr-8 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50`}
+        className={bare
+          ? `${size === 'sm' ? 'h-8' : 'h-9'} w-full cursor-pointer truncate rounded-md border border-transparent bg-transparent py-1 pr-6 ${leading && !open && selected ? 'pl-8' : 'pl-1'} text-sm shadow-none outline-none transition-colors placeholder:text-muted-foreground hover:bg-muted/60 focus-visible:cursor-text focus-visible:border-input focus-visible:bg-background disabled:cursor-not-allowed disabled:opacity-50 ${inputClassName}`
+          : `${size === 'sm' ? 'h-8' : 'h-9'} w-full truncate rounded-md border border-input bg-transparent px-3 py-1 pr-8 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 ${inputClassName}`}
       />
       <ChevronDown
-        className={`pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`}
+        className={`pointer-events-none absolute top-1/2 ${bare ? 'right-1 opacity-0 group-hover:opacity-100' : 'right-3'} ${open ? 'opacity-100' : ''} size-4 -translate-y-1/2 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`}
       />
 
       {open && pos && createPortal(

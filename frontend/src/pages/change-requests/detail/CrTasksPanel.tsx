@@ -155,6 +155,12 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
       ? toast.error('Save the scheduled dates first (Save at the top of the stage) — the due date is checked against them')
       : err(e)),
   });
+  // The assignee is picked straight in the row too (client request).
+  const setAssignee = useMutation({
+    mutationFn: (v: { id: string; assigneeUserId: string | null }) => api.patch(`/api/change-requests/${cr.id}/tasks/${v.id}`, { assigneeUserId: v.assigneeUserId }),
+    onSuccess: () => { invalidate(); toast.success('Assignee updated'); },
+    onError: err,
+  });
   const setStatus = useMutation({
     mutationFn: (v: { id: string; status: string }) => api.patch(`/api/change-requests/${cr.id}/tasks/${v.id}`, { status: v.status }),
     onSuccess: invalidate,
@@ -239,8 +245,15 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                 <TableCell className={`w-full min-w-40 border-r ${t.status === 'CANCELLED' ? 'text-muted-foreground line-through' : 'text-foreground'} ${r.hasChildren ? 'font-semibold' : ''}`}>
                   <span className="block max-w-80 truncate" title={t.title}>{t.title}</span>
                 </TableCell>
-                <TableCell className="border-r whitespace-nowrap">
-                  {t.assigneeName ? (
+                <TableCell className="border-r whitespace-nowrap" {...stop}>
+                  {manager && !readOnly ? (
+                    <Combobox bare size="sm" className="w-44" value={t.assigneeUserId ?? ''} placeholder="Unassigned" maxRows={5}
+                      options={[{ value: '', label: 'Unassigned' }, ...staffOptions,
+                        ...(t.assigneeUserId && !staffOptions.some((o) => o.value === t.assigneeUserId) ? [{ value: t.assigneeUserId, label: t.assigneeName || 'Current assignee' }] : [])]}
+                      leading={t.assigneeName ? <span className="flex size-6 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">{initials(t.assigneeName)}</span> : undefined}
+                      disabled={setAssignee.isPending}
+                      onChange={(v) => { if (v !== (t.assigneeUserId ?? '')) setAssignee.mutate({ id: t.id, assigneeUserId: v || null }); }} />
+                  ) : t.assigneeName ? (
                     <span className="flex items-center gap-2" title={t.assigneeName}>
                       <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">{initials(t.assigneeName)}</span>
                       <span className="max-w-28 truncate text-foreground">{t.assigneeName}</span>

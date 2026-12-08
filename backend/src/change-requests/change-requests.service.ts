@@ -438,6 +438,7 @@ export class ChangeRequestsService {
 
   async update(id: string, dto: UpdateChangeRequestDto, clientId: string, actor: Actor) {
     const cr = await this.findOne(id, clientId);
+    this.assertNotClosed(cr);
     const has = (k: keyof UpdateChangeRequestDto) => dto[k] !== undefined;
 
     // Merge incoming dates over current values, then validate the ordering.
@@ -605,7 +606,23 @@ export class ChangeRequestsService {
     return updated;
   }
 
+  /** A closed CR is a record (client request): no stage, detail or task is edited. */
+  assertNotClosed(cr: { stage: string | null }) {
+    if (cr.stage === 'Close') throw new BadRequestException('This change request is closed — it can no longer be edited');
+  }
+
   // ---- Stage pipeline (sequential, no jumping) ----------------------------
+
+  /**
+   * A stage gate on one customer approval, saying exactly where it stands —
+   * Save shows this as what is still needed to move on (client request).
+   */
+  private assertApproved(a: { status: string } | null, what: string, notSent: string) {
+    if (a?.status === 'APPROVED') return;
+    if (a?.status === 'PENDING') throw new BadRequestException(`Waiting for the customer to approve the ${what}`);
+    if (a?.status === 'REJECTED') throw new BadRequestException(`The customer rejected the ${what} — send a new one`);
+    throw new BadRequestException(notSent);
+  }
 
   /** The newest request of one kind — its current state. */
   latestApproval(changeRequestId: string, kind: string) {
@@ -642,24 +659,19 @@ export class ChangeRequestsService {
       if (!cr.reviewedAt || !cr.billing) {
         throw new BadRequestException('Review the change first: choose Commercial or Free');
       }
-      if (cr.billing === 'COMMERCIAL' && (await this.latestApproval(id, 'CHARGE'))?.status !== 'APPROVED') {
-        throw new BadRequestException('The customer has not accepted the charge yet');
-      }
+      if (cr.billing === 'COMMERCIAL') this.assertApproved(await this.latestApproval(id, 'CHARGE'), 'charge', 'Send the charge to the customer to accept');
       if (!cr.functionalAgentUserId) {
         throw new BadRequestException('Pick the functional agent first');
       }
     }
-    if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning'
-      && (await this.latestApproval(id, 'FSD'))?.status !== 'APPROVED') {
-      throw new BadRequestException('The customer has not approved the functional specification yet');
+    if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning') {
+      this.assertApproved(await this.latestApproval(id, 'FSD'), 'FSD', 'Upload the FSD for the customer to approve');
     }
     // CAB Evaluation is where the money is settled, and it is the Admins' alone
     // (client request — hidden from every other member of staff).
     if (cr.stage === CAB_STAGE) {
       this.assertAdmin(actor, 'move a change on from this stage');
-      if (cr.billing === 'COMMERCIAL' && (await this.latestApproval(id, 'QUOTE'))?.status !== 'APPROVED') {
-        throw new BadRequestException('The customer has not approved the commercial amount yet');
-      }
+      if (cr.billing === 'COMMERCIAL') this.assertApproved(await this.latestApproval(id, 'QUOTE'), 'commercial amount', 'Send the commercial amount to the customer to approve');
     }
     // The work is the tasks: Implementation is done only once every task is
     // completed or cancelled.
@@ -670,6 +682,15 @@ export class ChangeRequestsService {
       if (open > 0) {
         throw new BadRequestException(`${open} task${open === 1 ? ' is' : 's are'} still open — complete or cancel ${open === 1 ? 'it' : 'them'} before leaving Implementation`);
       }
+    }
+    // A stage moves on when it is saved complete (client request — there is no
+    // Move button), so a stage whose work hasn't started must not pass: the
+    // Implementation needs its tasks, the Release its deployment date.
+    if (cr.stage === 'Implementation' && !(await this.prisma.changeRequestTask.count({ where: { changeRequestId: id } }))) {
+      throw new BadRequestException('Add the implementation tasks first');
+    }
+    if (cr.stage === 'Release' && !cr.deploymentDate) {
+      throw new BadRequestException('Enter the deployment date to complete the Release');
     }
     const updated = await this.prisma.changeRequest.update({
       where: { id }, data: { stage: targetStage, updatedBy: actor.id },

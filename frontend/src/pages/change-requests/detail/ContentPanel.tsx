@@ -63,7 +63,8 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
 
   return (
     <DetailsPanel
-      action={
+      // A closed CR is a record — its details are no longer edited (client request).
+      action={cr.stage === 'Close' ? undefined :
         <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
@@ -71,7 +72,7 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
     >
       {/* Full width now, so the long text sits side by side. The customer it is
           for is in the page header, beside the CR title. */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      <fieldset disabled={cr.stage === 'Close'} className="grid grid-cols-1 gap-3 disabled:opacity-70 md:grid-cols-2 xl:grid-cols-4">
         {/* Picked on the New CR form and fixed after it: it decides the CR
             limit and the functional-agent list (older CRs have none). */}
         {cr.productId && (
@@ -86,7 +87,7 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
         <Field label="Description" className="md:col-span-2"><Textarea rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
         <Field label="Reason for the change" className="md:col-span-2"><Textarea rows={3} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
         <Field label="Comments" className="md:col-span-2 xl:col-span-4"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
-      </div>
+      </fieldset>
     </DetailsPanel>
   );
 }

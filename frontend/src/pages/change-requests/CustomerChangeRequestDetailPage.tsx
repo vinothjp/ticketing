@@ -49,6 +49,13 @@ interface CR {
   crStartDate?: string | null;
   crEndDate?: string | null;
   estimatedHours?: string | number | null;
+  // The Release stage's record (client request — shown to the customer too).
+  deploymentPlan?: string | null;
+  goLiveChecklist?: string | null;
+  rollbackPlan?: string | null;
+  transportList?: string | null;
+  deploymentDate?: string | null;
+  supportWindow?: string | null;
   approvals?: CrApproval[];
   approvalStatus: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
   approvalReason?: string | null;
@@ -178,6 +185,20 @@ function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
                 <ReadField label="Estimated hours">{cr.estimatedHours != null ? String(Number(cr.estimatedHours)) : null}</ReadField>
               </div>
             )}
+            {stage === 'Release' && [cr.deploymentDate, cr.supportWindow, cr.deploymentPlan, cr.goLiveChecklist, cr.rollbackPlan, cr.transportList].some((v) => v?.trim?.() || v) && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <ReadField label="Deployment date">{cr.deploymentDate ? fmtDate(cr.deploymentDate) : null}</ReadField>
+                  <ReadField label="Support window">{cr.supportWindow?.trim()}</ReadField>
+                </div>
+                <ReadField label="Deployment plan">{cr.deploymentPlan?.trim()}</ReadField>
+                <ReadField label="Go-live checklist">{cr.goLiveChecklist?.trim()}</ReadField>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <ReadField label="Rollback plan">{cr.rollbackPlan?.trim()}</ReadField>
+                  <ReadField label="Transport list">{cr.transportList?.trim()}</ReadField>
+                </div>
+              </div>
+            )}
             <CustomerApprovals crId={cr.id} approvals={cr.approvals ?? []} kinds={kinds} fsdComments={cr.fsdComments} amount={cr.commercialAmount} />
             {/* Every time each approval was sent to them and what they decided —
                 one grid per approval, as on the provider's side (client request). */}
@@ -226,13 +247,14 @@ export default function CustomerChangeRequestDetailPage() {
   const b = badge(pendingNew ? 'PENDING' : cr.approvalStatus === 'NONE' && cr.billing ? (latestOf(cr.approvals ?? [], 'QUOTE')?.status === 'APPROVED' || cr.billing === 'FREE' ? 'APPROVED' : 'NONE') : cr.approvalStatus);
 
   return (
-    <div>
-      <Button variant="ghost" size="sm" className="mb-3 -ml-2" onClick={() => navigate('/my-change-requests')}>
-        <ArrowLeft className="size-4" /> Change Request
-      </Button>
-
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    // Sits closer under the work tabs than the shell's padding (client request).
+    <div className="-mt-4">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
+          {/* The way back sits beside the CR number (client request) — no row of its own. */}
+          <Button variant="ghost" size="icon" className="-ml-2 size-8" title="Back to Change Requests" aria-label="Back to Change Requests" onClick={() => navigate('/my-change-requests')}>
+            <ArrowLeft className="size-4" />
+          </Button>
           <span className="text-sm text-muted-foreground">{cr.crNumber}</span>
           <h1 className="text-xl font-bold text-foreground">{cr.title}</h1>
           <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${b.cls}`}>{b.label}</span>

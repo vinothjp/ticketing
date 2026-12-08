@@ -65,8 +65,16 @@ export default function UatPanel({
   const key = ['cr-uat', side, crId];
 
   const { data: uat } = useQuery<UatView>({ queryKey: key, queryFn: async () => (await api.get(base)).data });
+  // Who a defect can go to — the same people as the Implementation tasks
+  // (client request): the client's consultants for the CR's product, plus the
+  // functional agent; a CR with no product still offers every staff member.
   const { data: staff = [] } = useQuery<StaffUser[]>({
-    queryKey: ['users'], queryFn: async () => (await api.get('/api/users')).data, enabled: !customer && handler,
+    queryKey: ['change-requests', crId, 'task-assignees'],
+    queryFn: async () => {
+      const r = (await api.get(`/api/change-requests/${crId}/task-assignees`)).data as { scoped: boolean; users: StaffUser[] };
+      return r.scoped ? r.users : (await api.get('/api/users')).data;
+    },
+    enabled: !customer && handler,
   });
 
   const [scenarioEdit, setScenarioEdit] = useState<Scenario | 'new' | null>(null);
@@ -254,14 +262,17 @@ export default function UatPanel({
                   <TableCell className="border-r">{clip2(d.description)}</TableCell>
                   <TableCell className="border-r whitespace-nowrap" {...stop}>
                     {handler && mayEditDefect(d) ? (
-                      <Combobox size="sm" className="w-32" value={d.assigneeUserId ?? ''} options={staffOptions} placeholder="Unassigned" maxRows={5}
+                      <Combobox bare size="sm" className="w-44" value={d.assigneeUserId ?? ''} options={withCurrent(staffOptions, d)} placeholder="Unassigned" maxRows={5}
+                        leading={d.assigneeName ? <Initials name={d.assigneeName} /> : undefined}
                         disabled={quickDefect.isPending}
                         onChange={(v) => { if (v !== (d.assigneeUserId ?? '')) quickDefect.mutate({ id: d.id, body: { assigneeUserId: v || null } }); }} />
-                    ) : d.assigneeName || <span className="text-muted-foreground">Unassigned</span>}
+                    ) : d.assigneeName
+                      ? <span className="flex items-center gap-2"><Initials name={d.assigneeName} /><span className="max-w-28 truncate">{d.assigneeName}</span></span>
+                      : <span className="text-muted-foreground">Unassigned</span>}
                   </TableCell>
                   <TableCell className="border-r whitespace-nowrap" {...stop}>
                     {mayEditDefect(d) ? (
-                      <Combobox size="sm" className="w-32" value={d.status} options={statusChoices(d.status)} placeholder="Status" maxRows={5}
+                      <Combobox bare size="sm" className="w-36" inputClassName="text-xs font-bold uppercase" value={d.status} options={statusChoices(d.status)} placeholder="Status" maxRows={5}
                         disabled={quickDefect.isPending}
                         onChange={(v) => { if (v && v !== d.status) quickDefect.mutate({ id: d.id, body: { status: v } }); }} />
                     ) : <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-bold uppercase">{d.status}</span>}
@@ -421,7 +432,7 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
               <p className="text-sm text-muted-foreground">{d!.description}</p>
               {handler && (
                 <F label="Assignee">
-                  <Combobox value={f.assigneeUserId} options={staffOptions} onChange={(v) => set({ assigneeUserId: v })} placeholder="Unassigned" maxRows={5} className="w-full" />
+                  <Combobox value={f.assigneeUserId} options={row === 'new' ? staffOptions : withCurrent(staffOptions, row)} onChange={(v) => set({ assigneeUserId: v })} placeholder="Unassigned" maxRows={5} className="w-full" />
                 </F>
               )}
               <F label="Status"><OptionSelect listKey="defect_status" value={f.status} onChange={(v) => { if (v) set({ status: v }); }} placeholder="Select a status" /></F>
@@ -492,4 +503,17 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
       {children}
     </span>
   );
+}
+
+/** A defect's current assignee stays pickable even when outside today's list. */
+function withCurrent(options: { value: string; label: string }[], d: { assigneeUserId?: string | null; assigneeName?: string | null }) {
+  return d.assigneeUserId && !options.some((o) => o.value === d.assigneeUserId)
+    ? [...options, { value: d.assigneeUserId, label: d.assigneeName || 'Current assignee' }]
+    : options;
+}
+
+/** The assignee's initials in a dot — as the Implementation tasks grid shows them. */
+function Initials({ name }: { name: string }) {
+  const ini = name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  return <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground">{ini}</span>;
 }

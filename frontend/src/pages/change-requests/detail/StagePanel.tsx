@@ -23,10 +23,10 @@ import UatPanel from './UatPanel';
 const STAGE_HINTS: Record<string, string> = {
   Submission: 'An Admin reviews the change: Commercial or Free, and the functional agent. A commercial change waits for the customer to accept the charge; a free one goes straight to Implementation.',
   Planning: 'The functional agent sends the FSD for the customer’s approval. Once it is approved, Planning can be completed.',
-  'CAB Evaluation': 'Admins only: send the commercial amount for the customer’s approval; once they approve it, move the change to Implementation.',
-  Implementation: 'The work itself, as tasks — added by the functional agent or an Admin.',
+  'CAB Evaluation': 'Admins only: send the commercial amount for the customer’s approval; once they approve it, Save moves the change to Implementation.',
+  Implementation: 'The work itself, as tasks — added by the functional agent or an Admin. Save moves the change to UAT once every task is completed or cancelled.',
   UAT: 'Run by the customer: they kick it off, record the scenarios and raise defects, then close it. You add consultant remarks, assign the defects and log time. Release waits for their closure.',
-  Release: 'Record how and when the change was released to production.',
+  Release: 'Record how and when the change was released to production. Save moves the change to Review once the deployment date is entered.',
   Review: 'The customer writes their review of the change. Acknowledging it closes the change request.',
   Close: 'Reached when the customer’s review is acknowledged. The change request is closed.',
 };
@@ -99,22 +99,21 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   const current = stageIndexIn(STAGES, shownStage(cr.stage, hideCab));
   const idx = stageIndexIn(STAGES, stage);
   const relation = idx < current ? 'done' : idx === current ? 'current' : 'future';
-  // Where Move actually takes the change: the real next stage, CAB included.
+  // Where Save takes the change once the stage is complete: the real next stage, CAB included.
   const ALL = stagesFor(cr.billing);
   const nextStage = ALL[stageIndexIn(ALL, cr.stage) + 1];
   // Hidden from this viewer: the change has left Planning for CAB, where only
   // an Admin moves it on — Planning stays "current" for them, without Move.
   const waitingOnAdmin = hideCab && cr.stage === CAB_STAGE;
   // UAT and Release open from Implementation, whether or not the change has
-  // reached them yet, and are never locked again — not even once the CR is
-  // closed (client request: consultants edit them at any point after Implementation).
+  // reached them yet, and stay open until the CR is closed. A closed CR is a
+  // record: no stage is edited (client request; the server refuses it too).
   const implIdx = ALL.indexOf('Implementation');
-  const openFromImplementation = (stage === 'UAT' || stage === 'Release') && stageIndexIn(ALL, cr.stage) >= implIdx;
-  const readOnly = openFromImplementation ? false : (relation === 'future' || waitingOnAdmin);
+  const closed = cr.stage === 'Close';
+  const openFromImplementation = !closed && (stage === 'UAT' || stage === 'Release') && stageIndexIn(ALL, cr.stage) >= implIdx;
+  const readOnly = closed || (openFromImplementation ? false : (relation === 'future' || waitingOnAdmin));
   const canAdvance = relation === 'current' && !!nextStage && !waitingOnAdmin;
   const handlerHere = !!user && (user.roles.includes('Admin') || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id));
-  // From Planning a non-Admin hands over to the (hidden) CAB stage.
-  const moveLabel = hideCab && nextStage === CAB_STAGE ? 'Complete Planning' : `Move to ${nextStage}`;
 
   const buildPayload = () => {
     const payload: Record<string, unknown> = {};
@@ -130,26 +129,30 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['change-requests'] });
 
+  // There is no Move button (client request): Save stores the stage and, on the
+  // current stage, moves the change on as soon as the stage is complete. What
+  // still stands in the way is said, but is not an error — the save went in.
   const save = useMutation({
-    mutationFn: () => api.patch(`/api/change-requests/${cr.id}`, buildPayload()),
-    onSuccess: () => { invalidate(); toast.success('Stage saved'); },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save'),
-  });
-
-  const done = useMutation({
     mutationFn: async () => {
-      // Leaving Implementation needs every task finished — say that first, before
-      // saving the stage can trip over anything else (the server checks it too).
-      if (stage === 'Implementation') {
-        const tasks = (await api.get(`/api/change-requests/${cr.id}/tasks`)).data as { status: string }[];
-        const open = tasks.filter((t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS').length;
-        if (open) throw new Error(`${open} task${open === 1 ? ' is' : 's are'} still open — complete or cancel ${open === 1 ? 'it' : 'them'} before leaving Implementation`);
-      }
       await api.patch(`/api/change-requests/${cr.id}`, buildPayload());
-      await api.post(`/api/change-requests/${cr.id}/advance-stage`, { targetStage: nextStage });
+      if (!canAdvance) return { moved: false as const };
+      try {
+        await api.post(`/api/change-requests/${cr.id}/advance-stage`, { targetStage: nextStage });
+        return { moved: true as const };
+      } catch (e: any) {
+        if (e.response?.status >= 400 && e.response?.status < 500) return { moved: false as const, pending: e.response?.data?.message as string | undefined };
+        throw e;
+      }
     },
-    onSuccess: () => { invalidate(); toast.success(hideCab && nextStage === CAB_STAGE ? 'Planning completed' : `Completed ${stage} → ${nextStage}`); },
-    onError: (e: any) => toast.error(e.response?.data?.message || e.message || 'Could not complete the stage'),
+    onSuccess: (r) => {
+      invalidate();
+      if (r.moved) toast.success(hideCab && nextStage === CAB_STAGE ? 'Planning completed' : `${stage} completed — moved to ${nextStage}`);
+      // Not moved on: say only what still stands in the way — a green "saved"
+      // would read as "done" (client request).
+      else if ('pending' in r && r.pending) toast.warning(r.pending);
+      else toast.success('Stage saved');
+    },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save'),
   });
 
   // Review is the customer's (client request): its one action is Acknowledge,
@@ -162,7 +165,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   const atReview = stage === 'Review' && relation === 'current';
   const reviewWritten = !!cr.customerReview?.trim();
 
-  const busy = save.isPending || done.isPending || acknowledge.isPending;
+  const busy = save.isPending || acknowledge.isPending;
   const relationBadge = useMemo(() => {
     if (relation === 'done') return <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Completed</span>;
     if (relation === 'current') return <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground">Current stage</span>;
@@ -174,9 +177,9 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
 
   return (
     <div className="overflow-hidden rounded-xl border">
-      {/* The stage's one action sits in the header, beside its name: on the
-          current stage it saves and advances, and on a stage that cannot advance
-          (an earlier one, or Close) it just saves. */}
+      {/* The stage's one action is Save, in the header (client request — no Move
+          button): on the current stage it also moves the change on once the
+          stage is complete. */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-sm font-semibold text-foreground" title={stage}>{stage}</span>
@@ -185,26 +188,20 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
         </div>
         {/* Review and Close carry nothing of the provider's to save: Review's one
             action, Acknowledge, sits under the customer's review (client request). */}
-        {/* The current stage saves without moving on too — its schedule, notes
-            and fields can be stored before the stage is finished. */}
-        {!readOnly && stage !== 'Review' && stage !== 'Close' && (canAdvance ? (
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => save.mutate()}>Save</Button>
-            <Button size="sm" disabled={busy} title={hideCab && nextStage === CAB_STAGE ? 'Save this stage and complete it' : `Save this stage and move the change to ${nextStage}`} onClick={() => done.mutate()}>
-              <Check className="mr-1 h-3.5 w-3.5" />{moveLabel}
-            </Button>
-          </div>
-        ) : (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => save.mutate()}>Save</Button>
-        ))}
+        {!readOnly && stage !== 'Review' && stage !== 'Close' && (
+          <Button size="sm" variant={canAdvance ? 'default' : 'outline'} disabled={busy} onClick={() => save.mutate()}
+            title={canAdvance ? 'Save this stage — once its work is complete, the change moves on' : undefined}>
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        )}
       </div>
       <div className="space-y-4 p-4">
         {waitingOnAdmin && stage === 'Planning' && (
           <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-            Planning is complete. An Admin will move the change to Implementation.
+            Planning is complete. An Admin will take the change on to Implementation.
           </p>
         )}
-        {readOnly && !(waitingOnAdmin && stage === 'Planning') && (
+        {readOnly && !closed && !(waitingOnAdmin && stage === 'Planning') && (
           <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
             This stage becomes active once the previous stage is completed. You can view it, but not edit or complete it yet.
           </p>

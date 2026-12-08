@@ -88,12 +88,13 @@ export default function ChangeRequestDetailPage() {
   };
 
   return (
-    <div>
-      <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/change-requests"><ArrowLeft className="size-4" /> Change Request</Link>
-      </Button>
-
-      <div className="mb-6 flex flex-wrap items-center gap-3">
+    // Sits closer under the work tabs than the shell's padding (client request).
+    <div className="-mt-4">
+      {/* The way back sits beside the CR number (client request) — no row of its own. */}
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Button variant="ghost" size="icon" asChild className="-ml-2 size-8" title="Back to Change Requests">
+          <Link to="/change-requests" aria-label="Back to Change Requests"><ArrowLeft className="size-4" /></Link>
+        </Button>
         <span className="text-sm text-muted-foreground">{cr.crNumber}</span>
         <h1 className="text-xl font-bold text-foreground">{cr.title}</h1>
         <Badge variant={crStatusVariant(cr.status)}>{cr.status}</Badge>
@@ -126,7 +127,7 @@ export default function ChangeRequestDetailPage() {
       )}
 
       {/* Kept mounted while closed, so typing in it survives a toggle. */}
-      <div hidden={!detailsOpen} className="mb-6">
+      <div hidden={!detailsOpen} className="mb-4">
         {handler ? <ContentPanel cr={cr} /> : (
           <DetailsPanel>
             <CrDetailsView cr={cr} extra={[{ label: 'Functional agent', value: cr.functionalAgentName }]} />

@@ -18,6 +18,8 @@ export const CR_EMAIL_FIELDS: EmailFieldDef[] = [
   { key: 'functionalAgent', label: 'Functional agent' },
   // Shown to the customer and Admins only, whatever the template says.
   { key: 'amount', label: 'Commercial amount' },
+  // Sent with the amount (client request); money, so the same audience.
+  { key: 'deliveryDate', label: 'Agreed delivery date' },
   { key: 'product', label: 'Product' },
   { key: 'module', label: 'Module' },
 ];

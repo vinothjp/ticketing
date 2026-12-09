@@ -142,8 +142,9 @@ export async function changeRequestDraft(
     // The ticket's product rides along, so the CR counts against it (client request).
     productId: product ? t.productId : null,
     productName: product?.name ?? null,
-    moduleId: module ? t.moduleId : null,
-    moduleName: module?.name ?? null,
+    // A CR records no module (client request).
+    moduleId: null,
+    moduleName: null,
     priority: crPriority?.value ?? null,
     ...columns,
     requestedBy: t.requestorName?.trim() || null,

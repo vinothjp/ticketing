@@ -34,22 +34,22 @@ export const crOptionsQuery = (listKey: string, customer = false) => ({
 // backend change-stage.ts). Gating depends on the order: a stage must be
 // completed before the next; no stage-jumping.
 export const CHANGE_STAGES = [
-  'Submission', 'Planning', 'CAB Evaluation', 'Implementation',
+  'Submission', 'Planning', 'Commercial', 'Implementation',
   'UAT', 'Release', 'Review', 'Close',
 ] as const;
 export type ChangeStage = (typeof CHANGE_STAGES)[number];
-export const CAB_STAGE: ChangeStage = 'CAB Evaluation';
+export const CAB_STAGE: ChangeStage = 'Commercial';
 export const CAB_TYPES = ['Major', 'Minor', 'Standard'];
 export const stageIndex = (stage?: string | null) =>
   CHANGE_STAGES.indexOf((stage ?? 'Submission') as ChangeStage);
 
 /**
- * A Free change skips Planning and CAB Evaluation (mirror of the backend's
+ * A Free change skips Planning and Commercial (mirror of the backend's
  * `stagesFor`); a Commercial one, or one never reviewed, runs every stage.
  */
 export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
 /**
- * `hideCab`: CAB Evaluation is where the commercial amount is settled, and it
+ * `hideCab`: Commercial is where the commercial amount is settled, and it
  * is hidden entirely from everyone on the provider's side but Admins (client
  * request) — their pipeline reads Submission › Planning › Implementation › …
  */
@@ -69,6 +69,8 @@ export interface CrApproval {
   kind: 'CHARGE' | 'FSD' | 'QUOTE';
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
   amount?: string | number | null;
+  /** QUOTE: the agreed delivery date sent with the amount. */
+  deliveryDate?: string | null;
   /** The provider's comment sent with it. */
   requestComment?: string | null;
   /** The customer's comment on their decision (approve or reject). */
@@ -158,7 +160,7 @@ export interface ChangeRequestSummary {
  *  - COMPLETED: status Completed, or it has reached the final Close stage.
  *  - OPEN: everything else.
  *  - AWAITING (a subset of OPEN): waiting on the customer's approval, or sitting
- *    at CAB Evaluation with a CAB decision still to make.
+ *    at Commercial with a CAB decision still to make.
  * Total = Open + Completed + Rejected / Cancelled.
  */
 export type CrBucket = 'OPEN' | 'AWAITING' | 'COMPLETED' | 'REJECTED';
@@ -181,7 +183,7 @@ export function crBuckets(c: ChangeRequestSummary): CrBucket[] {
   if (c.status === 'Rejected' || c.status === 'Cancelled'
     || c.approvalStatus === 'REJECTED' || c.cabApprovalStatus === 'REJECTED') return ['REJECTED'];
   if (c.status === 'Completed' || c.stage === 'Close') return ['COMPLETED'];
-  // CAB Evaluation is where the customer approves the amount — a change sitting
+  // Commercial is where the customer approves the amount — a change sitting
   // there is waiting on them (the internal CAB decision is gone, client request).
   const awaitingCab = c.stage === CAB_STAGE;
   return c.approvalStatus === 'PENDING' || awaitingCab ? ['OPEN', 'AWAITING'] : ['OPEN'];
@@ -205,6 +207,7 @@ export interface ChangeRequest extends ChangeRequestSummary {
   reviewedAt?: string | null;
   fsdComments?: string | null;
   commercialAmount?: string | number | null;
+  agreedDeliveryDate?: string | null;
   approvalStatus?: string | null;
   approvalReason?: string | null;
   description?: string | null;

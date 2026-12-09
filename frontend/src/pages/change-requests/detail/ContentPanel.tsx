@@ -5,7 +5,7 @@ import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { OptionSelect } from '../OptionSelect';
+import PicklistSelect from '@/components/PicklistSelect';
 import type { ChangeRequest } from '../changeRequestMeta';
 import { DetailsPanel, Field } from './section';
 
@@ -16,11 +16,8 @@ const seed = (cr: ChangeRequest) => ({
   changeSource: cr.changeSource === 'INTERNAL' ? 'INTERNAL' : 'CUSTOMER',
   title: cr.title ?? '',
   description: cr.description ?? '',
-  reasonForCr: cr.reasonForCr ?? '',
   customerCompanyId: cr.customerCompanyId ?? '',
   customer: cr.customer ?? '',
-  changeGroup: cr.changeGroup ?? '',
-  changeType: cr.changeType ?? '',
   crCategory: cr.crCategory ?? '',
   subCategory: cr.subCategory ?? '',
   priority: cr.priority ?? '',
@@ -46,10 +43,7 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
       changeSource: form.changeSource,
       title: form.title,
       description: form.description,
-      reasonForCr: form.reasonForCr,
       ...(internal ? {} : { customerCompanyId: form.customerCompanyId || null, customer: form.customer }),
-      changeGroup: form.changeGroup,
-      changeType: form.changeType,
       crCategory: form.crCategory,
       subCategory: form.subCategory,
       priority: form.priority,
@@ -73,19 +67,12 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
       {/* Full width now, so the long text sits side by side. The customer it is
           for is in the page header, beside the CR title. */}
       <fieldset disabled={cr.stage === 'Close'} className="grid grid-cols-1 gap-3 disabled:opacity-70 md:grid-cols-2 xl:grid-cols-4">
-        {/* Picked on the New CR form and fixed after it: it decides the CR
-            limit and the functional-agent list (older CRs have none). */}
-        {cr.productId && (
-          <>
-            <Field label="Product"><p className="flex h-9 items-center text-sm">{cr.productName || '—'}</p></Field>
-            <Field label="Module"><p className="flex h-9 items-center text-sm">{cr.moduleName || '—'}</p></Field>
-          </>
-        )}
-        <Field label="Title" className={cr.productId ? 'md:col-span-2 xl:col-start-1' : 'md:col-span-2'}><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-        <Field label="Change Group"><OptionSelect listKey="change_group" value={form.changeGroup} onChange={(v) => set({ changeGroup: v })} /></Field>
-        <Field label="Change Type"><OptionSelect listKey="change_type" value={form.changeType} onChange={(v) => set({ changeType: v })} placeholder="Select a change type" /></Field>
+        {/* Product is picked on the New CR form and fixed after it; a CR records
+            no module — Priority sits beside the Product (client request). */}
+        {cr.productId && <Field label="Product"><p className="flex h-9 items-center text-sm">{cr.productName || '—'}</p></Field>}
+        <Field label="Priority"><PicklistSelect listKey="priority" value={form.priority} onChange={(v) => set({ priority: v })} placeholder="Select a priority" /></Field>
+        <Field label="Title" className="md:col-span-2 xl:col-start-1"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
         <Field label="Description" className="md:col-span-2"><Textarea rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
-        <Field label="Reason for the change" className="md:col-span-2"><Textarea rows={3} value={form.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} /></Field>
         <Field label="Comments" className="md:col-span-2 xl:col-span-4"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
       </fieldset>
     </DetailsPanel>

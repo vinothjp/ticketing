@@ -186,6 +186,19 @@ export class ChangeRequestsController {
     return this.uat.view(id);
   }
 
+  // Scenarios are written by the Admin / functional agent at Implementation (client request).
+  @Post(':id/uat/scenarios')
+  async uatAddScenario(@Param('id') id: string, @Body() dto: ProviderUatScenarioDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.uat.addScenarioAsProvider(id, dto, req.user.clientId, req.user);
+  }
+
+  @Delete(':id/uat/scenarios/:scenarioId')
+  async uatDeleteScenario(@Param('id') id: string, @Param('scenarioId') sid: string, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.uat.removeScenarioAsProvider(id, sid, req.user.clientId, req.user);
+  }
+
   @Patch(':id/uat/scenarios/:scenarioId')
   async uatScenario(@Param('id') id: string, @Param('scenarioId') sid: string, @Body() dto: ProviderUatScenarioDto, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);

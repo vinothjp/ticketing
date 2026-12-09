@@ -43,7 +43,7 @@ export function ChangeRequestsView({ list, pal }: { list: ChangeRequestSummary[]
   const [expanded, setExpanded] = useState(false);
   const total = list.length;
   const open = list.filter((c) => !settled(c) && !dropped(c));
-  const atCab = open.filter((c) => c.stage === 'CAB Evaluation').length;
+  const atCab = open.filter((c) => c.stage === 'Commercial').length;
   const done = list.filter(settled).length;
   const rejected = list.filter(dropped).length;
   const emergency = list.filter((c) => (c.changeType ?? '').toLowerCase() === 'emergency').length;
@@ -63,7 +63,7 @@ export function ChangeRequestsView({ list, pal }: { list: ChangeRequestSummary[]
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         <KpiCard to="/change-requests" icon={<FileStack />} label="Total Changes" value={n(total)} delta={<Delta value={null} />} tone={pal.tones.blue} valueFirst={pal.valueFirst} />
-        <KpiCard to="/change-requests" icon={<GitPullRequestArrow />} label="In Progress" value={n(open.length)} delta={<Sub>{atCab} awaiting CAB</Sub>} tone={pal.tones.orange} valueFirst={pal.valueFirst} />
+        <KpiCard to="/change-requests" icon={<GitPullRequestArrow />} label="In Progress" value={n(open.length)} delta={<Sub>{atCab} at Commercial</Sub>} tone={pal.tones.orange} valueFirst={pal.valueFirst} />
         <KpiCard to="/change-requests" icon={<CheckCircle2 />} label="Completed" value={n(done)} delta={<Sub>{total ? Math.round((done / total) * 100) : 0}% of raised</Sub>} tone={pal.tones.green} valueFirst={pal.valueFirst} />
         <KpiCard to="/change-requests" icon={<AlertTriangle />} label="Emergency" value={n(emergency)} delta={<Sub>CAB exempt</Sub>} tone={pal.tones.purple} valueFirst={pal.valueFirst} />
         <KpiCard to="/change-requests" icon={<XCircle />} label="Rejected / Cancelled" value={n(rejected)} delta={<Sub>this period</Sub>} tone={pal.tones.red} valueFirst={pal.valueFirst} />

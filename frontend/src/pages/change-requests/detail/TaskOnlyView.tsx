@@ -9,7 +9,7 @@ import CrHistory from './CrHistory';
  * defect assignee. Only an Admin and the functional agent handle a CR, so this
  * is read-only — where the change is, the tasks (where the assignee moves their
  * own task's status), UAT and the audit history, from which the server keeps
- * every charge / amount entry (client request). CAB Evaluation is hidden from
+ * every charge / amount entry (client request). Commercial is hidden from
  * them. The details open from the page header. No chat, no Save or Move.
  */
 export default function TaskOnlyView({ cr, userId }: { cr: ChangeRequest; userId?: string }) {

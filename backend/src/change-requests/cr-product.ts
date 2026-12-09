@@ -44,24 +44,22 @@ export async function crProductsFor(prisma: PrismaService, clientId: string, cus
 }
 
 /**
- * Checks a product (and module) picked on a New CR form against what the client
+ * Checks a product picked on a New CR form against what the client
  * may raise one on, and returns the names to store beside the ids.
  */
 export async function resolveCrProduct(
-  prisma: PrismaService, clientId: string, customerCompanyId: string, productId: string, moduleId?: string | null,
+  prisma: PrismaService, clientId: string, customerCompanyId: string, productId: string,
 ) {
   const product = (await crProductsFor(prisma, clientId, customerCompanyId)).find((p) => p.id === productId);
   if (!product) throw new BadRequestException("Pick one of the client's products that has CRs applicable");
-  const module = moduleId ? product.modules.find((m) => m.id === moduleId) : null;
-  if (moduleId && !module) throw new BadRequestException('Pick a module of that product');
-  return { productId: product.id, productName: product.name, moduleId: module?.id ?? null, moduleName: module?.name ?? null };
+  // A CR records no module (client request).
+  return { productId: product.id, productName: product.name, moduleId: null, moduleName: null };
 }
 
 /**
  * Who may be a CR's functional agent: the client's own Functional consultants
- * for its product — that module's row (or every module's, when none was picked)
- * for a product assigned per module — modules switched off for the client left
- * out — the whole-product row otherwise. With
+ * for its product — every live module's rows for a product assigned per module
+ * (a CR records no module), the whole-product row otherwise. With
  * nobody there, the client's default Functional consultants. Primary first;
  * active staff only.
  */
@@ -76,9 +74,10 @@ export async function crAgentCandidates(
   const perModule = product?.consultantMode === 'MODULES';
   const base = { clientId, customerCompanyId: cr.customerCompanyId, ...(track ? { track } : {}) };
   const order = [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }];
-  // No module picked: every module's consultants, less the modules switched off
-  // for this client (a person also on a live module stays, through that row).
-  const off = perModule && !cr.moduleId
+  // A CR records no module (client request): every module's consultants, less
+  // the modules switched off for this client (a person also on a live module
+  // stays, through that row) — even on an older CR that still carries one.
+  const off = perModule
     ? (await prisma.customerCompanyProduct.findFirst({
       where: { customerCompanyId: cr.customerCompanyId, productId: cr.productId },
       select: { inactiveModuleIds: true },
@@ -87,7 +86,7 @@ export async function crAgentCandidates(
   let rows = await prisma.customerConsultant.findMany({
     where: {
       ...base, productId: cr.productId,
-      moduleId: perModule ? (cr.moduleId ?? { not: null, notIn: off }) : null,
+      moduleId: perModule ? { not: null, notIn: off } : null,
     },
     orderBy: order,
     select: { userId: true },

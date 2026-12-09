@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Banknote, CircleDot, FileText, MessageSquare, MessageSquareReply, Paperclip, UserRound,
+  Banknote, CalendarDays, CircleDot, FileText, MessageSquare, MessageSquareReply, Paperclip, UserRound,
   type LucideIcon,
 } from 'lucide-react';
 import api from '../../../lib/api';
@@ -15,6 +15,7 @@ interface ApprovalRow {
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
   files?: { fileName?: string | null; filePath?: string | null; url?: string | null }[] | null;
   amount?: string | number | null;
+  deliveryDate?: string | null;
   requestComment?: string | null;
   reason?: string | null;
   sentByName?: string | null;
@@ -46,7 +47,7 @@ const TITLE: Record<ApprovalKind, string> = {
  * the same grids on their own CR screen.
  */
 export default function ApprovalHistoryGrid({ crId, kind, side = 'provider' }: { crId: string; kind: ApprovalKind; side?: 'provider' | 'customer' }) {
-  const { fmtDateTime, currency } = useDateFormat();
+  const { fmtDate, fmtDateTime, currency } = useDateFormat();
   const customer = side === 'customer';
   const { data: rows = [] } = useQuery<ApprovalRow[]>({
     queryKey: customer ? ['my-change-requests', crId, 'approval-history', kind] : ['cr-approval-history', crId, kind],
@@ -69,6 +70,7 @@ export default function ApprovalHistoryGrid({ crId, kind, side = 'provider' }: {
               <TableHead className="w-px border-r"><span className="text-xs font-semibold text-muted-foreground">#</span></TableHead>
               {kind === 'FSD' && <TableHead className="border-r"><HeadLabel icon={FileText}>FSD document</HeadLabel></TableHead>}
               {kind === 'QUOTE' && <TableHead className="border-r"><HeadLabel icon={Banknote}>Amount</HeadLabel></TableHead>}
+              {kind === 'QUOTE' && <TableHead className="border-r"><HeadLabel icon={CalendarDays}>Agreed delivery date</HeadLabel></TableHead>}
               <TableHead className="border-r"><HeadLabel icon={UserRound}>Sent</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={MessageSquare}>Provider's comment</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={CircleDot}>Decision</HeadLabel></TableHead>
@@ -94,6 +96,7 @@ export default function ApprovalHistoryGrid({ crId, kind, side = 'provider' }: {
                     )}
                   </TableCell>}
                   {kind === 'QUOTE' && <TableCell className="whitespace-nowrap border-r font-semibold">{r.amount != null ? formatMoney(Number(r.amount), currency) : '—'}</TableCell>}
+                  {kind === 'QUOTE' && <TableCell className="whitespace-nowrap border-r">{r.deliveryDate ? fmtDate(r.deliveryDate) : '—'}</TableCell>}
                   {/* Who and when in one cell, two lines — so the grid needs no sideways scroll. */}
                   <TableCell className="whitespace-nowrap border-r">
                     <div>{r.sentByName || '—'}</div>

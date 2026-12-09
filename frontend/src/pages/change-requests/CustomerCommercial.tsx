@@ -24,7 +24,7 @@ export function CustomerApprovals({
 }: { crId: string; approvals: CrApproval[]; kinds: string[]; fsdComments?: string | null; amount?: string | number | null }) {
   const approvals = all.filter((a) => kinds.includes(a.kind));
   const qc = useQueryClient();
-  const { currency } = useDateFormat();
+  const { currency, fmtDate } = useDateFormat();
   // One optional comment box per pending request, sent with either decision.
   const [comments, setComments] = useState<Record<string, string>>({});
   const pending = approvals.filter((a) => a.status === 'PENDING');
@@ -49,7 +49,7 @@ export function CustomerApprovals({
             <p className="mt-1 text-sm text-muted-foreground">
               {a.kind === 'CHARGE' && 'This change is chargeable. Accept so that the functional specification can be prepared; the amount follows for your approval.'}
               {a.kind === 'FSD' && 'Review the functional specification — its file is in the latest row of the FSD history below — and approve it.'}
-              {a.kind === 'QUOTE' && <>Commercial amount: <span className="font-semibold text-foreground">{formatMoney(Number(a.amount ?? amount), currency)}</span>. Work starts once you approve it.</>}
+              {a.kind === 'QUOTE' && <>Commercial amount: <span className="font-semibold text-foreground">{formatMoney(Number(a.amount ?? amount), currency)}</span>{a.deliveryDate && <>, delivered by <span className="font-semibold text-foreground">{fmtDate(a.deliveryDate)}</span></>}. Work starts once you approve it.</>}
             </p>
             {/* Older FSD requests kept their comment on the CR itself. */}
             {(a.requestComment?.trim() || (a.kind === 'FSD' && fsdComments)) && (

@@ -23,7 +23,7 @@ const KIND_LABEL: Record<ApprovalKind, string> = {
  *   Submission — an Admin reviews it: Commercial or Free, and the functional
  *     agent. Commercial asks the customer to accept the charge.
  *   Planning — the functional agent sends the FSD for the customer's approval.
- *   CAB Evaluation — an Admin sends the commercial amount for approval.
+ *   Commercial — an Admin sends the commercial amount for approval.
  * Money is the Admins' and the customer's only: a non-Admin never reads the
  * charge or amount approvals, and money notices skip them (`money` on fire()).
  * Plus the CR's chat and its implementation tasks. Every notice goes through
@@ -113,7 +113,10 @@ export class CrFlowService {
     // Back to Commercial: whoever was named under Free waits for the charge too.
     const clearAgent = billingChanged && dto.billing === 'COMMERCIAL' && !!cr.functionalAgentUserId;
     const firstReview = !cr.reviewedAt;
-    if (!billingChanged && !agentChanged && !firstReview && !reask) return this.crs.findOne(id, clientId, actor);
+    if (!billingChanged && !agentChanged && !firstReview && !reask) {
+      await this.leaveSubmission(id, clientId, actor);
+      return this.crs.findOne(id, clientId, actor);
+    }
 
     const comment = dto.comment?.trim() || null;
     await this.prisma.$transaction(async (tx) => {
@@ -158,7 +161,10 @@ export class CrFlowService {
         });
       }
     }
-    if (!agent || !agentChanged) return this.crs.findOne(id, clientId, actor);
+    if (!agent || !agentChanged) {
+      await this.leaveSubmission(id, clientId, actor);
+      return this.crs.findOne(id, clientId, actor);
+    }
     const agentName = agent.name?.trim() || agent.username;
     await logCrActivity(this.prisma, {
       clientId, changeRequestId: id, actorUserId: actor.id, type: 'AGENT_ASSIGNED',
@@ -169,7 +175,20 @@ export class CrFlowService {
       bellTitle: 'Change request assigned to you',
       vars: { agentName },
     });
+    await this.leaveSubmission(id, clientId, actor);
     return this.crs.findOne(id, clientId, actor);
+  }
+
+  /**
+   * Submission ends with the review (client request — no Save to press): once
+   * the functional agent is named on a free change, or on a commercial one
+   * whose charge the customer accepted, the change moves straight on.
+   */
+  private async leaveSubmission(id: string, clientId: string, actor: Actor) {
+    const cr = await this.crs.findOne(id, clientId);
+    if ((cr.stage ?? 'Submission') !== 'Submission' || !cr.billing || !cr.functionalAgentUserId) return;
+    if (cr.billing === 'COMMERCIAL' && (await this.crs.latestApproval(id, 'CHARGE'))?.status !== 'APPROVED') return;
+    await this.crs.advanceStage(id, cr.billing === 'FREE' ? 'Implementation' : 'Planning', clientId, actor);
   }
 
   // ---- Approvals asked of the customer -------------------------------------
@@ -197,7 +216,7 @@ export class CrFlowService {
       where: { changeRequestId: id, kind, status: { not: 'WITHDRAWN' } },
       orderBy: { requestedAt: 'asc' },
       select: {
-        id: true, status: true, files: true, amount: true, requestComment: true, reason: true,
+        id: true, status: true, files: true, amount: true, deliveryDate: true, requestComment: true, reason: true,
         requestedById: true, requestedAt: true, decidedByName: true, decidedAt: true,
       },
     });
@@ -245,12 +264,12 @@ export class CrFlowService {
     return this.listApprovals(id, actor);
   }
 
-  async sendQuote(id: string, dto: { amount: number; comment?: string }, clientId: string, actor: Actor) {
+  async sendQuote(id: string, dto: { amount: number; deliveryDate: string; comment?: string }, clientId: string, actor: Actor) {
     this.crs.assertAdmin(actor, 'enter the commercial amount');
     const cr = await this.crs.findOne(id, clientId);
-    // The amount is asked at CAB Evaluation (client request), after the FSD.
+    // The amount is asked at Commercial (client request), after the FSD.
     if (cr.billing !== 'COMMERCIAL' || cr.stage !== CAB_STAGE) {
-      throw new BadRequestException('The commercial amount is sent at the CAB Evaluation stage of a commercial change');
+      throw new BadRequestException('The commercial amount is sent at the Commercial stage of a commercial change');
     }
     if ((await this.crs.latestApproval(id, 'FSD'))?.status !== 'APPROVED') {
       throw new BadRequestException('The customer must approve the functional specification first');
@@ -258,9 +277,15 @@ export class CrFlowService {
     await this.assertCanAsk(id, 'QUOTE');
     const amount = new Prisma.Decimal(dto.amount.toFixed(2));
     const comment = dto.comment?.trim() || null;
+    // The agreed delivery date goes with the amount (client request) — never in the past.
+    const deliveryDate = new Date(dto.deliveryDate);
+    if (Number.isNaN(deliveryDate.getTime())) throw new BadRequestException('Enter the agreed delivery date');
+    if (dto.deliveryDate.slice(0, 10) < new Date().toISOString().slice(0, 10)) {
+      throw new BadRequestException('The agreed delivery date cannot be in the past');
+    }
     await this.prisma.$transaction([
-      this.prisma.changeRequest.update({ where: { id }, data: { commercialAmount: amount, updatedBy: actor.id } }),
-      this.prisma.changeRequestApproval.create({ data: { clientId, changeRequestId: id, kind: 'QUOTE', amount, requestedById: actor.id, requestComment: comment } }),
+      this.prisma.changeRequest.update({ where: { id }, data: { commercialAmount: amount, agreedDeliveryDate: deliveryDate, updatedBy: actor.id } }),
+      this.prisma.changeRequestApproval.create({ data: { clientId, changeRequestId: id, kind: 'QUOTE', amount, deliveryDate, requestedById: actor.id, requestComment: comment } }),
     ]);
     await logCrActivity(this.prisma, {
       clientId, changeRequestId: id, actorUserId: actor.id, type: 'QUOTE_SENT', summary: 'Commercial amount sent for approval',
@@ -313,12 +338,16 @@ export class CrFlowService {
         vars: { reason },
       });
     } else if (kind === 'FSD') {
+      // The FSD approved ends Planning: the change moves on by itself (client request).
+      await this.crs.autoAdvance(id, actor.clientId, 'Planning', CAB_STAGE, actor.id, 'FSD approved by the customer');
       this.notify.fire(actor.clientId, 'CR_FSD_APPROVED', id, {
         actorId: actor.id,
         bellTitle: 'Customer approved the functional specification',
         vars: { reason },
       });
     } else {
+      // The amount approved ends Commercial: on to Implementation by itself (client request).
+      await this.crs.autoAdvance(id, actor.clientId, CAB_STAGE, 'Implementation', actor.id, 'approved by the customer');
       this.notify.fire(actor.clientId, 'CR_QUOTE_APPROVED', id, {
         actorId: actor.id,
         money: true,

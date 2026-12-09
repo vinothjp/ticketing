@@ -57,7 +57,7 @@ export default function StagePipeline({
   onSelect: (stage: string) => void;
   /** The read-only workflow diagram shows internal steps — off for customers. */
   showWorkflow?: boolean;
-  /** Non-Admin staff: CAB Evaluation is left out, and a CR sitting there reads as Planning. */
+  /** Non-Admin staff: Commercial is left out, and a CR sitting there reads as Planning. */
   hideCab?: boolean;
 }) {
   // A Free change shows only its six stages.

@@ -48,7 +48,7 @@ export default function ChangeRequestDetailPage() {
   });
 
   // Open the current stage by default, and follow it when the stage advances.
-  // CAB Evaluation is hidden from everyone but Admins (client request).
+  // Commercial is hidden from everyone but Admins (client request).
   const hideCab = hidesCab(user?.roles);
   const crStage = cr?.stage ? shownStage(cr.stage, hideCab) : undefined;
   useEffect(() => { if (crStage) setSelectedStage(crStage); }, [crStage]);

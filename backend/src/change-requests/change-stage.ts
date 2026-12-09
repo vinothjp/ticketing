@@ -4,7 +4,7 @@
 export const CHANGE_STAGES = [
   'Submission',
   'Planning',
-  'CAB Evaluation',
+  'Commercial',
   'Implementation',
   'UAT',
   'Release',
@@ -16,14 +16,14 @@ export type ChangeStage = (typeof CHANGE_STAGES)[number];
 
 // The stage at which CAB sign-off is evaluated, and the change types that require it.
 // Emergency changes are exempt from CAB approval.
-export const CAB_STAGE: ChangeStage = 'CAB Evaluation';
+export const CAB_STAGE: ChangeStage = 'Commercial';
 export const CAB_TYPES = ['Major', 'Minor', 'Standard'];
 
 export const stageIndex = (stage?: string | null): number =>
   CHANGE_STAGES.indexOf((stage ?? 'Submission') as ChangeStage);
 
 /**
- * A Free change skips Planning and CAB Evaluation (client request): reviewed at
+ * A Free change skips Planning and Commercial (client request): reviewed at
  * Submission, it goes straight to Implementation. A Commercial change — and an
  * older one never reviewed (`billing` null) — runs every stage.
  */

@@ -21,11 +21,11 @@ import UatPanel from './UatPanel';
 // What each stage is for — shown on hover of the ⓘ beside the stage's name,
 // never as a line in the panel (client request).
 const STAGE_HINTS: Record<string, string> = {
-  Submission: 'An Admin reviews the change: Commercial or Free, and the functional agent. A commercial change waits for the customer to accept the charge; a free one goes straight to Implementation.',
-  Planning: 'The functional agent sends the FSD for the customer’s approval. Once it is approved, Planning can be completed.',
-  'CAB Evaluation': 'Admins only: send the commercial amount for the customer’s approval; once they approve it, Save moves the change to Implementation.',
-  Implementation: 'The work itself, as tasks — added by the functional agent or an Admin. Save moves the change to UAT once every task is completed or cancelled.',
-  UAT: 'Run by the customer: they kick it off, record the scenarios and raise defects, then close it. You add consultant remarks, assign the defects and log time. Release waits for their closure.',
+  Submission: 'An Admin reviews the change: Commercial or Free, then the functional agent — a commercial change once the customer accepts the charge. Confirming the agent moves the change on (Planning, or Implementation for a free change).',
+  Planning: 'The functional agent sends the FSD for the customer’s approval. The change moves on by itself once they approve it.',
+  'Commercial': 'Admins only: send the commercial amount for the customer’s approval; the change moves to Implementation by itself once they approve it.',
+  Implementation: 'The work itself, as tasks, and the UAT scenarios the customer will test — added by the functional agent or an Admin. Save moves the change to UAT once every task is completed or cancelled and there is at least one scenario.',
+  UAT: 'Run by the customer: they kick it off, mark each scenario Pass or Fail and raise defects, then close it. You can still edit the scenarios, add consultant remarks, assign the defects and log time. Their UAT closure moves the change to Release.',
   Release: 'Record how and when the change was released to production. Save moves the change to Review once the deployment date is entered.',
   Review: 'The customer writes their review of the change. Acknowledging it closes the change request.',
   Close: 'Reached when the customer’s review is acknowledged. The change request is closed.',
@@ -44,7 +44,7 @@ const seed = (cr: ChangeRequest) => ({
   crStartDate: dateVal(cr.crStartDate),
   crEndDate: dateVal(cr.crEndDate),
   estimatedHours: cr.estimatedHours != null && cr.estimatedHours !== '' ? String(Number(cr.estimatedHours)) : '',
-  // CAB Evaluation
+  // Commercial
   // Implementation (formerly the Development section)
   developer: cr.developer ?? '',
   developmentStatus: cr.developmentStatus ?? '',
@@ -69,9 +69,10 @@ const OWNED: Record<string, FormKey[]> = {
   Submission: [],
   Planning: ['impact', 'risk', 'benefitToCustomer', 'servicesAffected'],
   // The amount approval saves itself; CAB has no other fields (client request).
-  'CAB Evaluation': [],
+  'Commercial': [],
   // The tasks grid replaced the build fields here (client request); they save themselves.
-  Implementation: ['crStartDate', 'crEndDate', 'estimatedHours'],
+  // The schedule and the estimate save themselves (client request) — see `saveSchedule`.
+  Implementation: [],
   // The UAT grids save themselves (client request; they replaced the old UAT fields).
   UAT: [],
   Release: ['deploymentPlan', 'goLiveChecklist', 'rollbackPlan', 'transportList', 'deploymentDate', 'supportWindow'],
@@ -93,7 +94,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   useEffect(() => { setForm(seed(cr)); setNote((cr.stageNotes ?? {})[stage] ?? ''); }, [cr.id, stage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A Free change runs six stages, a Commercial one all eight — seven for
-  // anyone but an Admin, who never sees CAB Evaluation (client request).
+  // anyone but an Admin, who never sees Commercial (client request).
   const hideCab = hidesCab(user?.roles);
   const STAGES = stagesFor(cr.billing, hideCab);
   const current = stageIndexIn(STAGES, shownStage(cr.stage, hideCab));
@@ -128,6 +129,34 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   };
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['change-requests'] });
+
+  // Scheduled start / end and Estimated hours save on their own as soon as they
+  // are filled (client request), not with the stage's Save. A refused value
+  // (end before start, a task left outside the dates…) goes back to the saved one.
+  const saveSchedule = useMutation({
+    mutationFn: (patch: { crStartDate?: string | null; crEndDate?: string | null; estimatedHours?: number | null }) =>
+      api.patch(`/api/change-requests/${cr.id}`, patch),
+    onSuccess: () => invalidate(),
+    onError: (e: any, patch) => {
+      toast.error(e.response?.data?.message || 'Could not save');
+      const saved = seed(cr);
+      set(Object.fromEntries(Object.keys(patch).map((k) => [k, saved[k as FormKey]])) as Partial<typeof form>);
+    },
+  });
+  const pickDate = (key: 'crStartDate' | 'crEndDate', v: string) => {
+    if (v === form[key]) return;
+    set({ [key]: v } as Partial<typeof form>);
+    saveSchedule.mutate({ [key]: v || null });
+  };
+  // Hours: saved once typing pauses.
+  const savedHours = seed(cr).estimatedHours;
+  useEffect(() => {
+    if (stage !== 'Implementation' || readOnly || form.estimatedHours === savedHours) return;
+    const h = form.estimatedHours.trim();
+    if (h && !(Number(h) >= 0)) return;
+    const t = setTimeout(() => saveSchedule.mutate({ estimatedHours: h ? Number(h) : null }), 800);
+    return () => clearTimeout(t);
+  }, [form.estimatedHours]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // There is no Move button (client request): Save stores the stage and, on the
   // current stage, moves the change on as soon as the stage is complete. What
@@ -188,7 +217,8 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
         </div>
         {/* Review and Close carry nothing of the provider's to save: Review's one
             action, Acknowledge, sits under the customer's review (client request). */}
-        {!readOnly && stage !== 'Review' && stage !== 'Close' && (
+        {/* Submission ends on the review's own Confirm (client request) — no Save here either. */}
+        {!readOnly && stage !== 'Review' && stage !== 'Close' && stage !== 'Submission' && (
           <Button size="sm" variant={canAdvance ? 'default' : 'outline'} disabled={busy} onClick={() => save.mutate()}
             title={canAdvance ? 'Save this stage — once its work is complete, the change moves on' : undefined}>
             {save.isPending ? 'Saving…' : 'Save'}
@@ -241,9 +271,9 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           </div>
         )}
 
-        {stage === 'Submission' && <ReviewSection cr={cr} />}
+        {stage === 'Submission' && <ReviewSection cr={cr} beforeSave={() => api.patch(`/api/change-requests/${cr.id}`, buildPayload())} />}
 
-        {/* CAB Evaluation on a commercial change: the amount (Admins only — the
+        {/* Commercial on a commercial change: the amount (Admins only — the
             stage is hidden from everyone else). */}
         {stage === CAB_STAGE && cr.billing === 'COMMERCIAL' && <CabApprovals cr={cr} readOnly={readOnly} completed={relation === 'done'} />}
 
@@ -251,16 +281,19 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
             own tab (client request). */}
         {stage === 'Implementation' && (
           <>
-            {/* Saved with the stage's Save / Move; the customer sees them on their screen. */}
+            {/* Saved on their own as soon as they are filled (client request); the customer sees them on their screen. */}
             <fieldset disabled={readOnly} className="grid grid-cols-1 gap-3 disabled:opacity-70 sm:grid-cols-3">
-              <Field label="Scheduled Start Date"><DateField value={form.crStartDate} onChange={(v) => set({ crStartDate: v })} /></Field>
-              <Field label="Scheduled End Date"><DateField value={form.crEndDate} onChange={(v) => set({ crEndDate: v })} min={form.crStartDate || undefined} /></Field>
+              <Field label="Scheduled Start Date"><DateField value={form.crStartDate} onChange={(v) => pickDate('crStartDate', v)} max={form.crEndDate || undefined} /></Field>
+              <Field label="Scheduled End Date"><DateField value={form.crEndDate} onChange={(v) => pickDate('crEndDate', v)} min={form.crStartDate || undefined} /></Field>
               <Field label="Estimated hours">
                 <Input type="number" min="0" step="0.5" value={form.estimatedHours} onChange={(e) => set({ estimatedHours: e.target.value })} placeholder="0" />
               </Field>
             </fieldset>
             <Field label="Tasks"><CrTasksPanel cr={cr} readOnly={readOnly}
               schedule={{ start: form.crStartDate, end: form.crEndDate, unsaved: form.crStartDate !== dateVal(cr.crStartDate) || form.crEndDate !== dateVal(cr.crEndDate) }} /></Field>
+            {/* The UAT scenarios are written here, below the tasks (client request);
+                the customer marks them Pass / Fail in UAT. UAT needs at least one. */}
+            <UatPanel crId={cr.id} side="provider" handler={handlerHere} userId={user?.id} mode="scenarios" />
           </>
         )}
 
@@ -298,7 +331,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
           {/* Review's notes are the customer's own review, shown above; UAT's
               record is its grids. */}
           {/* Close has no stage notes on either side — it only says the CR is closed. */}
-          {stage !== 'Review' && stage !== 'UAT' && stage !== 'Close' && <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} /></Field>}
+          {stage !== 'Review' && stage !== 'UAT' && stage !== 'Close' && <Field label="Stage notes"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder={`Notes for the ${stage} stage`} disabled={stage === 'Submission' && relation !== 'current'} /></Field>}
         </fieldset>
 
         {/* UAT is the customer's to run; the provider remarks, assigns and logs time. */}

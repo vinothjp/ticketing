@@ -8,15 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Combobox } from '@/components/ui/combobox';
-import { OptionSelect, EntitySelect, CR_LIST_ROWS } from './OptionSelect';
+import { CR_LIST_ROWS } from './OptionSelect';
 import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
 
 const emptyDraft = {
-  changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '', productId: '', moduleId: '',
-  objective: '', reasonForCr: '', benefitToCustomer: '',
-  projectName: '', crType: '',
-  changeType: '', changeGroup: 'Software',
+  changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '', productId: '',
+  priority: '',
 };
 
 const Req = () => <span className="text-destructive">*</span>;
@@ -52,14 +50,7 @@ export default function ChangeRequestCreatePage() {
         customerCompanyId: internal ? undefined : draft.customerCompanyId || undefined,
         customer: internal ? undefined : draft.customer || undefined,
         productId: internal ? undefined : draft.productId || undefined,
-        moduleId: internal ? undefined : draft.moduleId || undefined,
-        objective: draft.objective.trim() || undefined,
-        reasonForCr: draft.reasonForCr.trim() || undefined,
-        benefitToCustomer: draft.benefitToCustomer.trim() || undefined,
-        projectName: draft.projectName || undefined,
-        crType: draft.crType || undefined,
-        changeType: draft.changeType || undefined,
-        changeGroup: draft.changeGroup || undefined,
+        priority: draft.priority || undefined,
       });
       // Send straight to the customer admin — no need to reopen the CR.
       if (send && !internal) await api.post(`/api/change-requests/${res.data.id}/send-approval`);
@@ -100,7 +91,7 @@ export default function ChangeRequestCreatePage() {
                 onChange={(v) => {
                   if (!v || v === draft.customerCompanyId) return;
                   const co = companies.find((c) => c.id === v);
-                  setDraft((d) => ({ ...d, customerCompanyId: v, customer: co?.name ?? '', productId: '', moduleId: '' }));
+                  setDraft((d) => ({ ...d, customerCompanyId: v, customer: co?.name ?? '', productId: '' }));
                 }}
                 placeholder="Select the customer"
                 maxRows={CR_LIST_ROWS}
@@ -111,8 +102,9 @@ export default function ChangeRequestCreatePage() {
               products={draft.customerCompanyId ? products.data ?? [] : []}
               ready={!!draft.customerCompanyId && products.isSuccess}
               productId={draft.productId}
-              moduleId={draft.moduleId}
-              onChange={(next) => setDraft((d) => ({ ...d, ...next }))}
+              onProduct={(productId) => setDraft((d) => ({ ...d, productId }))}
+              priority={draft.priority}
+              onPriority={(priority) => setDraft((d) => ({ ...d, priority }))}
               emptyText="None of this client's products has CRs applicable — turn it on in the client's contract services."
             />
           </div>
@@ -127,37 +119,6 @@ export default function ChangeRequestCreatePage() {
           <Textarea rows={3} value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} placeholder="What is changing?" />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">Change Type</label>
-            <OptionSelect listKey="change_type" value={draft.changeType} onChange={(v) => setDraft((d) => ({ ...d, changeType: v }))} placeholder="Select a change type" />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">Change Group</label>
-            <OptionSelect listKey="change_group" value={draft.changeGroup} onChange={(v) => setDraft((d) => ({ ...d, changeGroup: v }))} />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">Project</label>
-            <EntitySelect source="project" value={draft.projectName} onChange={(v) => setDraft((d) => ({ ...d, projectName: v }))} />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">CR Type</label>
-            <OptionSelect listKey="type" value={draft.crType} onChange={(v) => setDraft((d) => ({ ...d, crType: v }))} />
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Objective</label>
-          <Textarea rows={3} value={draft.objective} onChange={(e) => setDraft((d) => ({ ...d, objective: e.target.value }))} placeholder="What should this change achieve?" />
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Reason for the change</label>
-          <Textarea rows={3} value={draft.reasonForCr} onChange={(e) => setDraft((d) => ({ ...d, reasonForCr: e.target.value }))} placeholder="Why is this change needed?" />
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Benefit to the customer</label>
-          <Textarea rows={2} value={draft.benefitToCustomer} onChange={(e) => setDraft((d) => ({ ...d, benefitToCustomer: e.target.value }))} placeholder="Optional — how the customer gains from it" />
-        </div>
 
         <div className="flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-end">
           {!canSave && (

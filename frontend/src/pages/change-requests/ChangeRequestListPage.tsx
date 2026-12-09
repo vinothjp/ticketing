@@ -58,7 +58,7 @@ function StatCard({ label, value, active, onClick, tone }: { label: string; valu
 export default function ChangeRequestListPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  // CAB Evaluation is the Admins' only — anyone else reads Planning (client request).
+  // Commercial is the Admins' only — anyone else reads Planning (client request).
   const hideCab = hidesCab(user?.roles);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');

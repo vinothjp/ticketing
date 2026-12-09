@@ -7,13 +7,11 @@ import api from '../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { OptionSelect } from './OptionSelect';
 import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
 
 const emptyDraft = {
-  productId: '', moduleId: '', title: '', description: '', changeType: '', changeGroup: 'Software', crType: '',
-  objective: '', reasonForCr: '', benefitToCustomer: '',
+  productId: '', title: '', description: '', priority: '',
 };
 
 const Req = () => <span className="text-destructive">*</span>;
@@ -44,15 +42,9 @@ export default function CustomerChangeRequestCreatePage() {
       const opt = (v: string) => v.trim() || undefined;
       const res = await api.post('/api/my-change-requests', {
         productId: draft.productId,
-        moduleId: opt(draft.moduleId),
+        priority: opt(draft.priority),
         title: draft.title.trim(),
         description: draft.description.trim(),
-        changeType: opt(draft.changeType),
-        changeGroup: opt(draft.changeGroup),
-        crType: opt(draft.crType),
-        objective: opt(draft.objective),
-        reasonForCr: opt(draft.reasonForCr),
-        benefitToCustomer: opt(draft.benefitToCustomer),
       });
       // Their requirement document(s), if any, go up straight after.
       if (files.length) {
@@ -89,8 +81,9 @@ export default function CustomerChangeRequestCreatePage() {
             products={products.data ?? []}
             ready={products.isSuccess}
             productId={draft.productId}
-            moduleId={draft.moduleId}
-            onChange={(next) => set(next)}
+            onProduct={(productId) => set({ productId })}
+            priority={draft.priority}
+            onPriority={(priority) => set({ priority })}
             emptyText="None of your products covers change requests — please contact us."
           />
         </div>
@@ -103,33 +96,6 @@ export default function CustomerChangeRequestCreatePage() {
           <Textarea rows={3} value={draft.description} onChange={(e) => set({ description: e.target.value })} placeholder="What is changing?" />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">Change Type</label>
-            <OptionSelect customer listKey="change_type" value={draft.changeType} onChange={(v) => set({ changeType: v })} placeholder="Select a change type" />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">Change Group</label>
-            <OptionSelect customer listKey="change_group" value={draft.changeGroup} onChange={(v) => set({ changeGroup: v })} />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-sm font-medium">CR Type</label>
-            <OptionSelect customer listKey="type" value={draft.crType} onChange={(v) => set({ crType: v })} />
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Objective</label>
-          <Textarea rows={3} value={draft.objective} onChange={(e) => set({ objective: e.target.value })} placeholder="What should this change achieve?" />
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Reason for the change</label>
-          <Textarea rows={3} value={draft.reasonForCr} onChange={(e) => set({ reasonForCr: e.target.value })} placeholder="Why is this change needed?" />
-        </div>
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium">Benefit to you</label>
-          <Textarea rows={2} value={draft.benefitToCustomer} onChange={(e) => set({ benefitToCustomer: e.target.value })} placeholder="Optional — how you gain from it" />
-        </div>
 
         <div className="space-y-1.5">
           <label className="text-sm font-medium">Requirement document</label>

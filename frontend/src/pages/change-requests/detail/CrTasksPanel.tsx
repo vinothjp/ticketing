@@ -192,6 +192,8 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
     })) remove.mutate(r.task.id);
   };
   const stop = { onClick: (e: SyntheticEvent) => e.stopPropagation(), onKeyDown: (e: SyntheticEvent) => e.stopPropagation() };
+  // The Actions column only when there are actions to put in it (none on a closed CR or for an assignee).
+  const showActions = manager && !readOnly;
   const mayMove = (r: Row) => !readOnly && !r.hasChildren && (manager || r.task.assigneeUserId === user?.id);
   const editingRow = editing && editing !== 'new' ? rowOf.get(editing.id) : undefined;
   const parentRow = form.parentTaskId ? rowOf.get(form.parentTaskId) : undefined;
@@ -219,14 +221,14 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
               <TableHead className="w-full border-r"><HeadLabel icon={AlignLeft}>Task</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={AtSign}>Assignee</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={Calendar}>Due</HeadLabel></TableHead>
-              <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
-              <TableHead className="w-px" />
+              <TableHead className={showActions ? 'border-r' : ''}><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+              {showActions && <TableHead className="w-px" />}
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={6} className="text-center text-muted-foreground">No tasks yet.</TableCell>
+                <TableCell colSpan={showActions ? 6 : 5} className="text-center text-muted-foreground">No tasks yet.</TableCell>
               </TableRow>
             ) : visible.map((r) => {
               const t = r.task;
@@ -286,8 +288,8 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                     </Select>
                   )}
                 </TableCell>
-                <TableCell className="w-px whitespace-nowrap" {...stop}>
-                  {manager && !readOnly && (
+                {showActions && <TableCell className="w-px whitespace-nowrap" {...stop}>
+                  {showActions && (
                     <div className="flex items-center justify-end">
                       <Button size="icon" variant="ghost" className="size-8" title="Move up" disabled={r.first || move.isPending} onClick={() => move.mutate({ id: t.id, direction: 'up' })}><ArrowUp className="size-4" /></Button>
                       <Button size="icon" variant="ghost" className="size-8" title="Move down" disabled={r.last || move.isPending} onClick={() => move.mutate({ id: t.id, direction: 'down' })}><ArrowDown className="size-4" /></Button>
@@ -298,13 +300,15 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                       </Button>
                     </div>
                   )}
-                </TableCell>
+                </TableCell>}
               </TableRow>
               );
             })}
-            <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={6} className="p-0">
-                {manager && !readOnly ? (
+            {/* Add task for whoever adds them; the note only for someone who can't —
+                nothing on a closed CR, where nobody adds anything. */}
+            {(showActions || !manager) && <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={showActions ? 6 : 5} className="p-0">
+                {showActions ? (
                   <button type="button" onClick={() => open('new')}
                     className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted/40 hover:text-foreground">
                     <Plus className="size-4" /> Add task
@@ -313,7 +317,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                   <p className="px-3 py-2.5 text-sm text-muted-foreground">Tasks are added by the functional agent or an Admin.</p>
                 )}
               </TableCell>
-            </TableRow>
+            </TableRow>}
           </TableBody>
         </Table>
       </div>

@@ -9,10 +9,11 @@ import { useDateFormat } from '@/lib/dateFormat';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { DateField } from '@/components/ui/date-field';
 import { Combobox } from '@/components/ui/combobox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
-  approvalText, latestOf, type ChangeRequest, type CrApproval,
+  approvalText, dateVal, latestOf, type ChangeRequest, type CrApproval,
 } from '../changeRequestMeta';
 import { CR_LIST_ROWS } from '../OptionSelect';
 import { Field, ReadField } from './section';
@@ -56,7 +57,11 @@ export function ApprovalPill({ a, by }: { a?: CrApproval; by?: string | null }) 
  * functional agent. Commercial asks the customer to accept the charge; Free
  * goes straight on to Implementation. Everyone else reads the decision.
  */
-export function ReviewSection({ cr }: { cr: ChangeRequest }) {
+export function ReviewSection({ cr, beforeSave }: {
+  cr: ChangeRequest;
+  /** Saves the stage's notes with the review — Submission has no Save of its own (client request). */
+  beforeSave?: () => Promise<unknown>;
+}) {
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
   const refresh = useRefresh(cr.id);
@@ -100,17 +105,23 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
   const showAgent = billing === 'FREE' || (billing === 'COMMERCIAL' && savedCommercial && chargeAccepted);
   const asksCharge = billing === 'COMMERCIAL' && !chargeAccepted && !chargePending;
 
+  // Naming the agent ends Submission: the server moves the change straight on
+  // (client request — Planning for a commercial change, Implementation for a free one).
   const save = useMutation({
-    mutationFn: () => api.post(`/api/change-requests/${cr.id}/review`, {
-      billing,
-      ...(showAgent && agentId ? { functionalAgentUserId: agentId } : {}),
-      ...(asksCharge ? { comment } : {}),
-    }),
-    onSuccess: () => {
+    mutationFn: async () => {
+      await beforeSave?.();
+      return (await api.post(`/api/change-requests/${cr.id}/review`, {
+        billing,
+        ...(showAgent && agentId ? { functionalAgentUserId: agentId } : {}),
+        ...(asksCharge ? { comment } : {}),
+      })).data as ChangeRequest;
+    },
+    onSuccess: (updated) => {
       refresh();
       setComment('');
       toast.success(asksCharge ? 'Sent to the customer to accept the charge'
-        : billing === 'FREE' && cr.billing !== 'FREE' ? 'Reviewed — free of charge' : 'Functional agent assigned');
+        : updated?.stage && updated.stage !== 'Submission' ? `Functional agent assigned — moved to ${updated.stage}`
+          : 'Functional agent assigned');
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the review'),
   });
@@ -200,7 +211,7 @@ export function ReviewSection({ cr }: { cr: ChangeRequest }) {
       {showAgent && agentField}
       {(asksCharge || showAgent) && (
         <div className="flex justify-end">
-          <Button size="sm" disabled={save.isPending || (showAgent && (!agentId || !dirty))} onClick={() => save.mutate()}>
+          <Button size="sm" disabled={save.isPending || (showAgent && !agentId) || (!showAgent && !dirty && !asksCharge)} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…'
               : asksCharge ? (savedCommercial && charge ? 'Send to customer again' : 'Send to customer')
               : cr.functionalAgentUserId ? 'Save' : 'Confirm'}
@@ -295,7 +306,7 @@ export function PlanningApprovals({ cr, readOnly, completed = false }: { cr: Cha
 }
 
 /**
- * CAB Evaluation on a commercial change (client request): an Admin enters the
+ * Commercial on a commercial change (client request): an Admin enters the
  * commercial amount and sends it to the customer, again until approved. The
  * stage is shown to Admins only, and the server keeps the amount from
  * everyone else.
@@ -309,10 +320,12 @@ export function CabApprovals({ cr, readOnly, completed = false }: { cr: ChangeRe
   const quote = latestOf(approvals, 'QUOTE');
   const [amount, setAmount] = useState(cr.commercialAmount != null ? String(Number(cr.commercialAmount)) : '');
   const [quoteComment, setQuoteComment] = useState('');
+  // The agreed delivery date goes with the amount (client request).
+  const [deliveryDate, setDeliveryDate] = useState(dateVal(cr.agreedDeliveryDate));
   const quoteOpen = !quote || quote.status === 'REJECTED' || quote.status === 'WITHDRAWN';
 
   const sendQuote = useMutation({
-    mutationFn: () => api.post(`/api/change-requests/${cr.id}/quote/send`, { amount: Number(amount), comment: quoteComment }),
+    mutationFn: () => api.post(`/api/change-requests/${cr.id}/quote/send`, { amount: Number(amount), deliveryDate, comment: quoteComment }),
     onSuccess: () => { refresh(); setQuoteComment(''); toast.success('Commercial amount sent to the customer for approval'); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not send'),
   });
@@ -335,19 +348,23 @@ export function CabApprovals({ cr, readOnly, completed = false }: { cr: ChangeRe
             <Field label={`Amount (${currency})`}>
               <Input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
             </Field>
+            <Field label="Agreed delivery date">
+              <DateField value={deliveryDate} onChange={setDeliveryDate} min={new Date().toISOString().slice(0, 10)} />
+            </Field>
           </div>
           <Field label="Comment (optional)">
             <Textarea rows={2} value={quoteComment} onChange={(e) => setQuoteComment(e.target.value)} placeholder="Sent to the customer with the amount" />
           </Field>
           <div className="flex justify-end">
-            <Button size="sm" disabled={!(Number(amount) > 0) || sendQuote.isPending} onClick={() => sendQuote.mutate()}>
+            <Button size="sm" disabled={!(Number(amount) > 0) || !deliveryDate || sendQuote.isPending} onClick={() => sendQuote.mutate()}
+              title={!deliveryDate ? 'Enter the agreed delivery date with the amount' : undefined}>
               <Send className="size-3.5" /> {quote?.status === 'REJECTED' ? 'Resend amount for approval' : 'Send amount for customer approval'}
             </Button>
           </div>
         </>
       )}
       {quote?.status === 'APPROVED' && !completed && (
-        <p className="text-xs text-muted-foreground">Approved — Save the stage to move the change to Implementation.</p>
+        <p className="text-xs text-muted-foreground">Approved — the change moves to Implementation.</p>
       )}
     </div>
   );

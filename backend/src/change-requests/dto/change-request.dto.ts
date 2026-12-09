@@ -12,10 +12,9 @@ import { BILLING, CR_TASK_STATUSES } from '../change-stage';
  * source and the rest come from who they are, never from the body.
  */
 export class CreateCustomerChangeRequestDto {
-  // The product the change is on (one of theirs with CRs applicable), and
-  // optionally its module.
+  // The product the change is on (one of theirs with CRs applicable). A CR
+  // records no module (client request).
   @IsString() @IsNotEmpty() productId!: string;
-  @IsOptional() @IsString() moduleId?: string;
   @IsString() @IsNotEmpty() title!: string;
   @IsString() @IsNotEmpty() description!: string;
   @IsOptional() @IsString() priority?: string;
@@ -35,9 +34,8 @@ export class CreateChangeRequestDto {
 
   // Customer company this CR belongs to — its admin approves the CR.
   @IsOptional() @IsString() customerCompanyId?: string;
-  // The client product it is on (required for a customer CR), and optionally its module.
+  // The client product it is on (required for a customer CR). No module (client request).
   @IsOptional() @IsString() productId?: string;
-  @IsOptional() @IsString() moduleId?: string;
 
   // Whether the change is raised for a customer or is one of our own. INTERNAL
   // clears the customer link entirely (see ChangeRequestsService).
@@ -288,6 +286,8 @@ export class SendFsdDto {
 
 export class SendQuoteDto {
   @IsNumber() @Min(0.01) amount!: number;
+  // The agreed delivery date, offered with the amount (client request).
+  @IsDateString() deliveryDate!: string;
   @IsOptional() @IsString() comment?: string;
 }
 
@@ -310,19 +310,21 @@ export class CustomerReviewDto {
 }
 
 // ---- UAT (client request) ----
+// The customer's part of a scenario (client request): Pass / Fail and their
+// remarks, once UAT is kicked off. The scenario itself is the provider's.
 export class CustomerUatScenarioDto {
+  @IsOptional() @IsIn(['PASS', 'FAIL', '']) status?: string | null;
+  @IsOptional() @IsString() clientRemarks?: string | null;
+}
+
+// The Admin / functional agent write the scenarios at Implementation (client request).
+export class ProviderUatScenarioDto {
   @IsOptional() @IsString() scenario?: string;
   @IsOptional() @IsString() startAt?: string | null;   // ISO date-time
   @IsOptional() @IsString() endAt?: string | null;
   @IsOptional() @IsString() clientRepresentative?: string | null;
-  @IsOptional() @IsIn(['PASS', 'FAIL', '']) status?: string | null;
-  @IsOptional() @IsString() clientRemarks?: string | null;
   @IsOptional() @IsString() ownership?: string | null;
-}
-
-export class ProviderUatScenarioDto {
   @IsOptional() @IsString() consultantRemarks?: string | null;
-  @IsOptional() @IsString() ownership?: string | null;
 }
 
 export class CustomerUatDefectDto {

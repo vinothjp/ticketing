@@ -1987,6 +1987,7 @@ model ChangeRequest {
   reviewedById          String?
   fsdComments           String?                                  // sent to the customer with the FSD
   commercialAmount      Decimal?                                 // the quote; Admins and the customer only
+  agreedDeliveryDate    DateTime?                                // sent with the quote at Commercial; agreed once the customer approves it
 
   // Audit
   createdBy            String?
@@ -2060,6 +2061,7 @@ model ChangeRequestApproval {
   kind            String                                         // CHARGE | FSD | QUOTE
   status          String        @default("PENDING")              // PENDING | APPROVED | REJECTED | WITHDRAWN
   amount          Decimal?                                       // QUOTE: the amount asked
+  deliveryDate    DateTime?                                      // QUOTE: the delivery date offered with the amount (client request)
   requestComment  String?                                        // the provider's comment sent with it (optional)
   files           Json          @default("[]")                  // FSD: the files sent with this request [{fileName, filePath, url}] — a snapshot, so the FSD audit grid keeps each version
   reason          String?                                        // the customer's comment on their decision, approve or reject (optional)

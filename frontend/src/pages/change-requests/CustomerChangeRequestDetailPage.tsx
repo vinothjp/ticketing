@@ -34,6 +34,7 @@ interface CR {
   projectName?: string | null;
   productName?: string | null;
   moduleName?: string | null;
+  requirementDetails?: string | null;
   objective?: string | null;
   reasonForCr?: string | null;
   benefitToCustomer?: string | null;
@@ -73,7 +74,7 @@ const badge = (s: string) =>
 const STAGE_TEXT: Record<string, string> = {
   Submission: 'Your provider is reviewing the change request.',
   Planning: 'Your provider is preparing the functional specification (FSD).',
-  'CAB Evaluation': 'Your provider is preparing the commercial amount for your approval.',
+  'Commercial': 'Your provider is preparing the commercial amount for your approval.',
   Implementation: 'Your provider is building the change.',
   UAT: 'Kick off UAT, record the scenarios you test and any defects, then close UAT.',
   Release: 'The change is being released to your live system.',
@@ -85,8 +86,8 @@ const STAGE_TEXT: Record<string, string> = {
 const STAGE_APPROVALS: Record<string, string[]> = {
   Submission: ['CHARGE'],
   Planning: ['FSD'],
-  // The commercial amount is asked at CAB Evaluation (client request).
-  'CAB Evaluation': ['QUOTE'],
+  // The commercial amount is asked at Commercial (client request).
+  'Commercial': ['QUOTE'],
 };
 
 /**
@@ -289,6 +290,7 @@ export default function CustomerChangeRequestDetailPage() {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex w-full items-center gap-1 [&>*]:flex-1">
           <TabsTrigger value="general">General</TabsTrigger>
+          <TabsTrigger value="business">Business Requirement</TabsTrigger>
           <TabsTrigger value="chat">Chat</TabsTrigger>
           <TabsTrigger value="documents">Documents</TabsTrigger>
           <TabsTrigger value="history">Audit history</TabsTrigger>
@@ -299,6 +301,19 @@ export default function CustomerChangeRequestDetailPage() {
 
           <CustomerStagePanel key={stage} cr={cr} stage={stage} />
 
+        </TabsContent>
+
+        {/* The provider's Business Requirement tab, read-only (client request). */}
+        <TabsContent value="business" className="pt-4">
+          <div className="overflow-hidden rounded-xl border">
+            <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">Business Requirement</div>
+            <div className="space-y-4 p-4">
+              <ReadField label="Requirement details">{cr.requirementDetails?.trim()}</ReadField>
+              <ReadField label="Objective">{cr.objective?.trim()}</ReadField>
+              <ReadField label="Reason for the CR">{cr.reasonForCr?.trim()}</ReadField>
+              <ReadField label="Benefit to customer">{cr.benefitToCustomer?.trim()}</ReadField>
+            </div>
+          </div>
         </TabsContent>
 
         <TabsContent value="chat" className="pt-4">

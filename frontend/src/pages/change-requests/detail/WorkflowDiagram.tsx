@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 /**
  * A read-only picture of the whole change lifecycle: the fixed CHANGE_STAGES
  * spine, the Commercial / Free branch and the customer's approval of the
- * amount at CAB Evaluation, with the record's own state painted on top.
+ * amount at Commercial, with the record's own state painted on top.
  *
  * Deliberately hand-laid on a fixed canvas — the pipeline is a constant, so the
  * coordinates below are the layout. Nothing here advances a stage; the General
@@ -66,7 +66,7 @@ const GRABBING_CURSOR = cursorFor(GRABBING_SHAPES, 'grabbing');
 const POS: Record<string, { x: number; y: number }> = {
   'Submission': { x: 200, y: 40 },
   'Planning': { x: 480, y: 40 },
-  'CAB Evaluation': { x: 760, y: 250 },
+  'Commercial': { x: 760, y: 250 },
   'Implementation': { x: 40, y: 620 },
   'UAT': { x: 320, y: 620 },
   'Release': { x: 600, y: 620 },
@@ -83,7 +83,7 @@ const START = { x: 40, y: 75, w: 120, h: 40 };
 const SUB_STATUSES: Record<string, string[]> = {
   'Submission': ['Requested', 'Accepted', 'Rejected'],
   'Planning': ['Planning in progress', 'Submit for review'],
-  'CAB Evaluation': ['Amount sent', 'Approved by the customer'],
+  'Commercial': ['Amount sent', 'Approved by the customer'],
   'Implementation': ['In progress', 'Completed', 'Back out'],
   'UAT': ['In testing', 'Passed', 'Failed'],
   'Release': ['Scheduled', 'Released'],
@@ -165,7 +165,7 @@ function StageCard({
 
 export default function WorkflowDiagram({ cr }: { cr: ChangeRequest }) {
   const current = stageIndex(cr.stage);
-  // CAB Evaluation is where the customer approves the amount (client request):
+  // Commercial is where the customer approves the amount (client request):
   // a commercial change goes through it, a free one skips it. There is no
   // internal board decision any more — leaving the stage means it was approved.
   const cabRequired = cr.billing !== 'FREE';

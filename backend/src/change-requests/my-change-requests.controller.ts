@@ -79,19 +79,10 @@ export class MyChangeRequestsController {
   @Post(':id/uat/close')
   uatClose(@Param('id') id: string, @Request() req: AuthedRequest) { return this.uat.closeUat(id, req.user); }
 
-  @Post(':id/uat/scenarios')
-  uatAddScenario(@Param('id') id: string, @Body() dto: CustomerUatScenarioDto, @Request() req: AuthedRequest) {
-    return this.uat.addScenario(id, dto, req.user);
-  }
-
+  // The customer marks the provider's scenarios Pass / Fail; they no longer add or delete them (client request).
   @Patch(':id/uat/scenarios/:scenarioId')
   uatEditScenario(@Param('id') id: string, @Param('scenarioId') sid: string, @Body() dto: CustomerUatScenarioDto, @Request() req: AuthedRequest) {
     return this.uat.updateScenario(id, sid, dto, req.user);
-  }
-
-  @Delete(':id/uat/scenarios/:scenarioId')
-  uatDeleteScenario(@Param('id') id: string, @Param('scenarioId') sid: string, @Request() req: AuthedRequest) {
-    return this.uat.removeScenario(id, sid, req.user);
   }
 
   @Post(':id/uat/defects')

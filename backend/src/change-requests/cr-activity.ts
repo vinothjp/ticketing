@@ -42,6 +42,8 @@ export const CUSTOMER_SELECT = {
   projectName: true,
   productName: true,
   moduleName: true,
+  // The Business Requirement tab, shown read-only to the customer (client request).
+  requirementDetails: true,
   objective: true,
   reasonForCr: true,
   benefitToCustomer: true,
@@ -68,6 +70,7 @@ export const CUSTOMER_SELECT = {
   crStartDate: true,
   crEndDate: true,
   estimatedHours: true,
+  agreedDeliveryDate: true,
   // The Release stage's record — shown to the customer too (client request).
   deploymentPlan: true,
   goLiveChecklist: true,
@@ -76,7 +79,7 @@ export const CUSTOMER_SELECT = {
   deploymentDate: true,
   supportWindow: true,
   approvals: {
-    select: { id: true, kind: true, status: true, amount: true, requestComment: true, reason: true, requestedAt: true, decidedAt: true, decidedByName: true },
+    select: { id: true, kind: true, status: true, amount: true, deliveryDate: true, requestComment: true, reason: true, requestedAt: true, decidedAt: true, decidedByName: true },
     orderBy: { requestedAt: 'desc' },
   },
 } satisfies Prisma.ChangeRequestSelect;

@@ -233,7 +233,7 @@ export class ChangeRequestsService {
   /**
    * The CR's audit history on the provider side (client request), oldest first.
    * Money is the Admins' alone: anyone else gets no charge / amount entries and
-   * no commercial review, and — CAB Evaluation being hidden from them — the
+   * no commercial review, and — Commercial being hidden from them — the
    * hand-over to CAB is left out and the move on from it reads from Planning.
    */
   async historyForStaff(id: string, clientId: string, actor: Actor) {
@@ -359,7 +359,7 @@ export class ChangeRequestsService {
       if (!companyId) throw new BadRequestException('Pick the customer');
       const productId = trimOrNull(dto.productId);
       if (!productId) throw new BadRequestException('Pick the product');
-      product = await resolveCrProduct(this.prisma, clientId, companyId, productId, trimOrNull(dto.moduleId));
+      product = await resolveCrProduct(this.prisma, clientId, companyId, productId);
     }
     // The client's contract may not cover CRs, or this month's may be used up.
     await assertCrWithinContract(this.prisma, clientId, null, {
@@ -606,6 +606,20 @@ export class ChangeRequestsService {
     return updated;
   }
 
+  /**
+   * A stage that ends on a customer's approval moves on by itself (client
+   * request): Planning when they approve the FSD, Commercial when they approve
+   * the amount. Moves only from `from` — a CR already elsewhere is left alone.
+   */
+  async autoAdvance(id: string, clientId: string, from: string, to: string, actorId: string, why: string) {
+    const moved = await this.prisma.changeRequest.updateMany({ where: { id, clientId, stage: from }, data: { stage: to } });
+    if (!moved.count) return;
+    await logCrActivity(this.prisma, {
+      clientId, changeRequestId: id, actorUserId: actorId, type: 'STAGE_CHANGED',
+      summary: `Moved from ${from} to ${to} — ${why}`, meta: { from, to, auto: true },
+    });
+  }
+
   /** A closed CR is a record (client request): no stage, detail or task is edited. */
   assertNotClosed(cr: { stage: string | null }) {
     if (cr.stage === 'Close') throw new BadRequestException('This change request is closed — it can no longer be edited');
@@ -631,7 +645,7 @@ export class ChangeRequestsService {
 
   /**
    * Move a CR to the next stage. `targetStage` must be exactly the stage after
-   * the current one — no skipping and no jumping backwards. Leaving CAB Evaluation
+   * the current one — no skipping and no jumping backwards. Leaving Commercial
    * requires an APPROVED CAB decision when the change type demands it (Emergency exempt).
    */
   async advanceStage(id: string, targetStage: string, clientId: string, actor: Actor) {
@@ -654,7 +668,7 @@ export class ChangeRequestsService {
     // Leaving Submission needs the Admin's review (Commercial / Free and the
     // functional agent); a commercial change also needs the customer to have
     // accepted the charge, leaves Planning only with the FSD approved, and
-    // CAB Evaluation only with the commercial amount approved.
+    // Commercial only with the commercial amount approved.
     if (current === 0) {
       if (!cr.reviewedAt || !cr.billing) {
         throw new BadRequestException('Review the change first: choose Commercial or Free');
@@ -667,7 +681,7 @@ export class ChangeRequestsService {
     if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning') {
       this.assertApproved(await this.latestApproval(id, 'FSD'), 'FSD', 'Upload the FSD for the customer to approve');
     }
-    // CAB Evaluation is where the money is settled, and it is the Admins' alone
+    // Commercial is where the money is settled, and it is the Admins' alone
     // (client request — hidden from every other member of staff).
     if (cr.stage === CAB_STAGE) {
       this.assertAdmin(actor, 'move a change on from this stage');
@@ -688,6 +702,10 @@ export class ChangeRequestsService {
     // Implementation needs its tasks, the Release its deployment date.
     if (cr.stage === 'Implementation' && !(await this.prisma.changeRequestTask.count({ where: { changeRequestId: id } }))) {
       throw new BadRequestException('Add the implementation tasks first');
+    }
+    // UAT runs on the scenarios the provider writes at Implementation (client request).
+    if (cr.stage === 'Implementation' && !(await this.prisma.changeRequestUatScenario.count({ where: { changeRequestId: id } }))) {
+      throw new BadRequestException('Add at least one UAT scenario first');
     }
     if (cr.stage === 'Release' && !cr.deploymentDate) {
       throw new BadRequestException('Enter the deployment date to complete the Release');

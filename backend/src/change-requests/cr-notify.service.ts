@@ -11,6 +11,7 @@ import { portalLink, renderLetter } from '../lib/letter-email';
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import type { EmailTemplateContent } from '../email-templates/email-template-types';
 import { CAB_STAGE } from './change-stage';
+import { formatTenantDate } from '../tickets/ticket-email';
 
 export interface CrEventContext {
   /** The person acting — never told of their own action. */
@@ -71,7 +72,7 @@ export class CrNotifyService {
       where: { id: crId },
       select: {
         id: true, crNumber: true, title: true, customer: true, customerCompanyId: true, stage: true,
-        billing: true, functionalAgentUserId: true, functionalAgentName: true, commercialAmount: true, createdBy: true,
+        billing: true, functionalAgentUserId: true, functionalAgentName: true, commercialAmount: true, agreedDeliveryDate: true, createdBy: true,
         description: true, productName: true, moduleName: true,
       },
     });
@@ -110,7 +111,7 @@ export class CrNotifyService {
 
     const mails = deliveries.filter((d) => d.email && !!d.person.email && EMAIL_RE.test(d.person.email.trim()));
     const org = await this.prisma.client.findUnique({
-      where: { id: clientId }, select: { name: true, currency: true, helpdeskEmail: true },
+      where: { id: clientId }, select: { name: true, currency: true, helpdeskEmail: true, dateFormat: true, timeZone: true },
     });
     const helpdeskTo = helpdesk && org?.helpdeskEmail && EMAIL_RE.test(org.helpdeskEmail.trim()) ? org.helpdeskEmail.trim() : null;
     if (!mails.length && !helpdeskTo) return;
@@ -138,6 +139,7 @@ export class CrNotifyService {
         type: cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : null,
         functionalAgent: cr.functionalAgentName,
         amount: showAmount ? amount : null,
+        deliveryDate: showAmount ? formatTenantDate(cr.agreedDeliveryDate, org?.dateFormat, org?.timeZone) : null,
         product: cr.productName,
         module: cr.moduleName,
       };

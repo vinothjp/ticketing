@@ -17,6 +17,12 @@ type CrState = { id: string; clientId: string; stage: string | null; billing: st
 
 const DEFECT_STATUS_LIST = 'defect_status';
 const defectCode = (n: number) => `D-${String(n).padStart(3, '0')}`;
+/** What a scenario row is written from — the provider's fields or the customer's verdict. */
+type ScenarioFields = {
+  scenario?: string; startAt?: string | null; endAt?: string | null; clientRepresentative?: string | null;
+  status?: string | null; clientRemarks?: string | null; ownership?: string | null;
+};
+
 const CR_SELECT = { id: true, clientId: true, stage: true, billing: true, uatStartedAt: true, uatClosedAt: true, functionalAgentUserId: true } as const;
 
 /**
@@ -162,12 +168,14 @@ export class CrUatService {
       where: { id: crId }, data: { uatClosedAt: new Date(), uatClosedByName: await this.nameOf(actor.id) },
     });
     await logCrActivity(this.prisma, { clientId: actor.clientId, changeRequestId: crId, actorUserId: actor.id, type: 'UAT_CLOSED', summary: 'UAT closed' });
+    // Closing UAT ends the stage: on to Release by itself (client request).
+    await this.crs.autoAdvance(crId, actor.clientId, 'UAT', 'Release', actor.id, 'UAT closed by the customer');
     this.notify.fire(actor.clientId, 'CR_UAT_CLOSED', crId, { actorId: actor.id, bellTitle: 'Customer closed UAT' });
     return this.view(crId);
   }
 
   /** The customer's columns of a scenario; a Fail needs their remarks. */
-  private scenarioData(dto: CustomerUatScenarioDto, current?: { status: string | null; clientRemarks: string | null; startAt: Date | null; endAt: Date | null }) {
+  private scenarioData(dto: ScenarioFields, current?: { status: string | null; clientRemarks: string | null; startAt: Date | null; endAt: Date | null }) {
     const data: Prisma.ChangeRequestUatScenarioUncheckedUpdateInput = {};
     if (dto.scenario !== undefined) {
       if (!dto.scenario.trim()) throw new BadRequestException('Name the scenario');
@@ -190,35 +198,15 @@ export class CrUatService {
     return data;
   }
 
-  async addScenario(crId: string, dto: CustomerUatScenarioDto, actor: CustomerActor) {
-    const cr = await this.customerCr(crId, actor);
-    this.assertStarted(cr);
-    if (!dto.scenario?.trim()) throw new BadRequestException('Name the scenario');
-    const data = this.scenarioData(dto);
-    await this.prisma.$transaction(async (tx) => {
-      const last = await tx.changeRequestUatScenario.aggregate({ where: { changeRequestId: crId }, _max: { seq: true } });
-      await tx.changeRequestUatScenario.create({
-        data: { ...(data as Prisma.ChangeRequestUatScenarioUncheckedCreateInput), clientId: actor.clientId, changeRequestId: crId, seq: (last._max.seq ?? 0) + 1, scenario: dto.scenario!.trim() },
-      });
-    });
-    return this.view(crId);
-  }
-
+  /** The customer marks a scenario Pass / Fail (with remarks) once UAT is kicked off. */
   async updateScenario(crId: string, scenarioId: string, dto: CustomerUatScenarioDto, actor: CustomerActor) {
     const cr = await this.customerCr(crId, actor);
     this.assertStarted(cr);
     const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId } });
     if (!row) throw new NotFoundException('Scenario not found');
-    await this.prisma.changeRequestUatScenario.update({ where: { id: scenarioId }, data: this.scenarioData(dto, row) });
-    return this.view(crId);
-  }
-
-  async removeScenario(crId: string, scenarioId: string, actor: CustomerActor) {
-    const cr = await this.customerCr(crId, actor);
-    this.assertStarted(cr);
-    const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId }, select: { id: true } });
-    if (!row) throw new NotFoundException('Scenario not found');
-    await this.prisma.changeRequestUatScenario.delete({ where: { id: scenarioId } }); // its defects keep their rows, scenario cleared
+    await this.prisma.changeRequestUatScenario.update({
+      where: { id: scenarioId }, data: this.scenarioData({ status: dto.status, clientRemarks: dto.clientRemarks }, row),
+    });
     return this.view(crId);
   }
 
@@ -295,20 +283,54 @@ export class CrUatService {
     return this.crs.isAdmin(actor) || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === actor.id);
   }
 
-  /** Consultant remarks (and the free-text ownership) — the Admin's or the functional agent's. */
+  /**
+   * The scenarios are the provider's (client request): the Admin or the
+   * functional agent writes them at Implementation — they come back in UAT for
+   * the customer to pass or fail — and may edit them until the CR is closed.
+   */
+  async addScenarioAsProvider(crId: string, dto: ProviderUatScenarioDto, clientId: string, actor: Actor) {
+    const cr = await this.providerCr(crId, clientId);
+    if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can add scenarios');
+    this.assertProviderEditable(cr);
+    if (!dto.scenario?.trim()) throw new BadRequestException('Name the scenario');
+    const data = this.scenarioData(dto);
+    const consultantRemarks = dto.consultantRemarks?.trim() || null;
+    await this.prisma.$transaction(async (tx) => {
+      const last = await tx.changeRequestUatScenario.aggregate({ where: { changeRequestId: crId }, _max: { seq: true } });
+      await tx.changeRequestUatScenario.create({
+        data: {
+          ...(data as Prisma.ChangeRequestUatScenarioUncheckedCreateInput), clientId, changeRequestId: crId,
+          seq: (last._max.seq ?? 0) + 1, scenario: dto.scenario!.trim(), consultantRemarks,
+        },
+      });
+    });
+    return this.view(crId);
+  }
+
   async updateScenarioAsProvider(crId: string, scenarioId: string, dto: ProviderUatScenarioDto, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
-    if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can add remarks');
+    if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can edit scenarios');
     this.assertProviderEditable(cr);
-    const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId }, select: { id: true } });
+    const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId } });
     if (!row) throw new NotFoundException('Scenario not found');
+    const { consultantRemarks, ...fields } = dto;
     await this.prisma.changeRequestUatScenario.update({
       where: { id: scenarioId },
       data: {
-        ...(dto.consultantRemarks !== undefined ? { consultantRemarks: dto.consultantRemarks?.trim() || null } : {}),
-        ...(dto.ownership !== undefined ? { ownership: dto.ownership?.trim() || null } : {}),
+        ...this.scenarioData(fields, row),
+        ...(consultantRemarks !== undefined ? { consultantRemarks: consultantRemarks?.trim() || null } : {}),
       },
     });
+    return this.view(crId);
+  }
+
+  async removeScenarioAsProvider(crId: string, scenarioId: string, clientId: string, actor: Actor) {
+    const cr = await this.providerCr(crId, clientId);
+    if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can delete scenarios');
+    this.assertProviderEditable(cr);
+    const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId }, select: { id: true } });
+    if (!row) throw new NotFoundException('Scenario not found');
+    await this.prisma.changeRequestUatScenario.delete({ where: { id: scenarioId } }); // its defects keep their rows, scenario cleared
     return this.view(crId);
   }
 

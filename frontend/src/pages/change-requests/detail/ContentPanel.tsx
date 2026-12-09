@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import PicklistSelect from '@/components/PicklistSelect';
+import { useDateFormat } from '@/lib/dateFormat';
 import type { ChangeRequest } from '../changeRequestMeta';
 import { DetailsPanel, Field } from './section';
 
@@ -23,11 +24,11 @@ const seed = (cr: ChangeRequest) => ({
   priority: cr.priority ?? '',
   changeCoordinator: cr.changeCoordinator ?? '',
   changeOwner: cr.changeOwner ?? '',
-  comments: cr.comments ?? '',
 });
 
 export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
   const qc = useQueryClient();
+  const { fmtDate } = useDateFormat();
   const [form, setForm] = useState(() => seed(cr));
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
 
@@ -49,7 +50,6 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
       priority: form.priority,
       changeCoordinator: form.changeCoordinator,
       changeOwner: form.changeOwner,
-      comments: form.comments,
     }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['change-requests'] }); toast.success('Details saved'); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save'),
@@ -66,14 +66,17 @@ export default function ContentPanel({ cr }: { cr: ChangeRequest }) {
     >
       {/* Full width now, so the long text sits side by side. The customer it is
           for is in the page header, beside the CR title. */}
-      <fieldset disabled={cr.stage === 'Close'} className="grid grid-cols-1 gap-3 disabled:opacity-70 md:grid-cols-2 xl:grid-cols-4">
+      {/* Product · Priority · Required by date, then Title and Description
+          (client request; no Comments here). */}
+      <fieldset disabled={cr.stage === 'Close'} className="grid grid-cols-1 gap-3 disabled:opacity-70 md:grid-cols-3">
         {/* Product is picked on the New CR form and fixed after it; a CR records
             no module — Priority sits beside the Product (client request). */}
         {cr.productId && <Field label="Product"><p className="flex h-9 items-center text-sm">{cr.productName || '—'}</p></Field>}
         <Field label="Priority"><PicklistSelect listKey="priority" value={form.priority} onChange={(v) => set({ priority: v })} placeholder="Select a priority" /></Field>
-        <Field label="Title" className="md:col-span-2 xl:col-start-1"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
-        <Field label="Description" className="md:col-span-2"><Textarea rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
-        <Field label="Comments" className="md:col-span-2 xl:col-span-4"><Textarea rows={2} value={form.comments} onChange={(e) => set({ comments: e.target.value })} /></Field>
+        {/* The customer's own date, from their New CR form — shown only. */}
+        {!internal && <Field label="Required by date"><p className="flex h-9 items-center text-sm">{cr.requiredByDate ? fmtDate(cr.requiredByDate) : '—'}</p></Field>}
+        <Field label="Title" className="md:col-span-3"><Input value={form.title} onChange={(e) => set({ title: e.target.value })} /></Field>
+        <Field label="Description" className="md:col-span-3"><Textarea rows={4} value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
       </fieldset>
     </DetailsPanel>
   );

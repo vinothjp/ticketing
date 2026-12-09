@@ -11,7 +11,7 @@ import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
 
 const emptyDraft = {
-  productId: '', title: '', description: '', priority: '',
+  productId: '', title: '', description: '', priority: '', requiredByDate: '',
 };
 
 const Req = () => <span className="text-destructive">*</span>;
@@ -43,6 +43,7 @@ export default function CustomerChangeRequestCreatePage() {
       const res = await api.post('/api/my-change-requests', {
         productId: draft.productId,
         priority: opt(draft.priority),
+        requiredByDate: opt(draft.requiredByDate),
         title: draft.title.trim(),
         description: draft.description.trim(),
       });
@@ -76,7 +77,7 @@ export default function CustomerChangeRequestCreatePage() {
       </div>
 
       <div className="space-y-6">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-3">
           <CrProductFields
             products={products.data ?? []}
             ready={products.isSuccess}
@@ -84,6 +85,7 @@ export default function CustomerChangeRequestCreatePage() {
             onProduct={(productId) => set({ productId })}
             priority={draft.priority}
             onPriority={(priority) => set({ priority })}
+            requiredBy={{ value: draft.requiredByDate, onChange: (requiredByDate) => set({ requiredByDate }) }}
             emptyText="None of your products covers change requests — please contact us."
           />
         </div>

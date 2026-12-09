@@ -1988,6 +1988,7 @@ model ChangeRequest {
   fsdComments           String?                                  // sent to the customer with the FSD
   commercialAmount      Decimal?                                 // the quote; Admins and the customer only
   agreedDeliveryDate    DateTime?                                // sent with the quote at Commercial; agreed once the customer approves it
+  requiredByDate        DateTime?                                // the customer's own "required by" on their New CR form — shown only, gates nothing (client request)
 
   // Audit
   createdBy            String?

@@ -31,6 +31,8 @@ interface Defect {
 interface UatView {
   startedAt?: string | null; startedByName?: string | null; closedAt?: string | null; closedByName?: string | null;
   editable: boolean; providerEditable: boolean; scenarios: Scenario[]; defects: Defect[];
+  /** What still stands in the way of UAT closure (every scenario passed, every defect fixed). */
+  closureBlockers?: string[];
 }
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
 
@@ -48,8 +50,9 @@ const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : null);
  * UAT (client request; it replaced the old UAT fields). The customer kicks it
  * off, records the scenarios they test and raises defects against them, then
  * closes it; the provider adds consultant remarks, assigns and works the
- * defects and logs time on them. Editable from Implementation until the CR is
- * closed — closure marks UAT done (Release waits for it) but never locks it.
+ * defects and logs time on them. Editable from Implementation until UAT
+ * closure (client request), which needs every scenario passed and every defect
+ * fixed, moves the change to Release and locks UAT for both sides.
  *
  * `side` picks the routes and the controls: the customer's columns are theirs,
  * consultant remarks / assignee / status / time are the provider's. The scenarios
@@ -124,14 +127,15 @@ export default function UatPanel({
 
   if (!uat) return <p className="text-sm text-muted-foreground">Loading UAT…</p>;
   const started = !!uat.startedAt;
-  // The customer's side closes with the CR; the provider's never does once
-  // Implementation is reached (client request).
+  // Both sides lock on UAT closure (client request).
   const open = (customer ? uat.editable : uat.providerEditable) && started;
+  const blockers = uat.closureBlockers ?? [];
   const stop = { onClick: (e: SyntheticEvent) => e.stopPropagation() };
 
   // The scenarios are the provider's (client request): the Admin / functional
-  // agent write and edit them from Implementation until the CR is closed; the
-  // customer marks them Pass / Fail once they have kicked UAT off.
+  // agent write them from Implementation until UAT closure — one the customer
+  // has marked keeps its wording and can't be deleted; the customer marks them
+  // Pass / Fail once they have kicked UAT off.
   const providerEdit = !customer && handler && uat.providerEditable;
   const customerMark = customer && uat.editable && started;
   // The action column only when someone can act on a row (none on a closed CR / for a reader).
@@ -194,8 +198,8 @@ export default function UatPanel({
                   {rowActions && <TableCell className="w-px whitespace-nowrap" {...stop}>
                     {(providerEdit || customerMark) && (
                       <div className="flex justify-end">
-                        <Button size="icon" variant="ghost" className="size-8" title={customer ? 'Pass / Fail' : 'Edit'} onClick={() => setScenarioEdit(s)}><Pencil className="size-4" /></Button>
-                        {providerEdit && (
+                        <Button size="icon" variant="ghost" className="size-8" title={customer ? 'Pass / Fail' : s.status ? 'Edit consultant remarks' : 'Edit'} onClick={() => setScenarioEdit(s)}><Pencil className="size-4" /></Button>
+                        {providerEdit && !s.status && (
                           <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Delete"
                             onClick={async () => { if (await confirm({ title: `Delete scenario ${s.seq}?`, description: 'Its defects stay, without a scenario.', confirmText: 'Delete', destructive: true })) removeScenario.mutate(s.id); }}>
                             <Trash2 className="size-4" />
@@ -264,13 +268,18 @@ export default function UatPanel({
             ? <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">Closed {fmtDateTime(uat.closedAt)}{uat.closedByName ? ` by ${uat.closedByName}` : ''}</span>
             : <span className="ml-2 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">In progress</span>}
         </div>
+        {/* Closure waits for every scenario passed and every defect fixed (client
+            request); the reason shows on hover — a span, since a disabled
+            button shows no tooltip. */}
         {customer && open && !uat.closedAt && (
-          <Button size="sm" variant="outline" disabled={closeUat.isPending}
-            onClick={async () => {
-              if (await confirm({ title: 'Close UAT?', description: 'This marks UAT as done and moves the change on to Release. You can still edit your scenario results and defects until the change request is closed.', confirmText: 'Close UAT' })) closeUat.mutate();
-            }}>
-            <Flag className="size-3.5" />UAT closure
-          </Button>
+          <span title={blockers.length ? `UAT can't be closed yet:\n${blockers.join('\n')}` : 'Close UAT and move the change on to Release'}>
+            <Button size="sm" variant="outline" disabled={closeUat.isPending || blockers.length > 0}
+              onClick={async () => {
+                if (await confirm({ title: 'Close UAT?', description: 'This moves the change on to Release. UAT is then locked — scenario results and defects can no longer be changed.', confirmText: 'Close UAT' })) closeUat.mutate();
+              }}>
+              <Flag className="size-3.5" />UAT closure
+            </Button>
+          </span>
         )}
       </div>
 
@@ -392,6 +401,9 @@ function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
   save: (body: Record<string, unknown>) => Promise<UatView>; onSaved: (d: UatView) => void; onError: (e: any) => void;
 }) {
   const s = row === 'new' ? undefined : row;
+  // A scenario the customer has marked keeps its wording (client request):
+  // the provider may change only their consultant remarks.
+  const fixed = !customer && !!s?.status;
   const [f, setF] = useState({
     scenario: s?.scenario ?? '', startAt: toLocalInput(s?.startAt), endAt: toLocalInput(s?.endAt),
     clientRepresentative: s?.clientRepresentative ?? '', status: s?.status ?? '', clientRemarks: s?.clientRemarks ?? '',
@@ -402,6 +414,7 @@ function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
   const m = useMutation({
     mutationFn: () => save(customer
       ? { status: f.status, clientRemarks: f.clientRemarks }
+      : fixed ? { consultantRemarks: f.consultantRemarks }
       : {
           scenario: f.scenario.trim(), startAt: fromLocalInput(f.startAt), endAt: fromLocalInput(f.endAt),
           clientRepresentative: f.clientRepresentative, ownership: f.ownership, consultantRemarks: f.consultantRemarks,
@@ -426,6 +439,12 @@ function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
             </>
           ) : (
             <>
+              {fixed && (
+                <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                  The customer has marked this scenario {s!.status === 'PASS' ? 'Pass' : 'Fail'} — only your consultant remarks can change.
+                </p>
+              )}
+              <fieldset disabled={fixed} className="space-y-3 disabled:opacity-70">
               <F label="Scenario *"><Input value={f.scenario} onChange={(e) => set({ scenario: e.target.value })} placeholder="e.g. Master screen validation" /></F>
               <div className="grid gap-3 sm:grid-cols-2">
                 <F label="Start (date and time)"><Input type="datetime-local" value={f.startAt} onChange={(e) => set({ startAt: e.target.value })} /></F>
@@ -433,6 +452,7 @@ function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
                 <F label="Client representative"><Input value={f.clientRepresentative} onChange={(e) => set({ clientRepresentative: e.target.value })} /></F>
                 <F label="Ownership"><Input value={f.ownership} onChange={(e) => set({ ownership: e.target.value })} /></F>
               </div>
+              </fieldset>
               <F label="Consultant remarks"><Textarea rows={2} value={f.consultantRemarks} onChange={(e) => set({ consultantRemarks: e.target.value })} /></F>
             </>
           )}

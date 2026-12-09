@@ -208,6 +208,8 @@ export interface ChangeRequest extends ChangeRequestSummary {
   fsdComments?: string | null;
   commercialAmount?: string | number | null;
   agreedDeliveryDate?: string | null;
+  /** The customer's "required by" from their New CR form — shown only (client request). */
+  requiredByDate?: string | null;
   approvalStatus?: string | null;
   approvalReason?: string | null;
   description?: string | null;

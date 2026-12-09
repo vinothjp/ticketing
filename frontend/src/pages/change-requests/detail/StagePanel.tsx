@@ -22,11 +22,11 @@ import UatPanel from './UatPanel';
 // never as a line in the panel (client request).
 const STAGE_HINTS: Record<string, string> = {
   Submission: 'An Admin reviews the change: Commercial or Free, then the functional agent — a commercial change once the customer accepts the charge. Confirming the agent moves the change on (Planning, or Implementation for a free change).',
-  Planning: 'The functional agent sends the FSD for the customer’s approval. The change moves on by itself once they approve it.',
+  Planning: 'The functional agent sends the FSD for the customer’s approval. The change moves on by itself once they approve it, and Planning is then locked.',
   'Commercial': 'Admins only: send the commercial amount for the customer’s approval; the change moves to Implementation by itself once they approve it.',
-  Implementation: 'The work itself, as tasks, and the UAT scenarios the customer will test — added by the functional agent or an Admin. Save moves the change to UAT once every task is completed or cancelled and there is at least one scenario.',
-  UAT: 'Run by the customer: they kick it off, mark each scenario Pass or Fail and raise defects, then close it. You can still edit the scenarios, add consultant remarks, assign the defects and log time. Their UAT closure moves the change to Release.',
-  Release: 'Record how and when the change was released to production. Save moves the change to Review once the deployment date is entered.',
+  Implementation: 'The work itself, as tasks, and the UAT scenarios the customer will test — added by the functional agent or an Admin. Save moves the change to UAT once every task is completed or cancelled and there is at least one scenario; the tasks and schedule are then locked.',
+  UAT: 'Run by the customer: they kick it off, mark each scenario Pass or Fail and raise defects, then close it — once every scenario has passed and every defect is fixed. You can add scenarios (a marked one keeps its wording), add consultant remarks, assign the defects and log time. UAT closure moves the change to Release and locks UAT.',
+  Release: 'Record how and when the change was released to production. Save moves the change to Review once the deployment date is entered; Release is then locked.',
   Review: 'The customer writes their review of the change. Acknowledging it closes the change request.',
   Close: 'Reached when the customer’s review is acknowledged. The change request is closed.',
 };
@@ -106,13 +106,16 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   // Hidden from this viewer: the change has left Planning for CAB, where only
   // an Admin moves it on — Planning stays "current" for them, without Move.
   const waitingOnAdmin = hideCab && cr.stage === CAB_STAGE;
-  // UAT and Release open from Implementation, whether or not the change has
-  // reached them yet, and stay open until the CR is closed. A closed CR is a
-  // record: no stage is edited (client request; the server refuses it too).
+  // Every stage locks once the change moves past it (client request); UAT and
+  // Release open early, from Implementation, whether or not the change has
+  // reached them yet. A closed CR is a record: no stage is edited (the server
+  // refuses all of it too).
   const implIdx = ALL.indexOf('Implementation');
+  const crIdx = stageIndexIn(ALL, cr.stage);
   const closed = cr.stage === 'Close';
-  const openFromImplementation = !closed && (stage === 'UAT' || stage === 'Release') && stageIndexIn(ALL, cr.stage) >= implIdx;
-  const readOnly = closed || (openFromImplementation ? false : (relation === 'future' || waitingOnAdmin));
+  const locked = crIdx > ALL.indexOf(stage as (typeof ALL)[number]);
+  const openFromImplementation = !closed && !locked && (stage === 'UAT' || stage === 'Release') && crIdx >= implIdx;
+  const readOnly = closed || locked || (openFromImplementation ? false : (relation === 'future' || waitingOnAdmin));
   const canAdvance = relation === 'current' && !!nextStage && !waitingOnAdmin;
   const handlerHere = !!user && (user.roles.includes('Admin') || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id));
 
@@ -231,7 +234,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
             Planning is complete. An Admin will take the change on to Implementation.
           </p>
         )}
-        {readOnly && !closed && !(waitingOnAdmin && stage === 'Planning') && (
+        {readOnly && !closed && !locked && !(waitingOnAdmin && stage === 'Planning') && (
           <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
             This stage becomes active once the previous stage is completed. You can view it, but not edit or complete it yet.
           </p>

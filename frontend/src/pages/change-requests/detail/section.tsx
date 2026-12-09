@@ -95,20 +95,14 @@ export function ReadField({ label, children, className = '' }: { label: string; 
   );
 }
 
-const DETAILS_OPEN_KEY = 'cr-details-open';
-
 /**
  * Whether the CR's Details panel is open — toggled from the page header
- * (client request: the Details card moved up there), remembered per browser.
+ * (client request: the Details card moved up there). It starts closed every
+ * time a CR is opened (client request — no longer remembered).
  */
 export function useDetailsOpen() {
-  const [open, setOpen] = useState(() => {
-    try { return localStorage.getItem(DETAILS_OPEN_KEY) === '1'; } catch { return false; }
-  });
-  const toggle = () => setOpen((o) => {
-    try { localStorage.setItem(DETAILS_OPEN_KEY, o ? '0' : '1'); } catch { /* storage disabled */ }
-    return !o;
-  });
+  const [open, setOpen] = useState(false);
+  const toggle = () => setOpen((o) => !o);
   return [open, toggle] as const;
 }
 

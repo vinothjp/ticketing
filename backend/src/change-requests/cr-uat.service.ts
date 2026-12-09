@@ -6,7 +6,7 @@ import { CrOptionsService } from './cr-options.service';
 import { CrNotifyService } from './cr-notify.service';
 import { logCrActivity } from './cr-activity';
 import { crTaskAssignees } from './cr-product';
-import { stagesFor } from './change-stage';
+import { stageIndex } from './change-stage';
 import type {
   CustomerUatDefectDto, CustomerUatScenarioDto, ProviderUatDefectDto, ProviderUatScenarioDto, UatTimeDto,
 } from './dto/change-request.dto';
@@ -17,6 +17,8 @@ type CrState = { id: string; clientId: string; stage: string | null; billing: st
 
 const DEFECT_STATUS_LIST = 'defect_status';
 const defectCode = (n: number) => `D-${String(n).padStart(3, '0')}`;
+/** A solved defect (client request: Open · In progress · Fixed — Retest and Closed were dropped). */
+const isFixed = (status: string) => status.trim().toLowerCase() === 'fixed';
 /** What a scenario row is written from — the provider's fields or the customer's verdict. */
 type ScenarioFields = {
   scenario?: string; startAt?: string | null; endAt?: string | null; clientRepresentative?: string | null;
@@ -29,10 +31,9 @@ const CR_SELECT = { id: true, clientId: true, stage: true, billing: true, uatSta
  * UAT, run by the customer (client request; it replaced the old UAT fields).
  * The customer kicks it off, records the scenarios they test, raises defects
  * against them and closes it. The provider adds its remarks, assigns and works
- * the defects and logs time on them. The customer's side is open from
- * Implementation until the CR is closed; the provider's side from
- * Implementation for good. Closure marks UAT done (Move to Release waits for
- * it) but never locks it.
+ * the defects and logs time on them. Both sides are open from Implementation
+ * until UAT closure (client request): closure needs every scenario passed and
+ * every defect fixed, moves the change to Release and locks UAT for good.
  */
 @Injectable()
 export class CrUatService {
@@ -45,31 +46,32 @@ export class CrUatService {
 
   // ---- shared -----------------------------------------------------------------
 
-  /** Implementation onwards, until Close. */
-  private uatEditable(cr: Pick<CrState, 'stage' | 'billing'>) {
-    const stages = stagesFor(cr.billing);
-    const at = stages.indexOf((cr.stage ?? 'Submission') as (typeof stages)[number]);
-    return cr.stage !== 'Close' && at >= stages.indexOf('Implementation');
+  /**
+   * UAT is open — to the customer and the provider alike — from Implementation
+   * until UAT closure (client request): once closed (the change has moved on to
+   * Release) nobody edits a scenario, a defect or its time again.
+   */
+  private uatEditable(cr: Pick<CrState, 'stage' | 'uatClosedAt'>) {
+    const at = stageIndex(cr.stage);
+    return !cr.uatClosedAt && at >= stageIndex('Implementation') && at <= stageIndex('UAT');
   }
 
   private assertEditable(cr: CrState) {
-    if (!this.uatEditable(cr)) {
-      throw new BadRequestException(cr.stage === 'Close' ? 'The change request is closed' : 'UAT opens once the change reaches Implementation');
-    }
+    if (this.uatEditable(cr)) return;
+    if (cr.stage === 'Close') throw new BadRequestException('The change request is closed');
+    if (cr.uatClosedAt || stageIndex(cr.stage) > stageIndex('UAT')) throw new BadRequestException('UAT is closed — it can no longer be changed');
+    throw new BadRequestException('UAT opens once the change reaches Implementation');
   }
 
-  /**
-   * The provider's side (consultant remarks, defects, time) opens at
-   * Implementation and stays open until the CR is closed (client request —
-   * once closed, nothing on a change request is edited).
-   */
-  private providerEditable(cr: Pick<CrState, 'stage' | 'billing'>) {
-    const stages = stagesFor(cr.billing);
-    return cr.stage !== 'Close' && stages.indexOf((cr.stage ?? 'Submission') as (typeof stages)[number]) >= stages.indexOf('Implementation');
-  }
-
-  private assertProviderEditable(cr: CrState) {
-    if (!this.providerEditable(cr)) throw new BadRequestException(cr.stage === 'Close' ? 'The change request is closed' : 'UAT opens once the change reaches Implementation');
+  /** What still stands in the way of UAT closure: every scenario passed, every defect fixed (client request). */
+  private closureBlockers(scenarios: { seq: number; status: string | null }[], defects: { defectNumber: number; status: string }[]) {
+    const out: string[] = [];
+    if (!scenarios.length) out.push('There are no scenarios to test');
+    const notPassed = scenarios.filter((s) => s.status !== 'PASS').map((s) => s.seq);
+    if (notPassed.length) out.push(`${notPassed.length === 1 ? 'Scenario' : 'Scenarios'} ${notPassed.join(', ')} not passed`);
+    const open = defects.filter((d) => !isFixed(d.status)).map((d) => defectCode(d.defectNumber));
+    if (open.length) out.push(`${open.length === 1 ? 'Defect' : 'Defects'} ${open.join(', ')} not fixed`);
+    return out;
   }
 
   private assertStarted(cr: CrState) {
@@ -120,7 +122,9 @@ export class CrUatService {
       startedAt: cr.uatStartedAt, startedByName: cr.uatStartedByName,
       closedAt: cr.uatClosedAt, closedByName: cr.uatClosedByName,
       editable: this.uatEditable(cr),
-      providerEditable: this.providerEditable(cr),
+      // Kept for the screens: both sides now open and lock together.
+      providerEditable: this.uatEditable(cr),
+      closureBlockers: this.closureBlockers(scenarios, defects),
       scenarios,
       defects: defects.map(({ timeLogs, ...d }) => ({
         ...d,
@@ -164,6 +168,13 @@ export class CrUatService {
     const cr = await this.customerCr(crId, actor);
     this.assertStarted(cr);
     if (cr.uatClosedAt) throw new BadRequestException('UAT is already closed');
+    if (cr.stage !== 'UAT') throw new BadRequestException('UAT closes once the change has reached UAT');
+    const [scenarios, defects] = await Promise.all([
+      this.prisma.changeRequestUatScenario.findMany({ where: { changeRequestId: crId }, select: { seq: true, status: true }, orderBy: { seq: 'asc' } }),
+      this.prisma.changeRequestUatDefect.findMany({ where: { changeRequestId: crId }, select: { defectNumber: true, status: true }, orderBy: { defectNumber: 'asc' } }),
+    ]);
+    const blockers = this.closureBlockers(scenarios, defects);
+    if (blockers.length) throw new BadRequestException(`UAT can't be closed yet: ${blockers.join('; ')}`);
     await this.prisma.changeRequest.update({
       where: { id: crId }, data: { uatClosedAt: new Date(), uatClosedByName: await this.nameOf(actor.id) },
     });
@@ -286,12 +297,15 @@ export class CrUatService {
   /**
    * The scenarios are the provider's (client request): the Admin or the
    * functional agent writes them at Implementation — they come back in UAT for
-   * the customer to pass or fail — and may edit them until the CR is closed.
+   * the customer to pass or fail. New ones may be added until UAT closure; one
+   * the customer has marked Pass or Fail keeps its wording (only consultant
+   * remarks still change) and can't be deleted, so a verdict always matches
+   * what was tested.
    */
   async addScenarioAsProvider(crId: string, dto: ProviderUatScenarioDto, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
     if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can add scenarios');
-    this.assertProviderEditable(cr);
+    this.assertEditable(cr);
     if (!dto.scenario?.trim()) throw new BadRequestException('Name the scenario');
     const data = this.scenarioData(dto);
     const consultantRemarks = dto.consultantRemarks?.trim() || null;
@@ -310,10 +324,13 @@ export class CrUatService {
   async updateScenarioAsProvider(crId: string, scenarioId: string, dto: ProviderUatScenarioDto, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
     if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can edit scenarios');
-    this.assertProviderEditable(cr);
+    this.assertEditable(cr);
     const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId } });
     if (!row) throw new NotFoundException('Scenario not found');
     const { consultantRemarks, ...fields } = dto;
+    if (row.status && this.rewords(row, fields)) {
+      throw new BadRequestException(`The customer has marked scenario ${row.seq} ${row.status === 'PASS' ? 'Pass' : 'Fail'} — only consultant remarks can change now`);
+    }
     await this.prisma.changeRequestUatScenario.update({
       where: { id: scenarioId },
       data: {
@@ -327,11 +344,27 @@ export class CrUatService {
   async removeScenarioAsProvider(crId: string, scenarioId: string, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
     if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can delete scenarios');
-    this.assertProviderEditable(cr);
-    const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId }, select: { id: true } });
+    this.assertEditable(cr);
+    const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId }, select: { id: true, seq: true, status: true } });
     if (!row) throw new NotFoundException('Scenario not found');
+    if (row.status) throw new BadRequestException(`The customer has marked scenario ${row.seq} ${row.status === 'PASS' ? 'Pass' : 'Fail'} — it can no longer be deleted`);
     await this.prisma.changeRequestUatScenario.delete({ where: { id: scenarioId } }); // its defects keep their rows, scenario cleared
     return this.view(crId);
+  }
+
+  /** Would these provider fields change what the scenario says? */
+  private rewords(
+    row: { scenario: string; startAt: Date | null; endAt: Date | null; clientRepresentative: string | null; ownership: string | null },
+    f: ScenarioFields,
+  ) {
+    const text = (v: string | null | undefined, cur: string | null) => v !== undefined && (v?.trim() || null) !== (cur?.trim() || null);
+    const when = (v: string | null | undefined, cur: Date | null) => {
+      if (v === undefined) return false;
+      const d = this.parseWhen(v, 'Date');
+      return (d?.getTime() ?? null) !== (cur?.getTime() ?? null);
+    };
+    return text(f.scenario, row.scenario) || text(f.clientRepresentative, row.clientRepresentative) || text(f.ownership, row.ownership)
+      || when(f.startAt, row.startAt) || when(f.endAt, row.endAt);
   }
 
   /**
@@ -340,7 +373,7 @@ export class CrUatService {
    */
   async updateDefectAsProvider(crId: string, defectId: string, dto: ProviderUatDefectDto, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
-    this.assertProviderEditable(cr);
+    this.assertEditable(cr);
     const row = await this.prisma.changeRequestUatDefect.findFirst({ where: { id: defectId, changeRequestId: crId } });
     if (!row) throw new NotFoundException('Defect not found');
     const handler = this.handles(cr, actor);
@@ -402,7 +435,7 @@ export class CrUatService {
   /** Hours on a defect, added as entries like task time — the assignee's, the functional agent's or an Admin's. */
   async logTime(crId: string, defectId: string, dto: UatTimeDto, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
-    this.assertProviderEditable(cr);
+    this.assertEditable(cr);
     const row = await this.prisma.changeRequestUatDefect.findFirst({ where: { id: defectId, changeRequestId: crId }, select: { assigneeUserId: true } });
     if (!row) throw new NotFoundException('Defect not found');
     if (!this.handles(cr, actor) && row.assigneeUserId !== actor.id) throw new ForbiddenException('Only the assignee, the functional agent or an Admin can log time');

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Combobox } from '@/components/ui/combobox';
 import PicklistSelect from '@/components/PicklistSelect';
+import { DateField } from '@/components/ui/date-field';
 import { CR_LIST_ROWS } from './OptionSelect';
 import type { CrProductOption } from './changeRequestMeta';
 
@@ -16,7 +17,7 @@ const Req = () => <span className="text-destructive">*</span>;
  * ticket priority list.
  */
 export function CrProductFields({
-  products, ready, productId, onProduct, priority, onPriority, emptyText,
+  products, ready, productId, onProduct, priority, onPriority, emptyText, requiredBy,
 }: {
   products: CrProductOption[];
   /** Whether the list has loaded — before that the empty hint would be a lie. */
@@ -26,6 +27,8 @@ export function CrProductFields({
   priority: string;
   onPriority: (priority: string) => void;
   emptyText: string;
+  /** The customer's form only (client request): when they need it — informational, never enforced. */
+  requiredBy?: { value: string; onChange: (v: string) => void };
 }) {
   // One product to choose from: it is picked and shown as text, not a
   // dropdown (client request — as the New Ticket form does).
@@ -55,6 +58,12 @@ export function CrProductFields({
         <label className="text-sm font-medium">Priority</label>
         <PicklistSelect listKey="priority" value={priority} onChange={onPriority} placeholder="Select a priority" />
       </div>
+      {requiredBy && (
+        <div className="min-w-0 space-y-1.5">
+          <label className="text-sm font-medium">Required by date</label>
+          <DateField value={requiredBy.value} onChange={requiredBy.onChange} min={new Date().toLocaleDateString('en-CA')} />
+        </div>
+      )}
     </>
   );
 }

@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Plus, Search, ChevronLeft, ChevronRight,
-  Hash, AlignLeft, User, Milestone, CircleDot } from 'lucide-react';
+  Hash, AlignLeft, User, Milestone, Building2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -29,7 +28,7 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
 
 import { cn } from '@/lib/utils';
 import {
-  crStatusVariant, crApprovalMeta, crOptionsQuery, crBuckets, CR_TILE_TONE,
+  crOptionsQuery, crBuckets, CR_TILE_TONE,
   type ChangeRequestSummary, type CrOption, type CrBucket, type CrTileTone,
   hidesCab, shownStage,
 } from './changeRequestMeta';
@@ -163,11 +162,12 @@ export default function ChangeRequestListPage() {
           <Table className="table-fixed">
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
-                <TableHead className="w-[9%] overflow-hidden border-r"><HeadLabel icon={Hash}>Number</HeadLabel></TableHead>
-                <TableHead className="w-[36%] overflow-hidden border-r"><HeadLabel icon={AlignLeft}>Title</HeadLabel></TableHead>
-                <TableHead className="w-[20%] overflow-hidden border-r"><HeadLabel icon={User}>Functional agent</HeadLabel></TableHead>
-                <TableHead className="w-[17%] overflow-hidden border-r"><HeadLabel icon={Milestone}>Stage</HeadLabel></TableHead>
-                <TableHead className="w-[18%] overflow-hidden border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+                {/* No Status column (client request) — the client in its place. */}
+                <TableHead className="w-[11%] overflow-hidden border-r"><HeadLabel icon={Hash}>CR no</HeadLabel></TableHead>
+                <TableHead className="w-[34%] overflow-hidden border-r"><HeadLabel icon={AlignLeft}>Title</HeadLabel></TableHead>
+                <TableHead className="w-[20%] overflow-hidden border-r"><HeadLabel icon={Building2}>Client</HeadLabel></TableHead>
+                <TableHead className="w-[18%] overflow-hidden border-r"><HeadLabel icon={User}>Functional agent</HeadLabel></TableHead>
+                <TableHead className="w-[17%] overflow-hidden"><HeadLabel icon={Milestone}>Stage</HeadLabel></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -177,10 +177,7 @@ export default function ChangeRequestListPage() {
                 </TableRow>
               )}
               {paged.map((c) => {
-                // While a CR is awaiting/rejected by the customer, that's the one
-                // status that matters — it replaces the workflow status entirely.
-                const appr = c.approvalStatus === 'PENDING' || c.approvalStatus === 'REJECTED'
-                  ? crApprovalMeta(c.approvalStatus) : null;
+                const client = c.changeSource === 'INTERNAL' ? 'Internal change' : c.customer?.trim() || null;
                 return (
                 <TableRow key={c.id} className="cursor-pointer" onClick={() => navigate(`/change-requests/${c.id}`)}>
                   <TableCell className="overflow-hidden border-r">
@@ -190,23 +187,19 @@ export default function ChangeRequestListPage() {
                     <span className="block truncate" title={c.title}>{c.title}</span>
                   </TableCell>
                   <TableCell className="overflow-hidden border-r">
+                    {client
+                      ? <span className={cn('block truncate', c.changeSource === 'INTERNAL' && 'text-muted-foreground')} title={client}>{client}</span>
+                      : <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  <TableCell className="overflow-hidden border-r">
                     {c.functionalAgentName
                       ? <span className="block truncate" title={c.functionalAgentName}>{c.functionalAgentName}</span>
                       : <span className="text-muted-foreground">—</span>}
                   </TableCell>
-                  <TableCell className="overflow-hidden border-r">
+                  <TableCell className="overflow-hidden">
                     {c.stage
                       ? <span className="inline-block max-w-full truncate rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary" title={shownStage(c.stage, hideCab)}>{shownStage(c.stage, hideCab)}</span>
                       : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="overflow-hidden border-r">
-                    {appr ? (
-                      <span className={`inline-block max-w-full truncate rounded-full border px-2 py-0.5 text-xs font-medium ${appr.cls}`} title={appr.label}>
-                        {appr.label}
-                      </span>
-                    ) : (
-                      <Badge variant={crStatusVariant(c.status)} className="max-w-full truncate" title={c.status}>{c.status}</Badge>
-                    )}
                   </TableCell>
                 </TableRow>
                 );

@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CrOptionsService } from './cr-options.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChangeRequestDto, CreateCustomerChangeRequestDto, UpdateChangeRequestDto } from './dto/change-request.dto';
-import { CAB_STAGE, stagesFor } from './change-stage';
+import { CAB_STAGE, CHANGE_STAGES, stageIndex, stagesFor } from './change-stage';
 import { CrNotifyService } from './cr-notify.service';
 import { assertCrWithinContract } from './cr-limits';
 import { crAgentCandidates, crProductsFor, resolveCrProduct } from './cr-product';
@@ -16,6 +16,15 @@ type CustomerActor = { id: string; clientId: string; customerCompanyId: string }
 
 const toDate = (v?: string | null) => (v ? new Date(v) : null);
 const trimOrNull = (v?: string | null) => (v && v.trim() ? v.trim() : null);
+/**
+ * The fields a stage owns — locked, with that stage's notes, once the change
+ * has moved past the stage (client request). UAT locks in cr-uat.service.ts.
+ */
+const STAGE_FIELDS: Record<string, readonly (keyof UpdateChangeRequestDto)[]> = {
+  Planning: ['impact', 'risk', 'benefitToCustomer', 'servicesAffected'],
+  Implementation: ['crStartDate', 'crEndDate', 'estimatedHours'],
+  Release: ['deploymentPlan', 'goLiveChecklist', 'rollbackPlan', 'transportList', 'deploymentDate', 'supportWindow'],
+};
 
 @Injectable()
 export class ChangeRequestsService {
@@ -213,10 +222,18 @@ export class ChangeRequestsService {
       select: { name: true },
     });
     if (!company) throw new NotFoundException('Company not found');
+    // "Required by" is the customer's to say when they need it (client request):
+    // shown on the Details, gating no stage. Not in the past.
+    const { requiredByDate: requiredBy, ...fields } = dto;
+    const requiredByDate = requiredBy ? new Date(requiredBy) : null;
+    if (requiredBy && requiredBy.slice(0, 10) < new Date().toISOString().slice(0, 10)) {
+      throw new BadRequestException('The required by date cannot be in the past');
+    }
     const created = await this.create(
-      { ...dto, changeSource: 'CUSTOMER', customerCompanyId: actor.customerCompanyId, customer: company.name },
+      { ...fields, changeSource: 'CUSTOMER', customerCompanyId: actor.customerCompanyId, customer: company.name },
       actor.clientId, actor, 'Raised by the customer',
     );
+    if (requiredByDate) await this.prisma.changeRequest.update({ where: { id: created.id }, data: { requiredByDate } });
     // Who hears of it is the Email Configuration's CR_RAISED row (Admins by default).
     this.notify.fire(actor.clientId, 'CR_RAISED', created.id, {
       bellTitle: `New change request from ${company.name}`,
@@ -440,6 +457,29 @@ export class ChangeRequestsService {
     const cr = await this.findOne(id, clientId);
     this.assertNotClosed(cr);
     const has = (k: keyof UpdateChangeRequestDto) => dto[k] !== undefined;
+    // A stage the change has moved past is a record (client request): its own
+    // fields and its notes no longer change. A value sent unchanged is let through.
+    const norm = (v: unknown) => {
+      if (v === undefined || v === null || v === '') return null;
+      if (v instanceof Date) return v.getTime();
+      if (typeof v === 'object' && 'toNumber' in (v as object)) return (v as { toNumber(): number }).toNumber();
+      return v;
+    };
+    const differs = (k: keyof UpdateChangeRequestDto) => {
+      if (!has(k)) return false;
+      const cur = (cr as Record<string, unknown>)[k];
+      const next = dto[k];
+      if (cur instanceof Date || k.endsWith('Date')) return norm(toDate(next as string | null)) !== norm(cur);
+      if (k === 'estimatedHours') return norm(next) !== norm(cur) && Number(norm(next)) !== Number(norm(cur));
+      return norm(typeof next === 'string' ? trimOrNull(next) : next) !== norm(typeof cur === 'string' ? trimOrNull(cur) : cur);
+    };
+    const noteOf = (v: unknown, stage: string) => ((v ?? {}) as Record<string, string | undefined>)[stage]?.trim() || '';
+    for (const stage of CHANGE_STAGES) {
+      if (stageIndex(cr.stage) <= stageIndex(stage)) break;
+      if ((STAGE_FIELDS[stage] ?? []).some(differs) || (has('stageNotes') && noteOf(dto.stageNotes, stage) !== noteOf(cr.stageNotes, stage))) {
+        throw new BadRequestException(`${stage} is complete — it can no longer be changed`);
+      }
+    }
 
     // Merge incoming dates over current values, then validate the ordering.
     const merged = {
@@ -618,6 +658,11 @@ export class ChangeRequestsService {
       clientId, changeRequestId: id, actorUserId: actorId, type: 'STAGE_CHANGED',
       summary: `Moved from ${from} to ${to} — ${why}`, meta: { from, to, auto: true },
     });
+  }
+
+  /** A stage the change has moved past is a record (client request). */
+  assertStageOpen(cr: { stage: string | null }, stage: string, message: string) {
+    if (stageIndex(cr.stage) > stageIndex(stage)) throw new BadRequestException(message);
   }
 
   /** A closed CR is a record (client request): no stage, detail or task is edited. */

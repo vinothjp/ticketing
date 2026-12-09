@@ -1,4 +1,4 @@
-import { shownStage, type ChangeRequest } from '../changeRequestMeta';
+import { shownStage, stageIndexIn, stagesFor, type ChangeRequest } from '../changeRequestMeta';
 import StagePipeline from './StagePipeline';
 import CrTasksPanel from './CrTasksPanel';
 import UatPanel from './UatPanel';
@@ -23,7 +23,8 @@ export default function TaskOnlyView({ cr, userId }: { cr: ChangeRequest; userId
     <div className="space-y-4">
       {/* Shows where the change is; picking a stage changes nothing here. */}
       <StagePipeline cr={cr} selected={shownStage(cr.stage, true)} onSelect={() => {}} hideCab />
-      {card('Tasks', <CrTasksPanel cr={cr} />)}
+      {/* The tasks lock once the change has left Implementation (client request). */}
+      {card('Tasks', <CrTasksPanel cr={cr} readOnly={stageIndexIn(stagesFor(cr.billing), cr.stage) > stagesFor(cr.billing).indexOf('Implementation') || cr.stage === 'Close'} />)}
       {/* UAT defects: an assignee moves their defect's status and logs time on it. */}
       {card('UAT', <UatPanel crId={cr.id} side="provider" userId={userId} />)}
       {card('Audit history', <CrHistory url={`/api/change-requests/${cr.id}/history`} />)}

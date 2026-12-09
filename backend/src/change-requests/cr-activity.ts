@@ -71,6 +71,7 @@ export const CUSTOMER_SELECT = {
   crEndDate: true,
   estimatedHours: true,
   agreedDeliveryDate: true,
+  requiredByDate: true,
   // The Release stage's record — shown to the customer too (client request).
   deploymentPlan: true,
   goLiveChecklist: true,

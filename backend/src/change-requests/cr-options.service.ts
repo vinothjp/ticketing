@@ -8,7 +8,9 @@ type Actor = { id: string };
 // People / customer / project / module lists start empty for admins to fill.
 const DEFAULT_OPTIONS: Record<string, string[]> = {
   // UAT defect statuses (client request — admin-editable, never hard-coded).
-  defect_status: ['Open', 'In progress', 'Fixed', 'Retest', 'Closed'],
+  // "Retest" and "Closed" were dropped (client request; the customer's retest
+  // is the scenario's Pass — manual/cr_defect_status_drop_closed.sql).
+  defect_status: ['Open', 'In progress', 'Fixed'],
   // Change Management (ITIL) lists — General section.
   change_type: ['Emergency', 'Major', 'Minor', 'Standard'],
   change_group: ['Infrastructure', 'Software'],

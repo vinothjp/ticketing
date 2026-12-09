@@ -24,6 +24,8 @@ export class CreateCustomerChangeRequestDto {
   @IsOptional() @IsString() objective?: string;
   @IsOptional() @IsString() reasonForCr?: string;
   @IsOptional() @IsString() benefitToCustomer?: string;
+  // When they need it (client request) — informational only, never enforced.
+  @IsOptional() @IsDateString() requiredByDate?: string;
 }
 
 export class CreateChangeRequestDto {

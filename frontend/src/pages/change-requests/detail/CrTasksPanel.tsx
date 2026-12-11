@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { dateVal, type ChangeRequest } from '../changeRequestMeta';
+import ReopenReasonDialog, { TimeAndReopens, type ReopenEntry } from './ReopenReasonDialog';
 
 interface CrTask {
   id: string;
@@ -33,6 +34,8 @@ interface CrTask {
   /** Hours booked — a parent's is the sum beneath it. */
   timeSpent?: number;
   timeLogs?: TimeLog[];
+  /** Each time it was taken back out of Completed, and why. */
+  reopens?: ReopenEntry[];
 }
 interface TimeLog { id: string; hours: number; note?: string | null; userName?: string | null; createdAt: string }
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
@@ -82,7 +85,9 @@ function wbsRows(tasks: CrTask[]): Row[] {
 }
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
-const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN', parentTaskId: '', logHours: '' };
+const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN', parentTaskId: '', logHours: '', reopenNote: '' };
+/** Leaving Completed for Open / In progress is a reopen. */
+const isReopen = (from?: string, to?: string) => from === 'DONE' && (to === 'OPEN' || to === 'IN_PROGRESS');
 
 /**
  * The Implementation stage's tasks as a WBS tree (client request — the Projects
@@ -102,6 +107,8 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
   // Completing a task asks for its hours first (client request); Log time books more while it is worked.
   const [completing, setCompleting] = useState<CrTask | null>(null);
   const [timeFor, setTimeFor] = useState<CrTask | null>(null);
+  // Completed → back to work asks why (client request).
+  const [reopening, setReopening] = useState<{ task: CrTask; status: string } | null>(null);
   const { confirm, ConfirmDialog } = useConfirm();
   const [editing, setEditing] = useState<CrTask | 'new' | null>(null);
   const [form, setForm] = useState(blank);
@@ -161,6 +168,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
       const body: Record<string, unknown> = { ...payload, status: form.status };
       if (form.status === 'DONE') delete body.assigneeUserId;
       if (form.status === 'DONE' && t.status !== 'DONE' && Number(form.logHours) > 0) body.logHours = Number(form.logHours);
+      if (isReopen(t.status, form.status)) body.reopenNote = form.reopenNote.trim();
       return api.patch(`/api/change-requests/${cr.id}/tasks/${t.id}`, body);
     },
     onSuccess: () => { invalidate(); setEditing(null); toast.success(editing === 'new' ? 'Task added' : 'Task saved'); },
@@ -193,7 +201,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
   const open = (t: CrTask | 'new', parentTaskId = '') => {
     setForm(t === 'new' ? { ...blank, parentTaskId } : {
       title: t.title, description: t.description ?? '', assigneeUserId: t.assigneeUserId ?? '',
-      dueDate: dateVal(t.dueDate), status: t.status, parentTaskId: t.parentTaskId ?? '', logHours: '',
+      dueDate: dateVal(t.dueDate), status: t.status, parentTaskId: t.parentTaskId ?? '', logHours: '', reopenNote: '',
     });
     setEditing(t);
   };
@@ -293,6 +301,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                         if (!v || v === t.status) return;
                         // Only a task with no time logged asks for it (client request).
                         if (v === 'DONE' && !(t.timeSpent ?? 0)) setCompleting(t);
+                        else if (isReopen(t.status, v)) setReopening({ task: t, status: v });
                         else setStatus.mutate({ id: t.id, status: v });
                       }}
                     >
@@ -411,6 +420,12 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                 <Input type="number" min="0" step="0.25" value={form.logHours} onChange={(e) => setForm((f) => ({ ...f, logHours: e.target.value }))} placeholder="e.g. 1.5" />
               </div>
             )}
+            {editing !== 'new' && isReopen(editing?.status, form.status) && (
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Why is it being reopened? <span className="text-destructive">*</span></label>
+                <Textarea rows={2} value={form.reopenNote} onChange={(e) => setForm((f) => ({ ...f, reopenNote: e.target.value }))} placeholder="e.g. The fix failed on retest" />
+              </div>
+            )}
             {editing !== 'new' && form.status === 'DONE' && (
               <p className="text-xs text-muted-foreground">A Completed task keeps its assignee — set it back to In progress to reassign it.</p>
             )}
@@ -418,7 +433,8 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
             <Button disabled={!form.title.trim() || save.isPending
-              || (editing !== 'new' && !editingRow?.hasChildren && form.status === 'DONE' && editing?.status !== 'DONE' && !(editing?.timeSpent ?? 0) && !(Number(form.logHours) > 0))}
+              || (editing !== 'new' && !editingRow?.hasChildren && form.status === 'DONE' && editing?.status !== 'DONE' && !(editing?.timeSpent ?? 0) && !(Number(form.logHours) > 0))
+              || (editing !== 'new' && isReopen(editing?.status, form.status) && !form.reopenNote.trim())}
               onClick={() => save.mutate()}>
               {save.isPending ? 'Saving…' : editing === 'new' ? 'Add task' : 'Save'}
             </Button>
@@ -429,6 +445,11 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
         <TimeDialog task={completing} completing fmtDateTime={fmtDateTime} onClose={() => setCompleting(null)}
           save={(b) => api.patch(`/api/change-requests/${cr.id}/tasks/${completing.id}`, { status: 'DONE', logHours: b.hours, logNote: b.note })}
           onSaved={() => { invalidate(); setCompleting(null); toast.success('Task completed'); }} onError={err} />
+      )}
+      {reopening && (
+        <ReopenReasonDialog title={`Reopen ${reopening.task.title}`} onClose={() => setReopening(null)}
+          save={(reason) => api.patch(`/api/change-requests/${cr.id}/tasks/${reopening.task.id}`, { status: reopening.status, reopenNote: reason })}
+          onSaved={() => { invalidate(); setReopening(null); toast.success('Task reopened'); }} onError={err} />
       )}
       {timeFor && (
         <TimeDialog task={tasks.find((x) => x.id === timeFor.id) ?? timeFor} fmtDateTime={fmtDateTime} onClose={() => setTimeFor(null)}
@@ -456,23 +477,14 @@ function TimeDialog({ task, completing = false, fmtDateTime, onClose, save, onSa
     onError,
   });
   const logs = task.timeLogs ?? [];
+  const reopens = task.reopens ?? [];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>{completing ? `Complete ${task.title}` : `Log time · ${task.title}`}</DialogTitle></DialogHeader>
         <div className="space-y-3">
           {completing && <p className="text-sm text-muted-foreground">Log the time this task took — it moves to Completed when you save. Time spent is the total of every entry.</p>}
-          {logs.length > 0 && (
-            <ul className="divide-y rounded-md border text-sm">
-              {logs.map((l) => (
-                <li key={l.id} className="flex justify-between gap-3 px-3 py-1.5">
-                  <span className="min-w-0 truncate">{l.userName || '—'}{l.note ? ` · ${l.note}` : ''}</span>
-                  <span className="shrink-0 text-muted-foreground">{l.hours} h · {fmtDateTime(l.createdAt)}</span>
-                </li>
-              ))}
-              <li className="flex justify-between px-3 py-1.5 font-medium"><span>Total</span><span>{task.timeSpent ?? 0} h</span></li>
-            </ul>
-          )}
+          <TimeAndReopens logs={logs} reopens={reopens} total={task.timeSpent ?? 0} fmtDateTime={fmtDateTime} />
           <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
             <div className="space-y-1.5"><label className="text-sm font-medium">Hours *</label><Input type="number" min="0" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} /></div>
             <div className="space-y-1.5"><label className="text-sm font-medium">Note</label><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was done" /></div>

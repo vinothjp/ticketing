@@ -96,6 +96,25 @@ export interface CrActivityInput {
 }
 
 /** Record an entry, naming the actor by full name. Never throws: a history entry must not undo the change it records. */
+/** A Completed CR task / a Fixed UAT defect taken back to work, with its reason (client request). */
+export const TASK_REOPENED = 'TASK_REOPENED';
+export const DEFECT_REOPENED = 'DEFECT_REOPENED';
+
+/** The reopen reasons on a CR's tasks or defects, keyed by the item's id (from `meta[key]`), oldest first. */
+export async function reopensBy(prisma: PrismaService, changeRequestId: string, type: string, key: 'taskId' | 'defectId') {
+  const rows = await prisma.changeRequestActivity.findMany({
+    where: { changeRequestId, type }, orderBy: { createdAt: 'asc' },
+    select: { actorName: true, createdAt: true, meta: true },
+  });
+  const out = new Map<string, { reason: string; actorName: string | null; createdAt: Date }[]>();
+  for (const r of rows) {
+    const m = (r.meta ?? {}) as Record<string, string>;
+    if (!m[key]) continue;
+    out.set(m[key], [...(out.get(m[key]) ?? []), { reason: m.reason ?? '', actorName: r.actorName, createdAt: r.createdAt }]);
+  }
+  return out;
+}
+
 export async function logCrActivity(prisma: PrismaService, entry: CrActivityInput) {
   try {
     const actor = entry.actorUserId

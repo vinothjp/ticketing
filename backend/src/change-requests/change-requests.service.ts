@@ -331,7 +331,8 @@ export class ChangeRequestsService {
   async historyForCustomer(id: string, actor: CustomerActor) {
     await this.findOwnedByCustomer(id, actor);
     return this.prisma.changeRequestActivity.findMany({
-      where: { changeRequestId: id },
+      // The tasks are the provider's own work — their reopens stay off the customer's history.
+      where: { changeRequestId: id, type: { not: 'TASK_REOPENED' } },
       select: { id: true, type: true, summary: true, actorName: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
     });

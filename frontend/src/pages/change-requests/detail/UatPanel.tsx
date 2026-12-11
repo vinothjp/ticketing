@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { OptionSelect } from '../OptionSelect';
 import { crOptionsQuery } from '../changeRequestMeta';
+import ReopenReasonDialog, { TimeAndReopens, type ReopenEntry } from './ReopenReasonDialog';
 
 interface Scenario {
   id: string; seq: number; scenario: string; startAt?: string | null; endAt?: string | null;
@@ -27,6 +28,8 @@ interface Defect {
   id: string; defectNumber: number; scenarioId?: string | null; scenarioSeq?: number | null; description: string;
   assigneeUserId?: string | null; assigneeName?: string | null; status: string; comments?: string | null;
   timeSpent: number; timeLogs: TimeLog[];
+  /** Each time it was taken back out of Fixed, and why. */
+  reopens?: ReopenEntry[];
 }
 interface UatView {
   startedAt?: string | null; startedByName?: string | null; closedAt?: string | null; closedByName?: string | null;
@@ -93,6 +96,8 @@ export default function UatPanel({
   const [timeFor, setTimeFor] = useState<Defect | null>(null);
   // Marking a defect Fixed asks for the time the fix took first (client request).
   const [fixing, setFixing] = useState<{ defect: Defect; status: string } | null>(null);
+  // Fixed → back to work asks why (client request).
+  const [reopening, setReopening] = useState<{ defect: Defect; status: string } | null>(null);
   const [filter, setFilter] = useState<string>('');
 
   const refresh = (data?: UatView) => {
@@ -353,6 +358,7 @@ export default function UatPanel({
                           if (!v || v === d.status) return;
                           // Only a defect with no time logged asks for it (client request).
                           if (isFixed(v) && !isFixed(d.status) && !d.timeSpent) setFixing({ defect: d, status: v });
+                          else if (isFixed(d.status) && !isFixed(v)) setReopening({ defect: d, status: v });
                           else quickDefect.mutate({ id: d.id, body: { status: v } });
                         }} />
                     ) : <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-bold uppercase">{d.status}</span>}
@@ -401,6 +407,11 @@ export default function UatPanel({
         <TimeDialog defect={(uat.defects.find((x) => x.id === timeFor.id) ?? timeFor)} onClose={() => setTimeFor(null)}
           save={(body) => post(`/defects/${timeFor.id}/time`, body)}
           onSaved={(d) => { refresh(d); toast.success('Time logged'); }} onError={err} />
+      )}
+      {reopening && (
+        <ReopenReasonDialog title={`Reopen ${defectCode(reopening.defect.defectNumber)}`} onClose={() => setReopening(null)}
+          save={(reason) => patch(`/defects/${reopening.defect.id}`, { status: reopening.status, reopenNote: reason })}
+          onSaved={() => { refresh(); setReopening(null); toast.success(`${defectCode(reopening.defect.defectNumber)} reopened`); }} onError={err} />
       )}
       {fixing && (
         <TimeDialog defect={fixing.defect} fixStatus={fixing.status} onClose={() => setFixing(null)}
@@ -496,8 +507,10 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
   const d = row === 'new' ? undefined : row;
   const [f, setF] = useState({
     scenarioId: d?.scenarioId ?? '', description: d?.description ?? '', comments: d?.comments ?? '',
-    assigneeUserId: d?.assigneeUserId ?? '', status: d?.status ?? '', logHours: '',
+    assigneeUserId: d?.assigneeUserId ?? '', status: d?.status ?? '', logHours: '', reopenNote: '',
   });
+  // Moving it out of Fixed here asks why, as the grid does.
+  const reopeningNow = !customer && isFixed(d?.status) && !!f.status && !isFixed(f.status);
   // Moving it to Fixed here asks for the fix's hours, as the grid does.
   const fixingNow = !customer && isFixed(f.status) && !isFixed(d?.status) && !d?.timeSpent;
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
@@ -507,6 +520,7 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
       : {
           ...(handler ? { assigneeUserId: f.assigneeUserId || null } : {}), status: f.status, comments: f.comments,
           ...(fixingNow ? { logHours: Number(f.logHours) } : {}),
+          ...(reopeningNow ? { reopenNote: f.reopenNote.trim() } : {}),
         }),
     onSuccess: onSaved, onError,
   });
@@ -537,6 +551,11 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
                 </F>
               )}
               <F label="Status"><OptionSelect listKey="defect_status" value={f.status} onChange={(v) => { if (v) set({ status: v }); }} placeholder="Select a status" /></F>
+              {reopeningNow && (
+                <F label="Why is it being reopened? *">
+                  <Textarea rows={2} value={f.reopenNote} onChange={(e) => set({ reopenNote: e.target.value })} placeholder="e.g. The fix failed on retest" />
+                </F>
+              )}
               {fixingNow && (
                 <F label="Time the fix took (hours) *">
                   <Input type="number" min="0" step="0.25" value={f.logHours} onChange={(e) => set({ logHours: e.target.value })} placeholder="e.g. 1.5" />
@@ -548,7 +567,7 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={m.isPending || (customer && !f.description.trim()) || (fixingNow && !(Number(f.logHours) > 0))} onClick={() => m.mutate()}>{m.isPending ? 'Saving…' : 'Save'}</Button>
+          <Button disabled={m.isPending || (customer && !f.description.trim()) || (fixingNow && !(Number(f.logHours) > 0)) || (reopeningNow && !f.reopenNote.trim())} onClick={() => m.mutate()}>{m.isPending ? 'Saving…' : 'Save'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -575,17 +594,7 @@ function TimeDialog({ defect, fixStatus, onClose, save, onSaved, onError }: {
         <DialogHeader><DialogTitle>{fixStatus ? `Mark ${defectCode(defect.defectNumber)} ${fixStatus}` : `Log time · ${defectCode(defect.defectNumber)}`}</DialogTitle></DialogHeader>
         <div className="space-y-3">
           {fixStatus && <p className="text-sm text-muted-foreground">Log the time this fix took — the defect moves to {fixStatus} when you save. Time spent is the total of every entry.</p>}
-          {defect.timeLogs.length > 0 && (
-            <ul className="divide-y rounded-md border text-sm">
-              {defect.timeLogs.map((t) => (
-                <li key={t.id} className="flex justify-between gap-3 px-3 py-1.5">
-                  <span className="min-w-0 truncate">{t.userName || '—'}{t.note ? ` · ${t.note}` : ''}</span>
-                  <span className="shrink-0 text-muted-foreground">{t.hours} h · {fmtDateTime(t.createdAt)}</span>
-                </li>
-              ))}
-              <li className="flex justify-between px-3 py-1.5 font-medium"><span>Total</span><span>{defect.timeSpent} h</span></li>
-            </ul>
-          )}
+          <TimeAndReopens logs={defect.timeLogs} reopens={defect.reopens ?? []} total={defect.timeSpent} fmtDateTime={fmtDateTime} />
           <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
             <F label="Hours *"><Input type="number" min="0" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} /></F>
             <F label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was done" /></F>

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   BadgeCheck, CheckCircle2, Circle, ClipboardCheck, FilePlus2, FileText, Flag, Banknote, MessageSquareText,
-  Pencil, Send, ShieldCheck, ShieldX, UserCheck, Workflow, XCircle,
+  Pencil, RotateCcw, Send, ShieldCheck, ShieldX, UserCheck, Workflow, XCircle,
 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -28,6 +28,8 @@ const ICON: Record<string, typeof Circle> = {
   UPDATED: Pencil,
   UAT_STARTED: BadgeCheck,
   UAT_CLOSED: BadgeCheck,
+  TASK_REOPENED: RotateCcw,
+  DEFECT_REOPENED: RotateCcw,
   CUSTOMER_REVIEWED: MessageSquareText,
   CAB_APPROVED: ShieldCheck,
   CAB_REJECTED: ShieldX,

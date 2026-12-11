@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrNotifyService } from './cr-notify.service';
-import { logCrActivity } from './cr-activity';
+import { logCrActivity, reopensBy, TASK_REOPENED } from './cr-activity';
 import { assertCoversChildren, assertDueInWindow, assertWithinParent } from './cr-task-window';
 import { crAgentCandidates, crTaskAssignees } from './cr-product';
 import { CAB_STAGE, type ApprovalKind } from './change-stage';
@@ -532,10 +532,12 @@ export class CrFlowService {
       return (own.get(tid) ?? 0) + (kids.get(tid) ?? []).reduce((n, k) => n + total(k, seen), 0);
     };
     const round = (n: number) => Math.round(n * 100) / 100;
+    const reopens = await reopensBy(this.prisma, id, TASK_REOPENED, 'taskId');
     return this.withNames(rows.map(({ timeLogs, ...t }) => ({
       ...t,
       timeSpent: round(total(t.id)),
       timeLogs: timeLogs.map((l) => ({ ...l, hours: Number(l.hours) })),
+      reopens: reopens.get(t.id) ?? [],
     })));
   }
 
@@ -713,6 +715,10 @@ export class CrFlowService {
     // task must already carry logged time (a reopen's re-completion therefore
     // asks nothing). A Completed task keeps its assignee until moved back.
     const completing = statusMoves && dto.status === 'DONE';
+    // Taking a Completed task back to work needs the reason (client request).
+    const reopening = statusMoves && task.status === 'DONE' && (dto.status === 'OPEN' || dto.status === 'IN_PROGRESS');
+    const reopenNote = dto.reopenNote?.trim();
+    if (reopening && !reopenNote) throw new BadRequestException('Give the reason for reopening the task');
     const bookNow = completing && Number(dto.logHours) > 0;
     if (completing && !bookNow && !(await this.prisma.changeRequestTaskTime.count({ where: { taskId } }))) {
       throw new BadRequestException('Log the time the task took to mark it Completed');
@@ -747,6 +753,12 @@ export class CrFlowService {
       ...(bookNow ? [this.prisma.changeRequestTaskTime.create({ data: await this.timeEntry(taskId, Number(dto.logHours), dto.logNote, actor) })] : []),
     ]);
     if (statusMoves) await this.syncTaskAncestors(task.parentTaskId);
+    if (reopening) {
+      await logCrActivity(this.prisma, {
+        clientId, changeRequestId: id, actorUserId: actor.id, type: TASK_REOPENED,
+        summary: `Reopened task "${updated.title}": ${reopenNote}`, meta: { taskId, reason: reopenNote },
+      });
+    }
     if (newAssignee && newAssignee !== task.assigneeUserId) {
       const u = await this.prisma.user.findUnique({ where: { id: newAssignee }, select: { id: true, email: true, name: true, username: true } });
       if (u && u.id !== actor.id) {

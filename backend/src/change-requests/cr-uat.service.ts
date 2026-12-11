@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrOptionsService } from './cr-options.service';
 import { CrNotifyService } from './cr-notify.service';
-import { logCrActivity } from './cr-activity';
+import { DEFECT_REOPENED, logCrActivity, reopensBy } from './cr-activity';
 import { crTaskAssignees } from './cr-product';
 import { stageIndex } from './change-stage';
 import type {
@@ -118,6 +118,7 @@ export class CrUatService {
     const users = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, username: true } }) : [];
     const name = new Map(users.map((u) => [u.id, u.name?.trim() || u.username]));
     const seqOf = new Map(scenarios.map((s) => [s.id, s.seq]));
+    const reopens = await reopensBy(this.prisma, crId, DEFECT_REOPENED, 'defectId');
     return {
       startedAt: cr.uatStartedAt, startedByName: cr.uatStartedByName,
       closedAt: cr.uatClosedAt, closedByName: cr.uatClosedByName,
@@ -132,6 +133,7 @@ export class CrUatService {
         assigneeName: d.assigneeUserId ? name.get(d.assigneeUserId) ?? null : null,
         timeSpent: Math.round(timeLogs.reduce((n, t) => n + Number(t.hours), 0) * 100) / 100,
         timeLogs: timeLogs.map((t) => ({ ...t, hours: Number(t.hours) })),
+        reopens: reopens.get(d.id) ?? [],
       })),
     };
   }
@@ -422,6 +424,10 @@ export class CrUatService {
         };
       }
     }
+    // Taking a Fixed defect back to work needs the reason (client request).
+    const reopening = !!data.status && isFixed(row.status) && !isFixed(String(data.status));
+    const reopenNote = dto.reopenNote?.trim();
+    if (reopening && !reopenNote) throw new BadRequestException('Give the reason for reopening the defect');
     if (data.status && isFixed(String(data.status)) && !fixLog
       && !(await this.prisma.changeRequestUatDefectTime.count({ where: { defectId } }))) {
       throw new BadRequestException('Log the time the fix took to mark the defect Fixed');
@@ -431,6 +437,12 @@ export class CrUatService {
       ...(fixLog ? [this.prisma.changeRequestUatDefectTime.create({ data: fixLog })] : []),
       this.prisma.changeRequestUatDefect.update({ where: { id: defectId }, data }),
     ]);
+    if (reopening) {
+      await logCrActivity(this.prisma, {
+        clientId, changeRequestId: crId, actorUserId: actor.id, type: DEFECT_REOPENED,
+        summary: `Reopened defect ${defectCode(row.defectNumber)}: ${reopenNote}`, meta: { defectId, reason: reopenNote },
+      });
+    }
     // A new assignee hears of it (Email Configuration's CR_DEFECT_ASSIGNED).
     const to = dto.assigneeUserId || null;
     if (to && to !== row.assigneeUserId && to !== actor.id) {

@@ -347,6 +347,8 @@ export class ProviderUatDefectDto {
   /** The time the fix took — required when the status moves to Fixed (client request). */
   @IsOptional() @IsNumber() @Min(0.01) logHours?: number;
   @IsOptional() @IsString() logNote?: string;
+  /** Why a Fixed defect goes back to work — required for that move (client request). */
+  @IsOptional() @IsString() reopenNote?: string;
 }
 
 export class UatTimeDto {
@@ -367,4 +369,6 @@ export class UpdateCrTaskDto {
   /** The time the task took — required when it moves to Completed (client request). */
   @IsOptional() @IsNumber() @Min(0.01) logHours?: number;
   @IsOptional() @IsString() logNote?: string;
+  /** Why a Completed task goes back to work — required for that move (client request). */
+  @IsOptional() @IsString() reopenNote?: string;
 }

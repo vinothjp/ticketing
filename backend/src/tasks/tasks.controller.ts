@@ -35,6 +35,13 @@ export class TasksController {
     return this.tasksService.acknowledge(ticketId, req.user.clientId, dto.taskIds, req.user.id, req.user);
   }
 
+  /** Takes acknowledgements back (client request) — the same people. */
+  @Post('unacknowledge')
+  @UseGuards(StaffGuard)
+  unacknowledge(@Param('ticketId') ticketId: string, @Body() dto: AcknowledgeTasksDto, @Request() req: AuthedRequest) {
+    return this.tasksService.unacknowledge(ticketId, req.user.clientId, dto.taskIds, req.user.id, req.user);
+  }
+
   /** One task with its status trail and comments — the task detail dialog. */
   @Get(':taskId')
   findOne(

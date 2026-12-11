@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  Plus, Trash2, Pencil, AlignLeft, CircleDot, AtSign, Calendar, Timer, Hash, CheckCheck, Forward,
+  Plus, Trash2, Pencil, AlignLeft, CircleDot, AtSign, Calendar, Timer, Hash, CheckCheck, Forward, Undo2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import api from '../../../lib/api';
@@ -14,16 +14,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { Combobox } from '@/components/ui/combobox';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
 import TicketTaskDialog from './TicketTaskDialog';
 import { useDateFormat } from '@/lib/dateFormat';
 import {
-  COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, TASK_STATUSES, hrs, isSettledTask, isUnfinishedTask,
+  COMPLETED_TASK_STATUS, NOT_COMPLETED_TASK_STATUS, hrs, isSettledTask, isUnfinishedTask,
   taskCode, taskStatusChoices, taskStatusLabel, taskStatusPill,
 } from './taskMeta';
 import { useTechAssistance } from './TechAssistancePanel';
@@ -147,8 +144,6 @@ export default function TasksTab({
   // Completed / Cancelled keep their assignee and due date until reopened (client request).
   const isLockedFinish = (t: Task) => t.status === COMPLETED_TASK_STATUS || t.status === 'CANCELLED';
   const isCompleted = (t: Task) => t.status === COMPLETED_TASK_STATUS;
-  // Settled by someone's judgement — leaving it is a reopen, with a reason.
-  const isFinal = (t: Task) => isCompleted(t) || t.status === NOT_COMPLETED_TASK_STATUS;
   // A technical task answers to its lead: the category's lead, or — for a Tech
   // task a category lead raised from here — whoever raised it (`taskLead`).
   const entryOf = (t: Task) => tech?.entries.find((e) => e.id === t.techAssistanceId);
@@ -384,11 +379,8 @@ export default function TasksTab({
     if (failures.length) toast.error(`${failures.length} failed · ${failures[0]}`);
   };
 
-  // A bulk move books no time — there is one figure to type and many tasks, so
-  // the hours belong on each task's own edit screen. A task that has nothing
-  // logged against it is refused Completed here, exactly as the API refuses it.
-  const bulkStatus = (status: string) =>
-    runBulk('Updated', (t) => api.patch(`/api/tickets/${ticketId}/tasks/${t.id}`, { status }));
+  // There is no bulk status move (client request) — a status is changed on the
+  // task's own edit screen, where whatever the move needs can be asked for.
   const bulkAssign = (assigneeUserId: string) =>
     runBulk('Reassigned', (t) => api.patch(`/api/tickets/${ticketId}/tasks/${t.id}`, { assigneeUserId }));
   // One request for every ticked task, so the server checks them as a set: all
@@ -409,7 +401,23 @@ export default function TasksTab({
       setAcknowledging(false);
     }
   };
+  // An acknowledgement stays through a reopen (client request); this takes it
+  // back, for every ticked task that carries one.
+  const bulkUnacknowledge = async () => {
+    setAcknowledging(true);
+    try {
+      const { data } = await api.post(`/api/tickets/${ticketId}/tasks/unacknowledge`, { taskIds: chosen.map((t) => t.id) });
+      toast.success(`Unacknowledged ${data.unacknowledged} task${data.unacknowledged === 1 ? '' : 's'}`);
+      clearSelection();
+      invalidate();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || 'Could not unacknowledge the tasks');
+    } finally {
+      setAcknowledging(false);
+    }
+  };
   const unfinishedChosen = chosen.filter((t) => !isSettledTask(t.status));
+  const ackedChosen = chosen.filter((t) => !!t.acknowledgedAt);
   const bulkDelete = async () => {
     const booked = chosen.reduce(
       (sum, t) => sum + logs.filter((l) => l.taskId === t.id).reduce((n, l) => n + Number(l.hours), 0),
@@ -426,12 +434,6 @@ export default function TasksTab({
     if (ok) await runBulk('Deleted', (t) => api.delete(`/api/tickets/${ticketId}/tasks/${t.id}`));
   };
 
-  // Mirrors `assertMayTrack`: only a task's own assignee or a tenant Admin moves
-  // its status, so the bulk control is offered only when every ticked row
-  // qualifies — rather than firing and collecting 403s.
-  // A completed row is deliberately excluded: reopening one demands a reason, so
-  // it happens from its own edit screen where that can be asked for.
-  const mayTrackAll = chosen.length > 0 && chosen.every((t) => mayTrack(t) && !isFinal(t));
 
   return (
     <div className="space-y-6">
@@ -548,42 +550,27 @@ export default function TasksTab({
                   <CheckCheck className="size-4" /> Acknowledge
                 </Button>
               )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="outline" disabled={bulkBusy || !mayTrackAll}
-                    title={mayTrackAll ? undefined
-                      : chosen.some(isCompleted)
-                        ? 'Reopen a completed task from its own edit screen — it needs a reason'
-                        : 'Only a task’s assignee or an admin can move its status'}>
-                    Status
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {/* Resolved books the consultant's hours, so it is set from the task itself. */}
-                  {TASK_STATUSES.filter((st) => !isUnfinishedTask(st.value) && st.value !== 'RESOLVED').map((st) => (
-                    <DropdownMenuItem key={st.value} onSelect={() => bulkStatus(st.value)}>
-                      {st.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="outline" disabled={bulkBusy || !chosen.every(mayReassign)}
-                    title={chosen.every(mayReassign) ? undefined
-                      : chosen.some(isLockedFinish) ? 'A completed or cancelled task keeps its assignee — reopen it first'
-                        : 'Only the technical lead or an admin can reassign a technical task'}>
-                    Assign
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
-                  <DropdownMenuItem onSelect={() => bulkAssign('')}>Unassigned</DropdownMenuItem>
-                  {users.map((u) => (
-                    <DropdownMenuItem key={u.id} onSelect={() => bulkAssign(u.id)}>{staffLabel(u)}</DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {mayAcknowledge && ackedChosen.length > 0 && (
+                <Button size="sm" variant="outline" disabled={bulkBusy || acknowledging}
+                  title="Take the acknowledgement back on the ticked tasks"
+                  onClick={bulkUnacknowledge}>
+                  <Undo2 className="size-4" /> Unacknowledge
+                </Button>
+              )}
+              {/* Assign is typeable (client request): pick from the list or type a
+                  name to narrow it; the pick reassigns every ticked task. The
+                  reason it is closed shows on hover (a span — a disabled control
+                  shows no tooltip). */}
+              <span title={chosen.every(mayReassign) ? 'Assign the ticked tasks'
+                : chosen.some(isLockedFinish) ? 'A completed or cancelled task keeps its assignee — reopen it first'
+                  : 'Only the technical lead or an admin can reassign a technical task'}>
+                <Combobox
+                  size="sm" className="w-52" value="" placeholder="Assign to…" emptyText="No agent matches that" maxRows={6}
+                  disabled={bulkBusy || !chosen.every(mayReassign)}
+                  options={[{ value: '__none__', label: 'Unassigned' }, ...users.map((u) => ({ value: u.id, label: staffLabel(u) }))]}
+                  onChange={(v) => { if (v) bulkAssign(v === '__none__' ? '' : v); }}
+                />
+              </span>
 
               {chosen.every(mayDelete) && (
                 <Button size="sm" variant="outline" disabled={bulkBusy}

@@ -72,7 +72,7 @@ export class CrNotifyService {
       where: { id: crId },
       select: {
         id: true, crNumber: true, title: true, customer: true, customerCompanyId: true, stage: true,
-        billing: true, functionalAgentUserId: true, functionalAgentName: true, commercialAmount: true, agreedDeliveryDate: true, createdBy: true,
+        billing: true, functionalAgentUserId: true, functionalAgentName: true, fsdAgentUserId: true, fsdAgentName: true, commercialAmount: true, agreedDeliveryDate: true, createdBy: true,
         description: true, productName: true, moduleName: true,
       },
     });
@@ -138,6 +138,7 @@ export class CrNotifyService {
         stage: cr.stage === CAB_STAGE && audience !== 'client' && role !== 'TENANT_ADMINS' ? 'Planning' : cr.stage,
         type: cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : null,
         functionalAgent: cr.functionalAgentName,
+        fsdAgent: cr.fsdAgentName,
         amount: showAmount ? amount : null,
         deliveryDate: showAmount ? formatTenantDate(cr.agreedDeliveryDate, org?.dateFormat, org?.timeZone) : null,
         product: cr.productName,
@@ -175,7 +176,7 @@ export class CrNotifyService {
 
   private async peopleFor(
     clientId: string, role: PersonRole,
-    cr: { customerCompanyId: string | null; functionalAgentUserId: string | null; createdBy: string | null },
+    cr: { customerCompanyId: string | null; functionalAgentUserId: string | null; fsdAgentUserId: string | null; createdBy: string | null },
   ): Promise<NotifyPerson[]> {
     const pick = { id: true, username: true, name: true, email: true } as const;
     switch (role) {
@@ -196,6 +197,11 @@ export class CrNotifyService {
       case 'FUNCTIONAL_AGENT':
         return cr.functionalAgentUserId
           ? this.prisma.user.findMany({ where: { id: cr.functionalAgentUserId, isActive: true }, select: pick })
+          : [];
+      // One person who is both agents is told once (planDelivery merges by person).
+      case 'FSD_AGENT':
+        return cr.fsdAgentUserId
+          ? this.prisma.user.findMany({ where: { id: cr.fsdAgentUserId, isActive: true }, select: pick })
           : [];
       default:
         return []; // the ticket roles name nobody on a change request

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  AnyNotificationEvent, DEFAULT_RULES, EVENTS_ADDED_IN, EVENTS_SPLIT_IN, NOTIFICATION_RULES_VERSION, NotificationRuleInput,
+  AnyNotificationEvent, DEFAULT_RULES, EVENTS_ADDED_IN, EVENTS_SPLIT_IN, NOTIFICATION_RULES_VERSION, NotificationRuleInput, ROWS_ADDED_IN,
 } from './notification-vocab';
 
 const SELECT = { id: true, event: true, recipients: true, email: true, bell: true, sortOrder: true } as const;
@@ -54,9 +54,13 @@ export class NotificationRulesService {
       event, recipients: r.recipients, email: r.email, bell: r.bell,
     })));
     const have = new Set([...existing.map((r) => r.event), ...copies.map((c) => c.event)]);
+    const extraRows: NotificationRuleInput[] = [];
+    for (let v = from + 1; v <= NOTIFICATION_RULES_VERSION; v++) extraRows.push(...(ROWS_ADDED_IN[v] ?? []));
     const add = [
       ...copies,
       ...DEFAULT_RULES.filter((r) => events.has(r.event) && !have.has(r.event)),
+      // A new recipient on an event the tenant already has — only where it has that event.
+      ...extraRows.filter((r) => have.has(r.event)),
     ];
     // Conditional on the version still being old, so two first loads racing
     // can't both add the rows.

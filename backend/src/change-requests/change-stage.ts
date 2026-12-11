@@ -23,13 +23,17 @@ export const stageIndex = (stage?: string | null): number =>
   CHANGE_STAGES.indexOf((stage ?? 'Submission') as ChangeStage);
 
 /**
- * A Free change skips Planning and Commercial (client request): reviewed at
- * Submission, it goes straight to Implementation. A Commercial change — and an
- * older one never reviewed (`billing` null) — runs every stage.
+ * A Free change skips Commercial only (client request): it has its FSD at
+ * Planning like a commercial one, then goes to Implementation once an Admin
+ * picks the functional agent. A Commercial change — and an older one never
+ * reviewed (`billing` null) — runs every stage.
  */
-export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
+export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Planning', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
 export const stagesFor = (billing?: string | null): readonly ChangeStage[] =>
   billing === 'FREE' ? FREE_STAGES : CHANGE_STAGES;
+
+/** The stages the FSD approval agent works (client request) — nothing after Planning. */
+export const FSD_AGENT_STAGES: readonly string[] = ['Submission', 'Planning'];
 
 export const BILLING = ['COMMERCIAL', 'FREE'] as const;
 export const APPROVAL_KINDS = ['CHARGE', 'FSD', 'QUOTE'] as const;

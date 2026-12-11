@@ -42,6 +42,7 @@ interface CR {
   billing?: 'COMMERCIAL' | 'FREE' | null;
   reviewedAt?: string | null;
   functionalAgentName?: string | null;
+  fsdAgentName?: string | null;
   fsdComments?: string | null;
   commercialAmount?: string | number | null;
   customerReview?: string | null;
@@ -165,6 +166,11 @@ function CustomerStagePanel({ cr, stage }: { cr: CR; stage: string }) {
             {stage === 'Submission' && cr.billing && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <ReadField label="Commercial / Free">{cr.billing === 'COMMERCIAL' ? 'Commercial (chargeable)' : 'Free of charge'}</ReadField>
+                <ReadField label="FSD approval agent">{cr.fsdAgentName}</ReadField>
+              </div>
+            )}
+            {stage === 'Implementation' && cr.functionalAgentName && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <ReadField label="Functional agent">{cr.functionalAgentName}</ReadField>
               </div>
             )}

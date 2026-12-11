@@ -34,7 +34,8 @@ export const CR_EVENTS = [
   'CR_CHARGE_SENT',       // reviewed as commercial: the charge goes to the customer (v4, split from CR_REVIEWED)
   'CR_CHARGE_RESENT',     // the charge sent again after a rejection (v4, split from CR_REVIEWED)
   'CR_REVIEWED_FREE',     // reviewed as free (v4, split from CR_REVIEWED)
-  'CR_AGENT_ASSIGNED',    // the functional agent was named or changed
+  'CR_FSD_AGENT_ASSIGNED', // the FSD approval agent was named at Submission (v5)
+  'CR_AGENT_ASSIGNED',    // the functional agent was picked (Commercial, or a Free change's Planning)
   'CR_CHARGE_ACCEPTED',   // the customer accepted that it is chargeable
   'CR_CHARGE_REJECTED',   // (v4, split from CR_APPROVAL_REJECTED)
   'CR_FSD_SENT',          // the FSD went to the customer for approval
@@ -73,6 +74,8 @@ export const NOTIFICATION_RECIPIENTS = [
   'TECHNICAL_LEAD',
   // A change request's functional agent — named only by the CR events.
   'FUNCTIONAL_AGENT',
+  // A change request's FSD approval agent (Submission + Planning) — CR events only.
+  'FSD_AGENT',
   // Whoever a UAT defect is assigned to — named only by CR_DEFECT_ASSIGNED.
   'DEFECT_ASSIGNEE',
 ] as const;
@@ -129,17 +132,21 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
   row('CR_CHARGE_SENT', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
   row('CR_CHARGE_RESENT', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
   row('CR_REVIEWED_FREE', ['REQUESTOR', 'CLIENT_ADMIN'], true, true),
+  row('CR_FSD_AGENT_ASSIGNED', ['FSD_AGENT'], true, true),
   row('CR_AGENT_ASSIGNED', ['FUNCTIONAL_AGENT'], true, true),
   row('CR_CHARGE_ACCEPTED', ['TENANT_ADMINS'], true, true),
   row('CR_CHARGE_ACCEPTED', ['FUNCTIONAL_AGENT'], false, true),
   row('CR_CHARGE_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_FSD_SENT', ['CLIENT_ADMIN'], true, true),
   row('CR_FSD_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_FSD_APPROVED', ['FSD_AGENT'], true, true),
   row('CR_FSD_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
+  row('CR_FSD_REJECTED', ['FSD_AGENT'], true, true),
   row('CR_QUOTE_SENT', ['CLIENT_ADMIN'], true, true),
   row('CR_QUOTE_APPROVED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_QUOTE_REJECTED', ['TENANT_ADMINS', 'FUNCTIONAL_AGENT'], true, true),
   row('CR_MESSAGE_POSTED', ['FUNCTIONAL_AGENT', 'CLIENT_ADMIN', 'TENANT_ADMINS'], false, true),
+  row('CR_MESSAGE_POSTED', ['FSD_AGENT'], false, true),
   row('CR_TASK_ASSIGNED', ['TASK_ASSIGNEE'], true, true),
   row('CR_UAT_STARTED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
   row('CR_UAT_CLOSED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
@@ -155,11 +162,23 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
  * when its version is below the one the event arrived in — never again, so an
  * admin who deletes them afterwards is not overridden.
  */
-export const NOTIFICATION_RULES_VERSION = 4;
+export const NOTIFICATION_RULES_VERSION = 6;
 export const EVENTS_ADDED_IN: Record<number, AnyNotificationEvent[]> = {
   2: ['TASK_ASSIGNED', 'TECHNICAL_ASSISTANCE_REQUESTED'],
   3: [...CR_EVENTS],
   4: ['CR_CREATED', 'CR_UAT_STARTED', 'CR_UAT_CLOSED', 'CR_DEFECT_RAISED', 'CR_DEFECT_ASSIGNED', 'CR_REVIEW_SUBMITTED', 'CR_CLOSED'],
+  5: ['CR_FSD_AGENT_ASSIGNED'],
+};
+
+/**
+ * Default rows added to events a tenant already has (a new recipient on an
+ * old event), once, on the same version upgrade — beside the tenant's own rows,
+ * which are left alone. v5: the FSD approval agent hears of the FSD decisions.
+ */
+export const ROWS_ADDED_IN: Record<number, NotificationRuleInput[]> = {
+  5: DEFAULT_RULES.filter((r) => r.recipients.includes('FSD_AGENT') && (r.event === 'CR_FSD_APPROVED' || r.event === 'CR_FSD_REJECTED')),
+  // v6: the FSD agent keeps the chat for the whole CR (client request), so they hear of it.
+  6: DEFAULT_RULES.filter((r) => r.recipients.includes('FSD_AGENT') && r.event === 'CR_MESSAGE_POSTED'),
 };
 
 /**

@@ -1025,6 +1025,7 @@ export class TicketsService {
       case 'TASK_ASSIGNEE':
         return []; // only a task event knows, and it passes them in
       case 'FUNCTIONAL_AGENT':
+      case 'FSD_AGENT':
       case 'DEFECT_ASSIGNEE':
         return []; // a change request's — named only by the CR events
       case 'TECHNICAL_LEAD': {

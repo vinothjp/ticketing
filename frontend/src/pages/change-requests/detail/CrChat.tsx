@@ -22,7 +22,8 @@ interface CrMessage {
 
 /**
  * A change request's chat — the ticket Conversation's design, chat only. One
- * thread shared by the customer, the Admins and the functional agent; `base` is
+ * thread shared by the customer and everyone on the provider's side who can
+ * see the CR (Admins, both agents, task and defect assignees); `base` is
  * the staff (`/api/change-requests/:id`) or customer (`/api/my-change-requests/:id`) route.
  */
 export default function CrChat({ crId, base }: { crId: string; base: string }) {
@@ -54,29 +55,9 @@ export default function CrChat({ crId, base }: { crId: string; base: string }) {
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error sending message'),
   });
 
+  // The thread first, oldest at the top, and the box to reply under it (client request).
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border p-3">
-        <p className="mb-2 text-xs text-muted-foreground">Shared thread — the customer, the Admins and the functional agent see it and can reply here.</p>
-        <Textarea
-          rows={3}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder="Chat about this change request…"
-          className="bg-sky-50 dark:bg-sky-950/20"
-        />
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
-            <Paperclip className="size-4" />
-            {files.length ? `${files.length} file(s)` : 'Attach'}
-            <input type="file" multiple className="hidden" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
-          </label>
-          <Button size="sm" onClick={() => send.mutate()} disabled={!body.trim() || send.isPending}>
-            <Send className="size-4" /> {send.isPending ? 'Sending…' : 'Send chat'}
-          </Button>
-        </div>
-      </div>
-
       {messages.length === 0 ? (
         <p className="text-sm text-muted-foreground">No messages yet.</p>
       ) : (
@@ -114,6 +95,26 @@ export default function CrChat({ crId, base }: { crId: string; base: string }) {
           })}
         </div>
       )}
+      <div className="rounded-lg border p-3">
+        <p className="mb-2 text-xs text-muted-foreground">Shared thread — the customer and everyone working on this change see it and can reply here.</p>
+        <Textarea
+          rows={3}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          placeholder="Chat about this change request…"
+          className="bg-sky-50 dark:bg-sky-950/20"
+        />
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+            <Paperclip className="size-4" />
+            {files.length ? `${files.length} file(s)` : 'Attach'}
+            <input type="file" multiple className="hidden" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+          </label>
+          <Button size="sm" onClick={() => send.mutate()} disabled={!body.trim() || send.isPending}>
+            <Send className="size-4" /> {send.isPending ? 'Sending…' : 'Send chat'}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

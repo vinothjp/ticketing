@@ -29,6 +29,7 @@ import { ProjectsModule } from './projects/projects.module';
 import { ResourcesModule } from './resources/resources.module';
 import { TimesheetModule } from './timesheet/timesheet.module';
 import { ClientVisitsModule } from './client-visits/client-visits.module';
+import { AttendanceModule } from './attendance/attendance.module';
 import { RegistersModule } from './project-registers/registers.module';
 import { ProjectAttachmentsModule } from './project-attachments/project-attachments.module';
 import { ChangeRequestsModule } from './change-requests/change-requests.module';
@@ -72,6 +73,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
     ResourcesModule,
     TimesheetModule,
     ClientVisitsModule,
+    AttendanceModule,
     RegistersModule,
     ProjectAttachmentsModule,
     ChangeRequestsModule,

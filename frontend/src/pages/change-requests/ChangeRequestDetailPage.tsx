@@ -8,14 +8,13 @@ import api from '../../lib/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { crStatusVariant, hidesCab, shownStage, type ChangeRequest } from './changeRequestMeta';
+import { crStatusVariant, handlesCr, hidesCab, shownStage, type ChangeRequest } from './changeRequestMeta';
 import GeneralTab from './detail/GeneralTab';
 import StagePipeline from './detail/StagePipeline';
 import BusinessRequirementTab from './detail/BusinessRequirementTab';
 import BluePrintTab from './detail/BluePrintTab';
 import SupportiveDocumentsTab from './detail/SupportiveDocumentsTab';
 import ImpactAnalysisTab from './detail/ImpactAnalysisTab';
-import TaskOnlyView from './detail/TaskOnlyView';
 import ContentPanel from './detail/ContentPanel';
 import CrDetailsView from './detail/CrDetailsView';
 import CrChat from './detail/CrChat';
@@ -58,9 +57,15 @@ export default function ChangeRequestDetailPage() {
   if (isLoading || !cr) return <p className="text-muted-foreground">Loading...</p>;
 
   const stage = selectedStage ?? shownStage(cr.stage, hideCab);
-  // Only an Admin and the functional agent handle a CR; anyone else who can
-  // see it (a task assignee, the CAB approver) gets the read-only task view.
-  const handler = !!user && (user.roles.includes('Admin') || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id));
+  // Only an Admin and the functional agent handle a CR — and the FSD approval
+  // agent at Submission and Planning (`handler`: may edit). Everyone sees the
+  // same tabs and stage pipeline (client request); the FSD agent, the
+  // functional agent and Admins get every tab, while a task or defect assignee
+  // gets General (only the stages they work on), Chat, Documents and Audit history.
+  const handler = handlesCr(cr, user);
+  const isFsdAgent = !!user && cr.fsdAgentUserId === user.id;
+  const fullTabs = !!user && (user.roles.includes('Admin') || cr.functionalAgentUserId === user.id || isFsdAgent);
+  const fullStage = handler || (isFsdAgent && (stage === 'Submission' || stage === 'Planning'));
 
   const appr = cr.approvalStatus ?? 'NONE';
   const apprBadge = appr === 'PENDING' ? { t: 'Awaiting customer approval', c: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' }
@@ -130,22 +135,21 @@ export default function ChangeRequestDetailPage() {
       <div hidden={!detailsOpen} className="mb-4">
         {handler ? <ContentPanel cr={cr} /> : (
           <DetailsPanel>
-            <CrDetailsView cr={cr} extra={[{ label: 'Functional agent', value: cr.functionalAgentName }]} />
+            <CrDetailsView cr={cr} extra={[{ label: 'FSD approval agent', value: cr.fsdAgentName }, { label: 'Functional agent', value: cr.functionalAgentName }]} />
           </DetailsPanel>
         )}
       </div>
 
-      {!handler ? <TaskOnlyView cr={cr} userId={user?.id} /> : (
       <Tabs value={tab} onValueChange={setTab}>
         {/* Section chooser: the remaining sections share the width equally.
             Development, Testing and Deployment are gone from here - they are now
             the Implementation, UAT and Release stages of the pipeline. */}
         <TabsList className="flex w-full items-center gap-1 [&>*]:flex-1">
           <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="business">Business Requirement</TabsTrigger>
-          <TabsTrigger value="blueprint">Blue Print</TabsTrigger>
+          {fullTabs && <TabsTrigger value="business">Business Requirement</TabsTrigger>}
+          {fullTabs && <TabsTrigger value="blueprint">Blue Print</TabsTrigger>}
           <TabsTrigger value="documents">Documents</TabsTrigger>
-          <TabsTrigger value="impact">Impact Analysis</TabsTrigger>
+          {fullTabs && <TabsTrigger value="impact">Impact Analysis</TabsTrigger>}
           {/* The chat has its own section (client request) — an internal change has nobody to chat with. */}
           {cr.changeSource !== 'INTERNAL' && <TabsTrigger value="chat">Chat</TabsTrigger>}
           <TabsTrigger value="history">Audit history</TabsTrigger>
@@ -159,11 +163,11 @@ export default function ChangeRequestDetailPage() {
         )}
 
         <div className="min-w-0 pt-4">
-          <TabsContent value="general"><GeneralTab cr={cr} stage={stage} /></TabsContent>
-          <TabsContent value="business"><BusinessRequirementTab cr={cr} /></TabsContent>
-          <TabsContent value="blueprint"><BluePrintTab cr={cr} /></TabsContent>
-          <TabsContent value="documents"><SupportiveDocumentsTab cr={cr} /></TabsContent>
-          <TabsContent value="impact"><ImpactAnalysisTab cr={cr} /></TabsContent>
+          <TabsContent value="general"><GeneralTab cr={cr} stage={stage} full={fullStage} userId={user?.id} /></TabsContent>
+          {fullTabs && <TabsContent value="business"><BusinessRequirementTab cr={cr} readOnly={!handler} /></TabsContent>}
+          {fullTabs && <TabsContent value="blueprint"><BluePrintTab cr={cr} readOnly={!handler} /></TabsContent>}
+          <TabsContent value="documents"><SupportiveDocumentsTab cr={cr} canEdit={handler} /></TabsContent>
+          {fullTabs && <TabsContent value="impact"><ImpactAnalysisTab cr={cr} readOnly={!handler} /></TabsContent>}
           <TabsContent value="chat">
             <div className="overflow-hidden rounded-xl border">
               <div className="border-b bg-muted/40 px-4 py-2 text-sm font-semibold text-foreground">Chat with the customer</div>
@@ -178,7 +182,6 @@ export default function ChangeRequestDetailPage() {
           </TabsContent>
         </div>
       </Tabs>
-      )}
     </div>
   );
 }

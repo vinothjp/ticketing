@@ -4,7 +4,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CrOptionsService } from './cr-options.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChangeRequestDto, CreateCustomerChangeRequestDto, UpdateChangeRequestDto } from './dto/change-request.dto';
-import { CAB_STAGE, CHANGE_STAGES, stageIndex, stagesFor } from './change-stage';
+import { exportSheet } from '../lib/spreadsheet';
+import { CR_COLUMNS, type CrSheetRow } from './cr-sheet';
+import { CAB_STAGE, CHANGE_STAGES, FSD_AGENT_STAGES, stageIndex, stagesFor } from './change-stage';
 import { CrNotifyService } from './cr-notify.service';
 import { assertCrWithinContract } from './cr-limits';
 import { crAgentCandidates, crProductsFor, resolveCrProduct } from './cr-product';
@@ -42,14 +44,15 @@ export class ChangeRequestsService {
   /**
    * Who on the provider's side sees a CR (client request): Admins see every
    * one. Anyone else only once an Admin has reviewed it and named them its
-   * functional agent — plus a CR they raised themselves, and one where they
-   * hold an implementation task.
+   * FSD approval agent or functional agent — plus a CR they raised
+   * themselves, and one where they hold an implementation task.
    */
   private staffScope(actor: Actor): Prisma.ChangeRequestWhereInput {
     if (this.isAdmin(actor)) return {};
     return {
       OR: [
         { functionalAgentUserId: actor.id, reviewedAt: { not: null } },
+        { fsdAgentUserId: actor.id, reviewedAt: { not: null } },
         { createdBy: actor.id },
         { tasks: { some: { assigneeUserId: actor.id } } },
         { uatDefects: { some: { assigneeUserId: actor.id } } },
@@ -69,17 +72,28 @@ export class ChangeRequestsService {
   }
 
   /**
-   * Who handles a CR on the provider side: an Admin and its functional agent.
-   * Anyone else who can see it (a task assignee, the CAB approver) only reads
-   * it and works their own part through its own route.
+   * Who handles a CR on the provider side: an Admin and its functional agent —
+   * and its FSD approval agent while it is at Submission or Planning, the only
+   * stages that are theirs (client request). Anyone else who can see it (a
+   * task assignee, an FSD agent after Planning) only reads it and works their
+   * own part through its own route.
    */
   async assertHandler(id: string, clientId: string, actor: Actor) {
     if (this.isAdmin(actor)) return;
-    const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId }, select: { functionalAgentUserId: true } });
+    const cr = await this.prisma.changeRequest.findFirst({
+      where: { id, clientId }, select: { functionalAgentUserId: true, fsdAgentUserId: true, stage: true },
+    });
     if (!cr) throw new NotFoundException('Change request not found');
-    if (cr.functionalAgentUserId !== actor.id) {
+    if (!this.handles(cr, actor)) {
       throw new ForbiddenException('Only an Admin or the functional agent can do this on a change request');
     }
+  }
+
+  /** The handler rule itself — see `assertHandler`. */
+  handles(cr: { functionalAgentUserId: string | null; fsdAgentUserId: string | null; stage: string | null }, actor: Actor) {
+    if (this.isAdmin(actor)) return true;
+    if (cr.functionalAgentUserId && cr.functionalAgentUserId === actor.id) return true;
+    return !!cr.fsdAgentUserId && cr.fsdAgentUserId === actor.id && FSD_AGENT_STAGES.includes(cr.stage ?? 'Submission');
   }
 
   assertAdmin(actor: Actor, what: string) {
@@ -110,6 +124,48 @@ export class ChangeRequestsService {
     return rows.map((r) => this.forViewer(r, actor));
   }
 
+  /**
+   * The list as a spreadsheet (client request). `ids` is what the list screen
+   * is showing — its month, stage, tile and search already applied — and only
+   * narrows what the viewer could open anyway (`staffScope`). Rows keep the
+   * screen's order.
+   */
+  async exportSheet(clientId: string, actor: Actor, ids?: string[]) {
+    const where: Prisma.ChangeRequestWhereInput = {
+      clientId, ...this.staffScope(actor), ...(ids?.length ? { id: { in: ids } } : {}),
+    };
+    const rows = await this.prisma.changeRequest.findMany({ where, orderBy: { createdAt: 'desc' } });
+    const admin = this.isAdmin(actor);
+    const [statusOpts, crPriorities, priorities, org] = await Promise.all([
+      this.prisma.changeRequestOption.findMany({ where: { clientId, listKey: 'status' }, select: { value: true, label: true } }),
+      this.prisma.changeRequestOption.findMany({ where: { clientId, listKey: 'priority' }, select: { value: true, label: true } }),
+      this.prisma.picklistOption.findMany({ where: { clientId, listKey: 'priority' }, select: { value: true, label: true } }),
+      this.prisma.client.findUnique({ where: { id: clientId }, select: { dateFormat: true } }),
+    ]);
+    const labelOf = (opts: { value: string; label: string }[], v?: string | null) =>
+      v ? opts.find((o) => o.value === v || o.label.toLowerCase() === v.toLowerCase())?.label ?? null : null;
+    const order = new Map((ids ?? []).map((id, i) => [id, i]));
+    if (order.size) rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    const sheet: CrSheetRow[] = rows.map((r) => ({
+      crNumber: r.crNumber,
+      title: r.title,
+      client: r.changeSource === 'INTERNAL' ? 'Internal change' : r.customer?.trim() || '',
+      productName: r.productName,
+      priority: labelOf(priorities, r.priority) ?? labelOf(crPriorities, r.priority) ?? r.priority ?? '',
+      billing: r.billing === 'COMMERCIAL' ? 'Commercial' : r.billing === 'FREE' ? 'Free' : '',
+      stage: !admin && r.stage === CAB_STAGE ? 'Planning' : r.stage ?? 'Submission',
+      status: labelOf(statusOpts, r.status) ?? r.status ?? '',
+      fsdAgentName: r.fsdAgentName,
+      functionalAgentName: r.functionalAgentName,
+      requiredByDate: r.requiredByDate,
+      agreedDeliveryDate: r.agreedDeliveryDate,
+      amount: admin && r.commercialAmount != null ? Number(r.commercialAmount) : null,
+      createdByName: r.createdByName,
+      createdAt: r.createdAt,
+    }));
+    return exportSheet('Change requests', CR_COLUMNS, sheet, org?.dateFormat);
+  }
+
   async findOne(id: string, clientId: string, actor?: Actor) {
     const cr = await this.prisma.changeRequest.findFirst({ where: { id, clientId, ...(actor ? this.staffScope(actor) : {}) } });
     if (!cr) throw new NotFoundException('Change request not found');
@@ -124,7 +180,8 @@ export class ChangeRequestsService {
   }
 
   /**
-   * Who the Submission review may name as functional agent: the client's own
+   * Who may be named FSD approval agent (Submission) or functional agent
+   * (Commercial / a Free change's Planning): the client's own
    * Functional consultants for the CR's product / module. `null` for an older
    * CR with no product — any active staff member, as before.
    */
@@ -648,8 +705,7 @@ export class ChangeRequestsService {
 
   /**
    * A stage that ends on a customer's approval moves on by itself (client
-   * request): Planning when they approve the FSD, Commercial when they approve
-   * the amount. Moves only from `from` — a CR already elsewhere is left alone.
+   * request): a commercial change's Planning when they approve the FSD. Moves only from `from` — a CR already elsewhere is left alone.
    */
   async autoAdvance(id: string, clientId: string, from: string, to: string, actorId: string, why: string) {
     const moved = await this.prisma.changeRequest.updateMany({ where: { id, clientId, stage: from }, data: { stage: to } });
@@ -711,26 +767,34 @@ export class ChangeRequestsService {
       throw new BadRequestException("Acknowledge the customer's review to close the change request");
     }
     // Leaving Submission needs the Admin's review (Commercial / Free and the
-    // functional agent); a commercial change also needs the customer to have
-    // accepted the charge, leaves Planning only with the FSD approved, and
-    // Commercial only with the commercial amount approved.
+    // FSD approval agent); a commercial change also needs the customer to have
+    // accepted the charge. Planning is left only with the FSD approved (both
+    // kinds — an internal change has no customer to approve one), and the
+    // stage before Implementation — Commercial, or a Free change's Planning —
+    // only once an Admin has picked the functional agent (client request).
     if (current === 0) {
       if (!cr.reviewedAt || !cr.billing) {
         throw new BadRequestException('Review the change first: choose Commercial or Free');
       }
       if (cr.billing === 'COMMERCIAL') this.assertApproved(await this.latestApproval(id, 'CHARGE'), 'charge', 'Send the charge to the customer to accept');
-      if (!cr.functionalAgentUserId) {
-        throw new BadRequestException('Pick the functional agent first');
+      if (!cr.fsdAgentUserId) {
+        throw new BadRequestException('Pick the FSD approval agent first');
       }
     }
-    if (cr.billing === 'COMMERCIAL' && cr.stage === 'Planning') {
+    if (cr.billing && cr.stage === 'Planning' && cr.changeSource !== 'INTERNAL') {
       this.assertApproved(await this.latestApproval(id, 'FSD'), 'FSD', 'Upload the FSD for the customer to approve');
+    }
+    if (cr.billing === 'FREE' && cr.stage === 'Planning' && !cr.functionalAgentUserId) {
+      throw new BadRequestException('Choose the functional agent first');
     }
     // Commercial is where the money is settled, and it is the Admins' alone
     // (client request — hidden from every other member of staff).
     if (cr.stage === CAB_STAGE) {
       this.assertAdmin(actor, 'move a change on from this stage');
       if (cr.billing === 'COMMERCIAL') this.assertApproved(await this.latestApproval(id, 'QUOTE'), 'commercial amount', 'Send the commercial amount to the customer to approve');
+      if (cr.billing && !cr.functionalAgentUserId) {
+        throw new BadRequestException('Choose the functional agent first');
+      }
     }
     // The work is the tasks: Implementation is done only once every task is
     // completed or cancelled.

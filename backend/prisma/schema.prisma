@@ -1982,7 +1982,9 @@ model ChangeRequest {
   // review only Admins see the CR; after it, Admins and the functional agent.
   billing               String?                                  // COMMERCIAL | FREE
   functionalAgentUserId String?                                  // staff user; replaces changeOwner / changeCoordinator
-  functionalAgentName   String?                                  // denormalised full name
+  functionalAgentName   String?                                  // denormalised full name; picked by an Admin once the amount (Free: the FSD) is approved
+  fsdAgentUserId        String?                                  // FSD approval agent — named at the Submission review, works Submission + Planning only
+  fsdAgentName          String?                                  // denormalised full name
   reviewedAt            DateTime?
   reviewedById          String?
   fsdComments           String?                                  // sent to the customer with the FSD
@@ -2466,4 +2468,51 @@ model NotificationRule {
   updatedAt  DateTime @updatedAt
 
   @@index([clientId])
+}
+
+// ── Attendance / Field Visit (client request) ─────────────────────────────────
+
+/**
+ * One working day of one internal staff member: a check-in and a check-out,
+ * each with a live photo and the GPS position. Location is captured, not
+ * checked (client request — no office geofence); a customer visit names the
+ * customer only and is not linked to Client Visits.
+ */
+model Attendance {
+  id                  String    @id @default(uuid())
+  clientId            String
+  userId              String
+  // The working day in the organization's time zone, "YYYY-MM-DD".
+  attendanceDate      String
+  locationType        String    // OFFICE | CUSTOMER_VISIT
+  customerCompanyId   String?
+  customerName        String?
+
+  checkInAt           DateTime
+  checkInPhoto        String
+  checkInLat          Float
+  checkInLng          Float
+  checkInAccuracy     Float?
+
+  checkOutAt          DateTime?
+  checkOutPhoto       String?
+  checkOutLat         Float?
+  checkOutLng         Float?
+  checkOutAccuracy    Float?
+  durationMinutes     Int?
+
+  // A day not checked out: the employee's reason and the time they left; an Admin decides.
+  missedReason        String?
+  missedLeftAt        DateTime?
+  missedSubmittedAt   DateTime?
+  missedStatus        String?   // PENDING | APPROVED | REJECTED
+  missedDecidedById   String?
+  missedDecidedAt     DateTime?
+  missedDecisionNote  String?
+
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([userId, attendanceDate])
+  @@index([clientId, attendanceDate])
 }

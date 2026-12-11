@@ -20,10 +20,12 @@ const KIND_LABEL: Record<ApprovalKind, string> = {
 
 /**
  * The commercial flow on a change request (client request):
- *   Submission — an Admin reviews it: Commercial or Free, and the functional
- *     agent. Commercial asks the customer to accept the charge.
- *   Planning — the functional agent sends the FSD for the customer's approval.
- *   Commercial — an Admin sends the commercial amount for approval.
+ *   Submission — an Admin reviews it: Commercial or Free, and the FSD
+ *     approval agent. Commercial asks the customer to accept the charge.
+ *   Planning — the FSD agent sends the FSD for the customer's approval. A Free
+ *     change then waits here for an Admin to pick the functional agent.
+ *   Commercial — an Admin sends the commercial amount for approval, then picks
+ *     the functional agent, which moves the change to Implementation.
  * Money is the Admins' and the customer's only: a non-Admin never reads the
  * charge or amount approvals, and money notices skip them (`money` on fire()).
  * Plus the CR's chat and its implementation tasks. Every notice goes through
@@ -61,7 +63,7 @@ export class CrFlowService {
 
   // ---- Review (Submission) -------------------------------------------------
 
-  async review(id: string, dto: { billing: string; functionalAgentUserId?: string; comment?: string }, clientId: string, actor: Actor) {
+  async review(id: string, dto: { billing: string; fsdAgentUserId?: string; comment?: string }, clientId: string, actor: Actor) {
     this.crs.assertAdmin(actor, 'review a change request');
     const cr = await this.crs.findOne(id, clientId);
     const atSubmission = (cr.stage ?? 'Submission') === 'Submission';
@@ -84,34 +86,24 @@ export class CrFlowService {
     const reask = !billingChanged && dto.billing === 'COMMERCIAL' && atSubmission
       && (!charge || charge.status === 'REJECTED' || charge.status === 'WITHDRAWN');
 
-    // The functional agent is picked only once it is settled who pays: on a
+    // The FSD approval agent is picked only once it is settled who pays: on a
     // Free change straight away, on a commercial one after the customer has
     // accepted the charge (client request).
     let agent: { id: string; name: string | null; username: string } | null = null;
-    if (dto.functionalAgentUserId) {
+    if (dto.fsdAgentUserId) {
       const agentAllowed = dto.billing === 'FREE' || (!billingChanged && charge?.status === 'APPROVED');
       if (!agentAllowed) {
-        throw new BadRequestException('The functional agent is picked once the customer has accepted the charge');
+        throw new BadRequestException('The FSD approval agent is picked once the customer has accepted the charge');
       }
-      agent = await this.prisma.user.findFirst({
-        where: { id: dto.functionalAgentUserId, clientId, customerCompanyId: null, isActive: true },
-        select: { id: true, name: true, username: true },
-      });
-      if (!agent) throw new BadRequestException('Pick an active staff member as the functional agent');
-      // A CR on a product takes its agent from the client's own Functional
-      // consultants for it (client request); an older CR, any staff member.
-      const candidates = await crAgentCandidates(this.prisma, clientId, cr);
-      if (candidates && !candidates.some((c) => c.id === agent!.id) && agent.id !== cr.functionalAgentUserId) {
-        throw new BadRequestException("Pick one of the client's functional consultants for this product");
-      }
+      agent = await this.pickFunctionalConsultant(clientId, cr, dto.fsdAgentUserId, cr.fsdAgentUserId, 'FSD approval agent');
     }
-    const agentChanged = !!agent && agent.id !== cr.functionalAgentUserId;
+    const agentChanged = !!agent && agent.id !== cr.fsdAgentUserId;
     // The review belongs to Submission: once the CR has moved on, the agent is fixed too.
     if (agentChanged && cr.reviewedAt && !atSubmission) {
-      throw new BadRequestException('The functional agent can only be changed at the Submission stage');
+      throw new BadRequestException('The FSD approval agent can only be changed at the Submission stage');
     }
     // Back to Commercial: whoever was named under Free waits for the charge too.
-    const clearAgent = billingChanged && dto.billing === 'COMMERCIAL' && !!cr.functionalAgentUserId;
+    const clearAgent = billingChanged && dto.billing === 'COMMERCIAL' && !!cr.fsdAgentUserId;
     const firstReview = !cr.reviewedAt;
     if (!billingChanged && !agentChanged && !firstReview && !reask) {
       await this.leaveSubmission(id, clientId, actor);
@@ -124,8 +116,8 @@ export class CrFlowService {
         where: { id },
         data: {
           billing: dto.billing,
-          ...(agent ? { functionalAgentUserId: agent.id, functionalAgentName: agent.name?.trim() || agent.username } : {}),
-          ...(clearAgent ? { functionalAgentUserId: null, functionalAgentName: null } : {}),
+          ...(agent ? { fsdAgentUserId: agent.id, fsdAgentName: agent.name?.trim() || agent.username } : {}),
+          ...(clearAgent ? { fsdAgentUserId: null, fsdAgentName: null } : {}),
           ...(firstReview ? { reviewedAt: new Date(), reviewedById: actor.id } : {}),
           updatedBy: actor.id,
         },
@@ -167,12 +159,12 @@ export class CrFlowService {
     }
     const agentName = agent.name?.trim() || agent.username;
     await logCrActivity(this.prisma, {
-      clientId, changeRequestId: id, actorUserId: actor.id, type: 'AGENT_ASSIGNED',
-      summary: `Functional agent: ${agentName}`,
+      clientId, changeRequestId: id, actorUserId: actor.id, type: 'FSD_AGENT_ASSIGNED',
+      summary: `FSD approval agent: ${agentName}`,
     });
-    this.notify.fire(clientId, 'CR_AGENT_ASSIGNED', id, {
+    this.notify.fire(clientId, 'CR_FSD_AGENT_ASSIGNED', id, {
       actorId: actor.id,
-      bellTitle: 'Change request assigned to you',
+      bellTitle: 'Change request assigned to you for the FSD',
       vars: { agentName },
     });
     await this.leaveSubmission(id, clientId, actor);
@@ -180,15 +172,77 @@ export class CrFlowService {
   }
 
   /**
+   * One of the client's own Functional consultants for the CR's product (client
+   * request) — what both agents are picked from; an older CR with no product,
+   * any active staff member. `current` may stay even if no longer listed.
+   */
+  private async pickFunctionalConsultant(
+    clientId: string,
+    cr: { customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+    userId: string, current: string | null, what: string,
+  ) {
+    const agent = await this.prisma.user.findFirst({
+      where: { id: userId, clientId, customerCompanyId: null, isActive: true },
+      select: { id: true, name: true, username: true },
+    });
+    if (!agent) throw new BadRequestException(`Pick an active staff member as the ${what}`);
+    const candidates = await crAgentCandidates(this.prisma, clientId, cr);
+    if (candidates && !candidates.some((c) => c.id === agent.id) && agent.id !== current) {
+      throw new BadRequestException("Pick one of the client's functional consultants for this product");
+    }
+    return agent;
+  }
+
+  /**
    * Submission ends with the review (client request — no Save to press): once
-   * the functional agent is named on a free change, or on a commercial one
-   * whose charge the customer accepted, the change moves straight on.
+   * the FSD approval agent is named on a free change, or on a commercial one
+   * whose charge the customer accepted, the change moves on to Planning.
    */
   private async leaveSubmission(id: string, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
-    if ((cr.stage ?? 'Submission') !== 'Submission' || !cr.billing || !cr.functionalAgentUserId) return;
+    if ((cr.stage ?? 'Submission') !== 'Submission' || !cr.billing || !cr.fsdAgentUserId) return;
     if (cr.billing === 'COMMERCIAL' && (await this.crs.latestApproval(id, 'CHARGE'))?.status !== 'APPROVED') return;
-    await this.crs.advanceStage(id, cr.billing === 'FREE' ? 'Implementation' : 'Planning', clientId, actor);
+    await this.crs.advanceStage(id, 'Planning', clientId, actor);
+  }
+
+  /**
+   * The functional agent (client request): picked by an Admin once the
+   * customer has approved the commercial amount (at Commercial) — on a Free
+   * change, the FSD (at Planning; an internal one needs no FSD). The pick saves
+   * on its own; the stage's Save is what then moves the change on to
+   * Implementation (client request). Same list as the FSD agent, and it may be
+   * the same person.
+   */
+  async assignFunctionalAgent(id: string, userId: string, clientId: string, actor: Actor) {
+    this.crs.assertAdmin(actor, 'pick the functional agent');
+    const cr = await this.crs.findOne(id, clientId);
+    this.crs.assertNotClosed(cr);
+    const pickStage = cr.billing === 'FREE' ? 'Planning' : CAB_STAGE;
+    if (!cr.billing || cr.stage !== pickStage) {
+      throw new BadRequestException(`The functional agent is picked at the ${pickStage} stage`);
+    }
+    if (cr.billing === 'COMMERCIAL' && (await this.crs.latestApproval(id, 'QUOTE'))?.status !== 'APPROVED') {
+      throw new BadRequestException('The functional agent is picked once the customer has approved the commercial amount');
+    }
+    if (cr.billing === 'FREE' && cr.changeSource !== 'INTERNAL' && (await this.crs.latestApproval(id, 'FSD'))?.status !== 'APPROVED') {
+      throw new BadRequestException('The functional agent is picked once the customer has approved the FSD');
+    }
+    const agent = await this.pickFunctionalConsultant(clientId, cr, userId, cr.functionalAgentUserId, 'functional agent');
+    const agentName = agent.name?.trim() || agent.username;
+    if (agent.id !== cr.functionalAgentUserId) {
+      await this.prisma.changeRequest.update({
+        where: { id }, data: { functionalAgentUserId: agent.id, functionalAgentName: agentName, updatedBy: actor.id },
+      });
+      await logCrActivity(this.prisma, {
+        clientId, changeRequestId: id, actorUserId: actor.id, type: 'AGENT_ASSIGNED', summary: `Functional agent: ${agentName}`,
+      });
+      this.notify.fire(clientId, 'CR_AGENT_ASSIGNED', id, {
+        actorId: actor.id,
+        bellTitle: 'Change request assigned to you',
+        vars: { agentName },
+      });
+    }
+    return this.crs.findOne(id, clientId, actor);
   }
 
   // ---- Approvals asked of the customer -------------------------------------
@@ -236,10 +290,11 @@ export class CrFlowService {
 
   async sendFsd(id: string, dto: { comments?: string }, file: Express.Multer.File | undefined, clientId: string, actor: Actor) {
     const cr = await this.crs.findOne(id, clientId);
-    if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can send the FSD');
-    if (cr.billing !== 'COMMERCIAL' || cr.stage !== 'Planning') {
-      throw new BadRequestException('The FSD is sent for approval at the Planning stage of a commercial change');
+    if (!this.crs.handles(cr, actor)) throw new ForbiddenException('Only the FSD approval agent or an Admin can send the FSD');
+    if (!cr.billing || cr.stage !== 'Planning') {
+      throw new BadRequestException('The FSD is sent for approval at the Planning stage');
     }
+    if (cr.changeSource === 'INTERNAL') throw new BadRequestException('An internal change has no customer to approve an FSD');
     await this.assertCanAsk(id, 'FSD');
     if (!file) throw new BadRequestException('Choose the FSD document to upload');
     const comments = dto.comments?.trim() || null;
@@ -338,16 +393,20 @@ export class CrFlowService {
         vars: { reason },
       });
     } else if (kind === 'FSD') {
-      // The FSD approved ends Planning: the change moves on by itself (client request).
-      await this.crs.autoAdvance(id, actor.clientId, 'Planning', CAB_STAGE, actor.id, 'FSD approved by the customer');
+      // The FSD approved ends a commercial change's Planning: on to Commercial by
+      // itself (client request). A Free change waits there for an Admin to pick
+      // the functional agent.
+      if (cr.billing === 'COMMERCIAL') {
+        await this.crs.autoAdvance(id, actor.clientId, 'Planning', CAB_STAGE, actor.id, 'FSD approved by the customer');
+      }
       this.notify.fire(actor.clientId, 'CR_FSD_APPROVED', id, {
         actorId: actor.id,
         bellTitle: 'Customer approved the functional specification',
         vars: { reason },
       });
     } else {
-      // The amount approved ends Commercial: on to Implementation by itself (client request).
-      await this.crs.autoAdvance(id, actor.clientId, CAB_STAGE, 'Implementation', actor.id, 'approved by the customer');
+      // The amount approved: the change waits at Commercial for an Admin to
+      // pick the functional agent, which moves it to Implementation (client request).
       this.notify.fire(actor.clientId, 'CR_QUOTE_APPROVED', id, {
         actorId: actor.id,
         money: true,

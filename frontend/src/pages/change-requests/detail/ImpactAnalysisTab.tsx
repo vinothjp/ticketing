@@ -20,7 +20,8 @@ const fromCr = (cr: ChangeRequest) => ({
   risk: cr.risk ?? '',
 });
 
-export default function ImpactAnalysisTab({ cr }: { cr: ChangeRequest }) {
+/** `readOnly`: someone who may read the CR but not handle it (client request). */
+export default function ImpactAnalysisTab({ cr, readOnly = false }: { cr: ChangeRequest; readOnly?: boolean }) {
   const [form, setForm] = useState(() => fromCr(cr));
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   useEffect(() => { setForm(fromCr(cr)); }, [cr.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -48,11 +49,12 @@ export default function ImpactAnalysisTab({ cr }: { cr: ChangeRequest }) {
 
   return (
     <div className="space-y-4">
-      <Section title="Impact Analysis" action={
+      <Section title="Impact Analysis" action={!readOnly && (
         <Button size="sm" disabled={saver.isPending} onClick={save}>
           {saver.isPending ? 'Saving...' : 'Save changes'}
         </Button>
-      }>
+      )}>
+        <fieldset disabled={readOnly} className="contents">
         <Field label="Affected Module"><EntitySelect source="module" value={form.affectedModule} onChange={(v) => set({ affectedModule: v })} /></Field>
         <Field label="Complexity"><OptionSelect listKey="complexity" value={form.complexity} onChange={(v) => set({ complexity: v })} /></Field>
         {/* Estimated hours moved to the Implementation stage (client request). */}
@@ -65,6 +67,7 @@ export default function ImpactAnalysisTab({ cr }: { cr: ChangeRequest }) {
         {area('Authorizations', 'authorizations')}
         {area('Performance', 'performance')}
         {area('Risk', 'risk')}
+        </fieldset>
       </Section>
     </div>
   );

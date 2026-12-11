@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Circle, Flag, Hourglass, UserPlus, CheckCircle2, RefreshCw, ListTodo, Stamp, Mail, Paperclip,
-  Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow,
+  Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow, Undo2,
 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -37,6 +37,7 @@ const ICON: Record<string, typeof Circle> = {
   TASK_NOT_COMPLETED: Ban,
   TASK_CLOSED: CheckCircle2,
   TASKS_ACKNOWLEDGED: CheckCircle2,
+  TASKS_UNACKNOWLEDGED: Undo2,
   TECH_ASSISTANCE_REQUESTED: ListTodo,
   TECH_ASSISTANCE_COMPLETED: CheckCircle2,
   TECH_ASSISTANCE_REOPENED: RefreshCw,

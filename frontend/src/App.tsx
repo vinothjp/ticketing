@@ -46,6 +46,7 @@ import AssetListPage from './pages/assets/AssetListPage';
 import AssetFormPage from './pages/assets/AssetFormPage';
 import TimesheetPage from './pages/timesheet/TimesheetPage';
 import { ClientVisitsPage } from './pages/client-visits/ClientVisitsPage';
+import AttendancePage from './pages/attendance/AttendancePage';
 import { ClientVisitFormPage } from './pages/client-visits/ClientVisitFormPage';
 import ChangeRequestListPage from './pages/change-requests/ChangeRequestListPage';
 import ChangeRequestCreatePage from './pages/change-requests/ChangeRequestCreatePage';
@@ -151,6 +152,7 @@ export default function App() {
                           <Route path="/communications/:id/edit" element={<RoleGate allow={isTenantAdmin} redirectTo="/communications"><CommunicationEditorPage /></RoleGate>} />
                           <Route path="/communications/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><CommunicationViewPage /></RoleGate>} />
                           <Route path="/client-visits" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ClientVisitsPage /></RoleGate>} />
+                          <Route path="/attendance" element={<RoleGate allow={isStaff} redirectTo="/tickets"><AttendancePage /></RoleGate>} />
                           <Route path="/client-visits/new" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ClientVisitFormPage /></RoleGate>} />
                           <Route path="/client-visits/:id/edit" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ClientVisitFormPage /></RoleGate>} />
                           <Route path="/projects/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ProjectDetailPage /></RoleGate>} />

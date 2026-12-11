@@ -11,7 +11,8 @@ const fromCr = (cr: ChangeRequest) => ({
   benefitToCustomer: cr.benefitToCustomer ?? '',
 });
 
-export default function BusinessRequirementTab({ cr }: { cr: ChangeRequest }) {
+/** `readOnly`: someone who may read the CR but not handle it (client request). */
+export default function BusinessRequirementTab({ cr, readOnly = false }: { cr: ChangeRequest; readOnly?: boolean }) {
   const [form, setForm] = useState(() => fromCr(cr));
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   useEffect(() => { setForm(fromCr(cr)); }, [cr.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -20,11 +21,12 @@ export default function BusinessRequirementTab({ cr }: { cr: ChangeRequest }) {
 
   return (
     <div className="space-y-4">
-      <Section title="Business Requirement" cols={1} action={
+      <Section title="Business Requirement" cols={1} action={!readOnly && (
         <Button size="sm" disabled={saver.isPending} onClick={() => saver.mutate(form)}>
           {saver.isPending ? 'Saving...' : 'Save changes'}
         </Button>
-      }>
+      )}>
+        <fieldset disabled={readOnly} className="space-y-3 disabled:opacity-80">
         <Field label="Requirement Details">
           <Textarea rows={4} value={form.requirementDetails} onChange={(e) => set({ requirementDetails: e.target.value })} />
         </Field>
@@ -37,6 +39,7 @@ export default function BusinessRequirementTab({ cr }: { cr: ChangeRequest }) {
         <Field label="Benefit to Customer">
           <Textarea rows={3} value={form.benefitToCustomer} onChange={(e) => set({ benefitToCustomer: e.target.value })} />
         </Field>
+        </fieldset>
       </Section>
     </div>
   );

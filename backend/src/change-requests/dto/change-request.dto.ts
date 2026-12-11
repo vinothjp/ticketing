@@ -273,13 +273,18 @@ export class UpdateCrOptionDto {
 
 // ---- Commercial flow ------------------------------------------------------
 
-/** The Admin's review at Submission: Commercial or Free, and the functional agent. */
+/** The Admin's review at Submission: Commercial or Free, and the FSD approval agent. */
 export class ReviewCrDto {
   @IsIn(BILLING as unknown as string[]) billing!: string;
   // Picked on a Free change, or once the customer has accepted the charge.
-  @IsOptional() @IsString() @IsNotEmpty() functionalAgentUserId?: string;
+  @IsOptional() @IsString() @IsNotEmpty() fsdAgentUserId?: string;
   // Sent to the customer with the charge to accept (Commercial only).
   @IsOptional() @IsString() comment?: string;
+}
+
+/** The functional agent, picked by an Admin after the amount (a Free change: the FSD) is approved. */
+export class AssignFunctionalAgentDto {
+  @IsString() @IsNotEmpty() userId!: string;
 }
 
 export class SendFsdDto {
@@ -339,6 +344,9 @@ export class ProviderUatDefectDto {
   @IsOptional() @IsString() assigneeUserId?: string | null;
   @IsOptional() @IsString() status?: string;
   @IsOptional() @IsString() comments?: string | null;
+  /** The time the fix took — required when the status moves to Fixed (client request). */
+  @IsOptional() @IsNumber() @Min(0.01) logHours?: number;
+  @IsOptional() @IsString() logNote?: string;
 }
 
 export class UatTimeDto {

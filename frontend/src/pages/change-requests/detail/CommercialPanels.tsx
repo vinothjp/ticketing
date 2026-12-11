@@ -37,6 +37,107 @@ function useRefresh(crId: string) {
   };
 }
 
+/**
+ * Who either agent may be (client request): the client's own Functional
+ * consultants for the CR's product; an older CR with no product, every active
+ * staff member.
+ */
+function useAgentOptions(cr: ChangeRequest, enabled: boolean) {
+  const { data: staff = [] } = useQuery<StaffUser[]>({
+    queryKey: ['users'],
+    queryFn: async () => (await api.get('/api/users')).data,
+    enabled: enabled && !cr.productId,
+  });
+  const { data: candidates } = useQuery<{ scoped: boolean; users: StaffUser[] }>({
+    queryKey: ['change-requests', cr.id, 'agent-candidates'],
+    queryFn: async () => (await api.get(`/api/change-requests/${cr.id}/agent-candidates`)).data,
+    enabled: enabled && !!cr.productId,
+  });
+  const options = (cr.productId ? candidates?.users ?? [] : staff.filter((u) => u.isActive !== false))
+    .map((u) => ({ value: u.id, label: u.name?.trim() || u.username }));
+  const none = !!cr.productId && !!candidates && candidates.users.length === 0;
+  return { options, none };
+}
+
+function AgentField({ cr, label, value, onChange, options, none, placeholder }: {
+  cr: ChangeRequest; label: string; value: string; onChange: (v: string) => void;
+  options: { value: string; label: string }[]; none: boolean; placeholder?: string;
+}) {
+  return (
+    <Field label={label}>
+      <Combobox
+        value={value}
+        options={options}
+        onChange={(v) => { if (v && v !== value) onChange(v); }}
+        placeholder={placeholder ?? `Select the ${label.toLowerCase()}`}
+        maxRows={CR_LIST_ROWS}
+        className="w-full"
+      />
+      {none && (
+        <p className="text-xs text-amber-700">
+          {cr.customer || 'This client'} has no functional consultant for {cr.productName}{cr.moduleName ? ` · ${cr.moduleName}` : ''} — add one on the client's product page.
+        </p>
+      )}
+    </Field>
+  );
+}
+
+/**
+ * The functional agent (client request): picked by an Admin once the customer
+ * has approved the commercial amount (at Commercial) — on a Free change, the
+ * FSD (at Planning). Confirming moves the change to Implementation. The same
+ * list as the FSD approval agent; it may be the same person. Sits above the
+ * stage's approval grid.
+ */
+export function FunctionalAgentPick({ cr, ready, readOnly }: { cr: ChangeRequest; ready: boolean; readOnly: boolean }) {
+  const { user } = useAuth();
+  const isAdmin = !!user?.roles.includes('Admin');
+  const refresh = useRefresh(cr.id);
+  // Starts unassigned — nobody is picked for the Admin, the FSD approval agent
+  // included (client request).
+  const [agentId, setAgentId] = useState(cr.functionalAgentUserId ?? '');
+  useEffect(() => { setAgentId(cr.functionalAgentUserId ?? ''); }, [cr.functionalAgentUserId]);
+  const editable = isAdmin && ready && !readOnly;
+  const { options, none } = useAgentOptions(cr, editable);
+  // Saved the moment it is picked (client request); the stage's Save is what
+  // moves the change on. A refused pick goes back to the saved one.
+  const assign = useMutation({
+    mutationFn: async (userId: string) => (await api.post(`/api/change-requests/${cr.id}/functional-agent`, { userId })).data as ChangeRequest,
+    onSuccess: () => { refresh(); toast.success('Functional agent saved'); },
+    onError: (e: any) => {
+      setAgentId(cr.functionalAgentUserId ?? '');
+      toast.error(e.response?.data?.message || 'Could not assign the functional agent');
+    },
+  });
+  const pick = (v: string) => { setAgentId(v); assign.mutate(v); };
+  if (!editable) {
+    if (cr.functionalAgentName) {
+      return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><ReadField label="Functional agent">{cr.functionalAgentName}</ReadField></div>;
+    }
+    return ready && !readOnly
+      ? <p className="text-xs text-muted-foreground">An Admin picks the functional agent next.</p>
+      : null;
+  }
+  return (
+    <div className="space-y-2">
+      <AgentField cr={cr} label="Functional agent" value={agentId} onChange={pick} options={options} none={none} placeholder="Unassigned" />
+      <p className="text-xs text-muted-foreground">
+        {assign.isPending ? 'Saving…' : 'Saved as soon as it is picked. Save the stage to move the change to Implementation.'}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * A Free change's functional agent, at the top of its Planning stage — above
+ * Impact and the rest (client request); pickable once the FSD is approved.
+ */
+export function FreeFunctionalAgent({ cr, readOnly }: { cr: ChangeRequest; readOnly: boolean }) {
+  const { data: approvals = [] } = useCrApprovals(cr.id);
+  const fsd = latestOf(approvals, 'FSD');
+  return <FunctionalAgentPick cr={cr} ready={cr.changeSource === 'INTERNAL' || fsd?.status === 'APPROVED'} readOnly={readOnly} />;
+}
+
 const PILL_CLS: Record<string, string> = {
   APPROVED: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
   REJECTED: 'border-destructive/30 bg-destructive/15 text-destructive',
@@ -53,9 +154,10 @@ export function ApprovalPill({ a, by }: { a?: CrApproval; by?: string | null }) 
 }
 
 /**
- * Submission: an Admin reviews the change — Commercial or Free, and the
- * functional agent. Commercial asks the customer to accept the charge; Free
- * goes straight on to Implementation. Everyone else reads the decision.
+ * Submission: an Admin reviews the change — Commercial or Free, and the FSD
+ * approval agent (client request — the functional agent is picked later).
+ * Commercial asks the customer to accept the charge first. Either way the
+ * change then goes to Planning for the FSD. Everyone else reads the decision.
  */
 export function ReviewSection({ cr, beforeSave }: {
   cr: ChangeRequest;
@@ -69,35 +171,22 @@ export function ReviewSection({ cr, beforeSave }: {
   // change has nobody to charge, so it can only be Free.
   const initialBilling = cr.billing ?? (cr.changeSource === 'INTERNAL' ? 'FREE' : 'COMMERCIAL');
   const [billing, setBilling] = useState<string>(initialBilling);
-  const [agentId, setAgentId] = useState<string>(cr.functionalAgentUserId ?? '');
+  const [agentId, setAgentId] = useState<string>(cr.fsdAgentUserId ?? '');
   const [comment, setComment] = useState('');
-  useEffect(() => { setBilling(initialBilling); setAgentId(cr.functionalAgentUserId ?? ''); }, [initialBilling, cr.functionalAgentUserId]);
+  useEffect(() => { setBilling(initialBilling); setAgentId(cr.fsdAgentUserId ?? ''); }, [initialBilling, cr.fsdAgentUserId]);
 
   const { data: approvals = [] } = useCrApprovals(cr.id);
   const charge = latestOf(approvals, 'CHARGE');
-  const { data: staff = [] } = useQuery<StaffUser[]>({
-    queryKey: ['users'],
-    queryFn: async () => (await api.get('/api/users')).data,
-    enabled: isAdmin && !cr.productId,
-  });
-  // A CR on a product takes its agent from the client's own Functional
-  // consultants for that product / module (client request); an older CR with
-  // no product still offers every active staff member.
-  const { data: candidates } = useQuery<{ scoped: boolean; users: StaffUser[] }>({
-    queryKey: ['change-requests', cr.id, 'agent-candidates'],
-    queryFn: async () => (await api.get(`/api/change-requests/${cr.id}/agent-candidates`)).data,
-    enabled: isAdmin && !!cr.productId,
-  });
-  const agentOptions = (cr.productId ? candidates?.users ?? [] : staff.filter((u) => u.isActive !== false))
-    .map((u) => ({ value: u.id, label: u.name?.trim() || u.username }));
+  // The client's own Functional consultants for the product (client request).
+  const { options: agentOptions, none: noAgents } = useAgentOptions(cr, isAdmin);
 
   const atSubmission = (cr.stage ?? 'Submission') === 'Submission';
   // Once the customer has accepted the charge it stays commercial.
   const billingLocked = !atSubmission || charge?.status === 'APPROVED';
   const internal = cr.changeSource === 'INTERNAL';
-  const dirty = billing !== (cr.billing ?? '') || agentId !== (cr.functionalAgentUserId ?? '');
+  const dirty = billing !== (cr.billing ?? '') || agentId !== (cr.fsdAgentUserId ?? '');
   // Commercial runs in two steps (client request): the charge goes to the
-  // customer first, and only once they accept is the functional agent picked.
+  // customer first, and only once they accept is the FSD approval agent picked.
   // Free shows the agent straight away.
   const savedCommercial = cr.billing === 'COMMERCIAL';
   const chargeAccepted = charge?.status === 'APPROVED';
@@ -105,14 +194,13 @@ export function ReviewSection({ cr, beforeSave }: {
   const showAgent = billing === 'FREE' || (billing === 'COMMERCIAL' && savedCommercial && chargeAccepted);
   const asksCharge = billing === 'COMMERCIAL' && !chargeAccepted && !chargePending;
 
-  // Naming the agent ends Submission: the server moves the change straight on
-  // (client request — Planning for a commercial change, Implementation for a free one).
+  // Naming the FSD agent ends Submission: the server moves the change on to Planning.
   const save = useMutation({
     mutationFn: async () => {
       await beforeSave?.();
       return (await api.post(`/api/change-requests/${cr.id}/review`, {
         billing,
-        ...(showAgent && agentId ? { functionalAgentUserId: agentId } : {}),
+        ...(showAgent && agentId ? { fsdAgentUserId: agentId } : {}),
         ...(asksCharge ? { comment } : {}),
       })).data as ChangeRequest;
     },
@@ -120,29 +208,15 @@ export function ReviewSection({ cr, beforeSave }: {
       refresh();
       setComment('');
       toast.success(asksCharge ? 'Sent to the customer to accept the charge'
-        : updated?.stage && updated.stage !== 'Submission' ? `Functional agent assigned — moved to ${updated.stage}`
-          : 'Functional agent assigned');
+        : updated?.stage && updated.stage !== 'Submission' ? `FSD approval agent assigned — moved to ${updated.stage}`
+          : 'FSD approval agent assigned');
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the review'),
   });
 
   const commercialRecord = cr.billing === 'COMMERCIAL' && isAdmin;
   const agentField = (
-    <Field label="Functional agent">
-      <Combobox
-        value={agentId}
-        options={agentOptions}
-        onChange={(v) => { if (v && v !== agentId) setAgentId(v); }}
-        placeholder="Select the functional agent"
-        maxRows={CR_LIST_ROWS}
-        className="w-full"
-      />
-      {cr.productId && candidates && candidates.users.length === 0 && (
-        <p className="text-xs text-amber-700">
-          {cr.customer || 'This client'} has no functional consultant for {cr.productName}{cr.moduleName ? ` · ${cr.moduleName}` : ''} — add one on the client's product page.
-        </p>
-      )}
-    </Field>
+    <AgentField cr={cr} label="FSD approval agent" value={agentId} onChange={setAgentId} options={agentOptions} none={noAgents} />
   );
 
   // Past Submission the review is a record: read-only for everyone, Admins
@@ -163,7 +237,7 @@ export function ReviewSection({ cr, beforeSave }: {
         </div>
         {commercialRecord && <ApprovalHistoryGrid crId={cr.id} kind="CHARGE" />}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <ReadField label="Functional agent">{cr.functionalAgentName}</ReadField>
+          <ReadField label="FSD approval agent">{cr.fsdAgentName}</ReadField>
         </div>
       </div>
     );
@@ -191,9 +265,9 @@ export function ReviewSection({ cr, beforeSave }: {
         </RadioGroup>
         <p className="text-xs text-muted-foreground">
           {billing === 'COMMERCIAL'
-            ? 'Paid: the customer first accepts the charge, then you pick the functional agent. The FSD and the amount follow for their approval.'
+            ? 'Paid: the customer first accepts the charge, then you pick the FSD approval agent. The FSD and the amount follow for their approval, then the functional agent.'
             : billing === 'FREE'
-              ? 'No customer approval: after Submission the change goes straight to Implementation.'
+              ? 'No charge: pick the FSD approval agent. The customer approves the FSD at Planning, then you pick the functional agent.'
               : internal ? 'An internal change can only be free.' : 'Decide whether this change is chargeable.'}
         </p>
       </Field>
@@ -206,7 +280,7 @@ export function ReviewSection({ cr, beforeSave }: {
         </Field>
       )}
       {chargePending && billing === 'COMMERCIAL' && (
-        <p className="text-xs text-muted-foreground">The functional agent is picked once the customer accepts the charge.</p>
+        <p className="text-xs text-muted-foreground">The FSD approval agent is picked once the customer accepts the charge.</p>
       )}
       {showAgent && agentField}
       {(asksCharge || showAgent) && (
@@ -214,7 +288,7 @@ export function ReviewSection({ cr, beforeSave }: {
           <Button size="sm" disabled={save.isPending || (showAgent && !agentId) || (!showAgent && !dirty && !asksCharge)} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…'
               : asksCharge ? (savedCommercial && charge ? 'Send to customer again' : 'Send to customer')
-              : cr.functionalAgentUserId ? 'Save' : 'Confirm'}
+              : cr.fsdAgentUserId ? 'Save' : 'Confirm'}
           </Button>
         </div>
       )}
@@ -223,14 +297,16 @@ export function ReviewSection({ cr, beforeSave }: {
 }
 
 /**
- * Planning on a commercial change: the functional agent's FSD (optional file +
- * comments) goes to the customer for approval. The amount follows at CAB
- * Evaluation (`CabApprovals`).
+ * Planning: the FSD approval agent's FSD (file + comment) goes to the customer
+ * for approval. On a commercial change the amount follows at Commercial
+ * (`CabApprovals`); on a Free one an Admin then picks the functional agent here,
+ * above the FSD grid (client request). An internal change has no FSD.
  */
 export function PlanningApprovals({ cr, readOnly, completed = false }: { cr: ChangeRequest; readOnly: boolean; completed?: boolean }) {
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
-  const mayFsd = isAdmin || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user?.id);
+  const mayFsd = isAdmin || (!!user && (cr.fsdAgentUserId === user.id || cr.functionalAgentUserId === user.id));
+  const internal = cr.changeSource === 'INTERNAL';
   const refresh = useRefresh(cr.id);
   const { data: approvals = [] } = useCrApprovals(cr.id);
   const fsd = latestOf(approvals, 'FSD');
@@ -263,7 +339,9 @@ export function PlanningApprovals({ cr, readOnly, completed = false }: { cr: Cha
     setFile(ok[0]);
   };
 
-  const editable = !readOnly && mayFsd && fsdOpen;
+  const editable = !readOnly && mayFsd && fsdOpen && !internal;
+  // A Free change's functional agent sits at the top of Planning (`FreeFunctionalAgent`).
+  if (internal) return null;
   return (
     <div className="space-y-3">
       {/* Once the stage is completed the title line goes (client request) — the grid is the record. */}
@@ -340,8 +418,6 @@ export function CabApprovals({ cr, readOnly, completed = false }: { cr: ChangeRe
           <ApprovalPill a={quote} by={cr.customer} />
         </div>
       )}
-      {/* Every amount sent and the customer's answer, then the next send. */}
-      <ApprovalHistoryGrid crId={cr.id} kind="QUOTE" />
       {!readOnly && quoteOpen && (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -363,9 +439,11 @@ export function CabApprovals({ cr, readOnly, completed = false }: { cr: ChangeRe
           </div>
         </>
       )}
-      {quote?.status === 'APPROVED' && !completed && (
-        <p className="text-xs text-muted-foreground">Approved — the change moves to Implementation.</p>
-      )}
+      {/* Once the amount is approved, the functional agent — above the grid (client request). */}
+      <FunctionalAgentPick cr={cr} ready={quote?.status === 'APPROVED'} readOnly={readOnly} />
+      {/* Every amount sent and the customer's answer — always below the amount
+          and delivery date, whether the last one was rejected or approved (client request). */}
+      <ApprovalHistoryGrid crId={cr.id} kind="QUOTE" />
     </div>
   );
 }

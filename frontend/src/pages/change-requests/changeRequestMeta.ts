@@ -44,10 +44,25 @@ export const stageIndex = (stage?: string | null) =>
   CHANGE_STAGES.indexOf((stage ?? 'Submission') as ChangeStage);
 
 /**
- * A Free change skips Planning and Commercial (mirror of the backend's
- * `stagesFor`); a Commercial one, or one never reviewed, runs every stage.
+ * A Free change skips Commercial only — it has its FSD at Planning (mirror of
+ * the backend's `stagesFor`); a Commercial one, or one never reviewed, runs
+ * every stage.
  */
-export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
+export const FREE_STAGES: readonly ChangeStage[] = ['Submission', 'Planning', 'Implementation', 'UAT', 'Release', 'Review', 'Close'];
+
+/**
+ * Who handles a CR on the provider side (mirror of the backend's `handles`): an
+ * Admin, its functional agent, and its FSD approval agent at Submission and
+ * Planning only (client request).
+ */
+export const handlesCr = (
+  cr: { functionalAgentUserId?: string | null; fsdAgentUserId?: string | null; stage?: string | null },
+  user?: { id: string; roles: string[] } | null,
+) => !!user && (
+  user.roles.includes('Admin')
+  || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id)
+  || (!!cr.fsdAgentUserId && cr.fsdAgentUserId === user.id && ['Submission', 'Planning'].includes(cr.stage ?? 'Submission'))
+);
 /**
  * `hideCab`: Commercial is where the commercial amount is settled, and it
  * is hidden entirely from everyone on the provider's side but Admins (client
@@ -140,6 +155,7 @@ export interface ChangeRequestSummary {
   changeType?: string | null;
   changeOwner?: string | null;
   functionalAgentName?: string | null;
+  fsdAgentName?: string | null;
   crCategory?: string | null;
   stage?: string | null;
   // CUSTOMER (raised for a client company) | INTERNAL (our own change, no customer)
@@ -204,6 +220,7 @@ export interface ChangeRequest extends ChangeRequestSummary {
   // Commercial flow
   billing?: 'COMMERCIAL' | 'FREE' | null;
   functionalAgentUserId?: string | null;
+  fsdAgentUserId?: string | null;
   reviewedAt?: string | null;
   fsdComments?: string | null;
   commercialAmount?: string | number | null;

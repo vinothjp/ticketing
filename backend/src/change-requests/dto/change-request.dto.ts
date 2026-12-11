@@ -364,4 +364,7 @@ export class UpdateCrTaskDto {
   @IsOptional() @IsIn(CR_TASK_STATUSES as unknown as string[]) status?: string;
   @IsOptional() @IsString() assigneeUserId?: string | null;
   @IsOptional() @IsDateString() dueDate?: string | null;
+  /** The time the task took — required when it moves to Completed (client request). */
+  @IsOptional() @IsNumber() @Min(0.01) logHours?: number;
+  @IsOptional() @IsString() logNote?: string;
 }

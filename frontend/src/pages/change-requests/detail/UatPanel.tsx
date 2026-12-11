@@ -351,7 +351,8 @@ export default function UatPanel({
                         disabled={quickDefect.isPending}
                         onChange={(v) => {
                           if (!v || v === d.status) return;
-                          if (isFixed(v) && !isFixed(d.status)) setFixing({ defect: d, status: v });
+                          // Only a defect with no time logged asks for it (client request).
+                          if (isFixed(v) && !isFixed(d.status) && !d.timeSpent) setFixing({ defect: d, status: v });
                           else quickDefect.mutate({ id: d.id, body: { status: v } });
                         }} />
                     ) : <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-bold uppercase">{d.status}</span>}
@@ -498,7 +499,7 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
     assigneeUserId: d?.assigneeUserId ?? '', status: d?.status ?? '', logHours: '',
   });
   // Moving it to Fixed here asks for the fix's hours, as the grid does.
-  const fixingNow = !customer && isFixed(f.status) && !isFixed(d?.status);
+  const fixingNow = !customer && isFixed(f.status) && !isFixed(d?.status) && !d?.timeSpent;
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const m = useMutation({
     mutationFn: () => save(customer

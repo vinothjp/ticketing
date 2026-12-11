@@ -407,21 +407,24 @@ export class CrUatService {
       }
       data.assigneeUserId = dto.assigneeUserId || null;
     }
-    // Marking a defect Fixed books the time the fix took, in the same step
-    // (client request): no hours, no Fixed. Each fix round adds an entry, so
-    // Time spent is the sum of every round.
+    // Fixed needs time on the defect (client request): hours entered with the
+    // move are booked with it; with none, the defect must already carry logged
+    // time (so a reopen's re-fix asks nothing). Time spent sums every entry.
     let fixLog: Prisma.ChangeRequestUatDefectTimeUncheckedCreateInput | null = null;
     if (dto.status !== undefined && dto.status !== row.status) {
       const allowed = (await this.defectStatuses(clientId)).map((o) => o.value);
       if (!allowed.includes(dto.status)) throw new BadRequestException('Pick a status from the UAT Defect Status list');
       data.status = dto.status;
-      if (isFixed(dto.status) && !isFixed(row.status)) {
-        if (!(Number(dto.logHours) > 0)) throw new BadRequestException('Log the time the fix took to mark the defect Fixed');
+      if (isFixed(dto.status) && !isFixed(row.status) && Number(dto.logHours) > 0) {
         fixLog = {
           defectId, hours: new Prisma.Decimal(Number(dto.logHours).toFixed(2)), note: dto.logNote?.trim() || null,
           userId: actor.id, userName: await this.nameOf(actor.id),
         };
       }
+    }
+    if (data.status && isFixed(String(data.status)) && !fixLog
+      && !(await this.prisma.changeRequestUatDefectTime.count({ where: { defectId } }))) {
+      throw new BadRequestException('Log the time the fix took to mark the defect Fixed');
     }
     if (dto.comments !== undefined) data.comments = dto.comments?.trim() || null;
     await this.prisma.$transaction([

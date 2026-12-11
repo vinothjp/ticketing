@@ -329,6 +329,13 @@ export class ChangeRequestsController {
     return this.flow.moveTask(id, taskId, dto.direction, req.user.clientId, req.user);
   }
 
+  /** Hours on a task while it is worked (client request — like a UAT defect). */
+  @Post(':id/tasks/:taskId/time')
+  async logTaskTime(@Param('id') id: string, @Param('taskId') taskId: string, @Body() dto: UatTimeDto, @Request() req: AuthedRequest) {
+    await this.crs.assertVisible(id, req.user.clientId, req.user);
+    return this.flow.logTaskTime(id, taskId, dto, req.user.clientId, req.user);
+  }
+
   @Delete(':id/tasks/:taskId')
   async removeTask(@Param('id') id: string, @Param('taskId') taskId: string, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);

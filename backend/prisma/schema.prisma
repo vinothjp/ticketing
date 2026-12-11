@@ -2116,10 +2116,26 @@ model ChangeRequestTask {
   createdBy       String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
+  // Hours booked on the task (client request — like a UAT defect's): Completed
+  // books the fix's time, entries summed; a record only, no pool.
+  timeLogs        ChangeRequestTaskTime[]
 
   @@unique([changeRequestId, taskNumber])
   @@index([assigneeUserId])
   @@index([parentTaskId])
+}
+
+model ChangeRequestTaskTime {
+  id        String            @id @default(uuid())
+  taskId    String
+  task      ChangeRequestTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  hours     Decimal
+  note      String?
+  userId    String?
+  userName  String?
+  createdAt DateTime          @default(now())
+
+  @@index([taskId])
 }
 
 // The UAT grids (client request; they replaced the old UAT fields). The customer

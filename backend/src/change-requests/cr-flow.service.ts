@@ -513,10 +513,62 @@ export class CrFlowService {
     return tasks.map((t) => ({ ...t, assigneeName: t.assigneeUserId ? name.get(t.assigneeUserId) ?? null : null }));
   }
 
+  /**
+   * The tasks with their hours (client request): a task's Time spent is the sum
+   * of its entries; a parent's, the sum of everything beneath it (time goes on
+   * the leaves, as status does).
+   */
   async listTasks(id: string) {
-    return this.withNames(await this.prisma.changeRequestTask.findMany({
+    const rows = await this.prisma.changeRequestTask.findMany({
       where: { changeRequestId: id }, orderBy: [{ sortOrder: 'asc' }, { taskNumber: 'asc' }],
-    }));
+      include: { timeLogs: { orderBy: { createdAt: 'asc' } } },
+    });
+    const own = new Map(rows.map((t) => [t.id, t.timeLogs.reduce((n, l) => n + Number(l.hours), 0)]));
+    const kids = new Map<string, string[]>();
+    for (const t of rows) if (t.parentTaskId) kids.set(t.parentTaskId, [...(kids.get(t.parentTaskId) ?? []), t.id]);
+    const total = (tid: string, seen = new Set<string>()): number => {
+      if (seen.has(tid)) return 0;
+      seen.add(tid);
+      return (own.get(tid) ?? 0) + (kids.get(tid) ?? []).reduce((n, k) => n + total(k, seen), 0);
+    };
+    const round = (n: number) => Math.round(n * 100) / 100;
+    return this.withNames(rows.map(({ timeLogs, ...t }) => ({
+      ...t,
+      timeSpent: round(total(t.id)),
+      timeLogs: timeLogs.map((l) => ({ ...l, hours: Number(l.hours) })),
+    })));
+  }
+
+  /**
+   * Hours on a task while it is worked (client request — like a UAT defect):
+   * its assignee, the functional agent or an Admin, on a leaf task that is not
+   * Completed (a Completed task's time went in with its completion; more work
+   * means moving it back first).
+   */
+  async logTaskTime(id: string, taskId: string, dto: { hours: number; note?: string }, clientId: string, actor: Actor) {
+    const cr = await this.crs.findOne(id, clientId);
+    this.crs.assertNotClosed(cr);
+    this.crs.assertStageOpen(cr, 'Implementation', 'Implementation is complete — its tasks can no longer be changed');
+    const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id } });
+    if (!task) throw new NotFoundException('Task not found');
+    if (!this.isAgentOrAdmin(cr, actor) && task.assigneeUserId !== actor.id) {
+      throw new ForbiddenException('Only the assignee, the functional agent or an Admin can log time');
+    }
+    if (await this.prisma.changeRequestTask.count({ where: { parentTaskId: taskId } })) {
+      throw new BadRequestException('Log time on its sub-tasks — a task with sub-tasks adds theirs up');
+    }
+    if (task.status === 'DONE') throw new BadRequestException('This task is Completed — move it back to In progress to log more time');
+    if (!(Number(dto.hours) > 0)) throw new BadRequestException('Hours must be greater than zero');
+    await this.prisma.changeRequestTaskTime.create({ data: await this.timeEntry(taskId, dto.hours, dto.note, actor) });
+    return this.listTasks(id);
+  }
+
+  private async timeEntry(taskId: string, hours: number, note: string | undefined, actor: Actor) {
+    const u = await this.prisma.user.findUnique({ where: { id: actor.id }, select: { name: true, username: true } });
+    return {
+      taskId, hours: new Prisma.Decimal(Number(hours).toFixed(2)), note: note?.trim() || null,
+      userId: actor.id, userName: u?.name?.trim() || u?.username || null,
+    };
   }
 
   /** The task assignee list for a CR (client request) — see `crTaskAssignees`. */
@@ -656,6 +708,19 @@ export class CrFlowService {
     if (statusMoves && (await this.prisma.changeRequestTask.count({ where: { parentTaskId: taskId } })) > 0) {
       throw new BadRequestException('A task with sub-tasks takes its status from them — change the sub-tasks instead');
     }
+    // Completed needs time on the task (client request — as a UAT defect's
+    // Fixed): hours entered with the move are booked with it; with none, the
+    // task must already carry logged time (a reopen's re-completion therefore
+    // asks nothing). A Completed task keeps its assignee until moved back.
+    const completing = statusMoves && dto.status === 'DONE';
+    const bookNow = completing && Number(dto.logHours) > 0;
+    if (completing && !bookNow && !(await this.prisma.changeRequestTaskTime.count({ where: { taskId } }))) {
+      throw new BadRequestException('Log the time the task took to mark it Completed');
+    }
+    const staysDone = (dto.status ?? task.status) === 'DONE';
+    if (dto.assigneeUserId !== undefined && (dto.assigneeUserId || null) !== task.assigneeUserId && staysDone) {
+      throw new BadRequestException('This task is Completed — move it back to In progress to reassign it');
+    }
     const data: Prisma.ChangeRequestTaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title.trim();
     if (dto.description !== undefined) data.description = dto.description?.trim() || null;
@@ -677,7 +742,10 @@ export class CrFlowService {
       newAssignee = await this.assertAssignee(clientId, dto.assigneeUserId, cr, task.assigneeUserId);
       data.assigneeUserId = newAssignee;
     }
-    const updated = await this.prisma.changeRequestTask.update({ where: { id: taskId }, data });
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.changeRequestTask.update({ where: { id: taskId }, data }),
+      ...(bookNow ? [this.prisma.changeRequestTaskTime.create({ data: await this.timeEntry(taskId, Number(dto.logHours), dto.logNote, actor) })] : []),
+    ]);
     if (statusMoves) await this.syncTaskAncestors(task.parentTaskId);
     if (newAssignee && newAssignee !== task.assigneeUserId) {
       const u = await this.prisma.user.findUnique({ where: { id: newAssignee }, select: { id: true, email: true, name: true, username: true } });

@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  AlignLeft, ArrowDown, ArrowUp, AtSign, Calendar, ChevronDown, ChevronRight, CircleDot, ListTree, Pencil, Plus, Trash2,
+  AlignLeft, ArrowDown, ArrowUp, AtSign, Calendar, ChevronDown, ChevronRight, CircleDot, Clock, ListTree, Pencil, Plus, Timer, Trash2,
   type LucideIcon,
 } from 'lucide-react';
 import api from '../../../lib/api';
@@ -30,10 +30,15 @@ interface CrTask {
   dueDate?: string | null;
   parentTaskId?: string | null;
   sortOrder?: number;
+  /** Hours booked — a parent's is the sum beneath it. */
+  timeSpent?: number;
+  timeLogs?: TimeLog[];
 }
+interface TimeLog { id: string; hours: number; note?: string | null; userName?: string | null; createdAt: string }
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
 
-// Status only — no time is booked on a CR task (client decision).
+// Completed books the time the task took (client request — like a UAT defect's
+// Fixed); hours can also be logged while it is worked.
 const STATUSES = [
   { value: 'OPEN', label: 'Open' },
   { value: 'IN_PROGRESS', label: 'In progress' },
@@ -77,7 +82,7 @@ function wbsRows(tasks: CrTask[]): Row[] {
 }
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
-const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN', parentTaskId: '' };
+const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN', parentTaskId: '', logHours: '' };
 
 /**
  * The Implementation stage's tasks as a WBS tree (client request — the Projects
@@ -93,7 +98,10 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
 }) {
   const qc = useQueryClient();
   const { user } = useAuth();
-  const { fmtDate } = useDateFormat();
+  const { fmtDate, fmtDateTime } = useDateFormat();
+  // Completing a task asks for its hours first (client request); Log time books more while it is worked.
+  const [completing, setCompleting] = useState<CrTask | null>(null);
+  const [timeFor, setTimeFor] = useState<CrTask | null>(null);
   const { confirm, ConfirmDialog } = useConfirm();
   const [editing, setEditing] = useState<CrTask | 'new' | null>(null);
   const [form, setForm] = useState(blank);
@@ -148,7 +156,12 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
       if (editing === 'new') return api.post(`/api/change-requests/${cr.id}/tasks`, { ...payload, parentTaskId: form.parentTaskId || null });
       // A parent's status is derived — never sent from here.
       const t = editing as CrTask;
-      return api.patch(`/api/change-requests/${cr.id}/tasks/${t.id}`, rowOf.get(t.id)?.hasChildren ? payload : { ...payload, status: form.status });
+      if (rowOf.get(t.id)?.hasChildren) return api.patch(`/api/change-requests/${cr.id}/tasks/${t.id}`, payload);
+      // A Completed task keeps its assignee (client request) — not sent while it stays Completed.
+      const body: Record<string, unknown> = { ...payload, status: form.status };
+      if (form.status === 'DONE') delete body.assigneeUserId;
+      if (form.status === 'DONE' && t.status !== 'DONE' && Number(form.logHours) > 0) body.logHours = Number(form.logHours);
+      return api.patch(`/api/change-requests/${cr.id}/tasks/${t.id}`, body);
     },
     onSuccess: () => { invalidate(); setEditing(null); toast.success(editing === 'new' ? 'Task added' : 'Task saved'); },
     onError: (e: any) => (e?.message === 'UNSAVED_SCHEDULE'
@@ -180,7 +193,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
   const open = (t: CrTask | 'new', parentTaskId = '') => {
     setForm(t === 'new' ? { ...blank, parentTaskId } : {
       title: t.title, description: t.description ?? '', assigneeUserId: t.assigneeUserId ?? '',
-      dueDate: dateVal(t.dueDate), status: t.status, parentTaskId: t.parentTaskId ?? '',
+      dueDate: dateVal(t.dueDate), status: t.status, parentTaskId: t.parentTaskId ?? '', logHours: '',
     });
     setEditing(t);
   };
@@ -221,14 +234,16 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
               <TableHead className="w-full border-r"><HeadLabel icon={AlignLeft}>Task</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={AtSign}>Assignee</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={Calendar}>Due</HeadLabel></TableHead>
-              <TableHead className={showActions ? 'border-r' : ''}><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+              <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+              <TableHead className="border-r"><HeadLabel icon={Clock}>Time spent</HeadLabel></TableHead>
+              <TableHead className={`w-px ${showActions ? 'border-r' : ''}`}><HeadLabel icon={Timer}>Log time</HeadLabel></TableHead>
               {showActions && <TableHead className="w-px" />}
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={showActions ? 6 : 5} className="text-center text-muted-foreground">No tasks yet.</TableCell>
+                <TableCell colSpan={showActions ? 8 : 7} className="text-center text-muted-foreground">No tasks yet.</TableCell>
               </TableRow>
             ) : visible.map((r) => {
               const t = r.task;
@@ -248,7 +263,8 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                   <span className="block max-w-80 truncate" title={t.title}>{t.title}</span>
                 </TableCell>
                 <TableCell className="border-r whitespace-nowrap" {...stop}>
-                  {manager && !readOnly ? (
+                  {/* A Completed task keeps its assignee until it is moved back (client request). */}
+                  {manager && !readOnly && t.status !== 'DONE' ? (
                     <Combobox bare size="sm" className="w-44" value={t.assigneeUserId ?? ''} placeholder="Unassigned" maxRows={5}
                       options={[{ value: '', label: 'Unassigned' }, ...staffOptions,
                         ...(t.assigneeUserId && !staffOptions.some((o) => o.value === t.assigneeUserId) ? [{ value: t.assigneeUserId, label: t.assigneeName || 'Current assignee' }] : [])]}
@@ -273,7 +289,12 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                     <Select
                       value={t.status}
                       disabled={!mayMove(r)}
-                      onValueChange={(v) => { if (v && v !== t.status) setStatus.mutate({ id: t.id, status: v }); }}
+                      onValueChange={(v) => {
+                        if (!v || v === t.status) return;
+                        // Only a task with no time logged asks for it (client request).
+                        if (v === 'DONE' && !(t.timeSpent ?? 0)) setCompleting(t);
+                        else setStatus.mutate({ id: t.id, status: v });
+                      }}
                     >
                       <SelectTrigger
                         size="sm"
@@ -286,6 +307,19 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                         {STATUSES.filter((x) => manager || x.value !== 'CANCELLED').map((x) => <SelectItem key={x.value} value={x.value}>{x.label}</SelectItem>)}
                       </SelectContent>
                     </Select>
+                  )}
+                </TableCell>
+                <TableCell className={`border-r whitespace-nowrap tabular-nums ${t.timeSpent ? 'font-semibold' : 'text-muted-foreground'}`}>
+                  {t.timeSpent ? `${t.timeSpent} h` : '—'}
+                </TableCell>
+                <TableCell className={`w-px whitespace-nowrap ${showActions ? 'border-r' : ''}`} {...stop}>
+                  {!r.hasChildren && (
+                    <Button size="icon" variant="ghost" className="size-8 disabled:opacity-40"
+                      title={!mayMove(r) ? 'Only the assignee, the functional agent or an Admin can log time'
+                        : t.status === 'DONE' ? 'Completed — move it back to In progress to log more time' : 'Log time on this task'}
+                      disabled={!mayMove(r) || t.status === 'DONE'} onClick={() => setTimeFor(t)}>
+                      <Clock className="size-4" />
+                    </Button>
                   )}
                 </TableCell>
                 {showActions && <TableCell className="w-px whitespace-nowrap" {...stop}>
@@ -307,7 +341,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
             {/* Add task for whoever adds them; the note only for someone who can't —
                 nothing on a closed CR, where nobody adds anything. */}
             {(showActions || !manager) && <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={showActions ? 6 : 5} className="p-0">
+              <TableCell colSpan={showActions ? 8 : 7} className="p-0">
                 {showActions ? (
                   <button type="button" onClick={() => open('new')}
                     className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted/40 hover:text-foreground">
@@ -350,6 +384,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                   placeholder="Unassigned"
                   maxRows={5}
                   className="w-full"
+                  disabled={editing !== 'new' && form.status === 'DONE'}
                 />
               </div>
               <div className="space-y-1.5">
@@ -369,17 +404,88 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                 </Select>
               </div>
             )}
+            {/* Completing asks for the hours the task took (client request). */}
+            {editing !== 'new' && !editingRow?.hasChildren && form.status === 'DONE' && editing?.status !== 'DONE' && !(editing?.timeSpent ?? 0) && (
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Time the task took (hours) <span className="text-destructive">*</span></label>
+                <Input type="number" min="0" step="0.25" value={form.logHours} onChange={(e) => setForm((f) => ({ ...f, logHours: e.target.value }))} placeholder="e.g. 1.5" />
+              </div>
+            )}
+            {editing !== 'new' && form.status === 'DONE' && (
+              <p className="text-xs text-muted-foreground">A Completed task keeps its assignee — set it back to In progress to reassign it.</p>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
-            <Button disabled={!form.title.trim() || save.isPending} onClick={() => save.mutate()}>
+            <Button disabled={!form.title.trim() || save.isPending
+              || (editing !== 'new' && !editingRow?.hasChildren && form.status === 'DONE' && editing?.status !== 'DONE' && !(editing?.timeSpent ?? 0) && !(Number(form.logHours) > 0))}
+              onClick={() => save.mutate()}>
               {save.isPending ? 'Saving…' : editing === 'new' ? 'Add task' : 'Save'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {completing && (
+        <TimeDialog task={completing} completing fmtDateTime={fmtDateTime} onClose={() => setCompleting(null)}
+          save={(b) => api.patch(`/api/change-requests/${cr.id}/tasks/${completing.id}`, { status: 'DONE', logHours: b.hours, logNote: b.note })}
+          onSaved={() => { invalidate(); setCompleting(null); toast.success('Task completed'); }} onError={err} />
+      )}
+      {timeFor && (
+        <TimeDialog task={tasks.find((x) => x.id === timeFor.id) ?? timeFor} fmtDateTime={fmtDateTime} onClose={() => setTimeFor(null)}
+          save={(b) => api.post(`/api/change-requests/${cr.id}/tasks/${timeFor.id}/time`, b)}
+          onSaved={() => { invalidate(); toast.success('Time logged'); }} onError={err} />
+      )}
       {ConfirmDialog}
     </div>
+  );
+}
+
+/**
+ * Hours on a task: the entries so far, then a new one. With `completing` it
+ * stands between the task and Completed — Save books the hours and completes it.
+ */
+function TimeDialog({ task, completing = false, fmtDateTime, onClose, save, onSaved, onError }: {
+  task: CrTask; completing?: boolean; fmtDateTime: (v: string) => string; onClose: () => void;
+  save: (b: { hours: number; note?: string }) => Promise<unknown>; onSaved: () => void; onError: (e: any) => void;
+}) {
+  const [hours, setHours] = useState('');
+  const [note, setNote] = useState('');
+  const m = useMutation({
+    mutationFn: () => save({ hours: Number(hours), note: note.trim() || undefined }),
+    onSuccess: () => { onSaved(); setHours(''); setNote(''); },
+    onError,
+  });
+  const logs = task.timeLogs ?? [];
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader><DialogTitle>{completing ? `Complete ${task.title}` : `Log time · ${task.title}`}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          {completing && <p className="text-sm text-muted-foreground">Log the time this task took — it moves to Completed when you save. Time spent is the total of every entry.</p>}
+          {logs.length > 0 && (
+            <ul className="divide-y rounded-md border text-sm">
+              {logs.map((l) => (
+                <li key={l.id} className="flex justify-between gap-3 px-3 py-1.5">
+                  <span className="min-w-0 truncate">{l.userName || '—'}{l.note ? ` · ${l.note}` : ''}</span>
+                  <span className="shrink-0 text-muted-foreground">{l.hours} h · {fmtDateTime(l.createdAt)}</span>
+                </li>
+              ))}
+              <li className="flex justify-between px-3 py-1.5 font-medium"><span>Total</span><span>{task.timeSpent ?? 0} h</span></li>
+            </ul>
+          )}
+          <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
+            <div className="space-y-1.5"><label className="text-sm font-medium">Hours *</label><Input type="number" min="0" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} /></div>
+            <div className="space-y-1.5"><label className="text-sm font-medium">Note</label><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was done" /></div>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>{completing ? 'Cancel' : 'Close'}</Button>
+          <Button disabled={!(Number(hours) > 0) || m.isPending} onClick={() => m.mutate()}>
+            {m.isPending ? 'Saving…' : completing ? 'Save & complete' : 'Log time'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

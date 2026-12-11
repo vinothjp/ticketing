@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { GitPullRequestArrow, ChevronRight, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CR_TILE_TONE, type CrTileTone } from './changeRequestMeta';
+import { monthKey, monthLabel } from '../tickets/ticketHelpers';
 import api from '../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -23,6 +24,7 @@ interface CR {
   approvals?: { status: string; kind: string }[];
   createdByName?: string | null;
   createdAt: string;
+  stage?: string | null;
 }
 
 // A clickable summary tile that filters the list.
@@ -72,7 +74,13 @@ export default function CustomerChangeRequestsPage() {
     for (const cr of crs) { const s = stateOf(cr); c[s] = (c[s] ?? 0) + 1; }
     return c;
   }, [crs]); // eslint-disable-line react-hooks/exhaustive-deps
-  const visible = filter === 'all' ? crs : crs.filter((cr) => stateOf(cr) === filter);
+  // A dashboard tile opens this list on one stage and month (?stage=&month=).
+  const [params, setParams] = useSearchParams();
+  const stageParam = params.get('stage');
+  const monthParam = params.get('month');
+  const visible = (filter === 'all' ? crs : crs.filter((cr) => stateOf(cr) === filter))
+    .filter((cr) => !stageParam || (cr.stage ?? 'Submission') === stageParam)
+    .filter((cr) => !monthParam || monthKey(new Date(cr.createdAt)) === monthParam);
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['my-change-requests'] });
     qc.invalidateQueries({ queryKey: ['notifications'] });
@@ -109,6 +117,15 @@ export default function CustomerChangeRequestsPage() {
         <StatCard label="Approved" tone="green" value={counts.APPROVED} active={filter === 'APPROVED'} onClick={() => setFilter('APPROVED')} />
         <StatCard label="Rejected" tone="red" value={counts.REJECTED} active={filter === 'REJECTED'} onClick={() => setFilter('REJECTED')} />
       </div>
+
+      {(stageParam || monthParam) && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="rounded-full border bg-muted/40 px-3 py-1">
+            {[stageParam && `Stage: ${stageParam}`, monthParam && monthLabel(monthParam)].filter(Boolean).join(' · ')}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => setParams({}, { replace: true })}>Clear</Button>
+        </div>
+      )}
 
       {isLoading ? (
         <p className="text-muted-foreground">Loading…</p>

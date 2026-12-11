@@ -58,6 +58,7 @@ export const CUSTOMER_SELECT = {
   billing: true,
   reviewedAt: true,
   functionalAgentName: true,
+  fsdAgentName: true,
   fsdComments: true,
   commercialAmount: true,
   // The Implementation schedule and estimate — shown to the customer (client request).

@@ -926,6 +926,40 @@ export class TasksService {
     return { acknowledged: fresh.length };
   }
 
+  /**
+   * Takes an acknowledgement back (client request): an acknowledged task stays
+   * acknowledged through a ticket reopen, and this is how the ticket side says
+   * it wants another look. Same people as `acknowledge`; the ticket must be open.
+   */
+  async unacknowledge(ticketId: string, clientId: string, taskIds: string[], actorId: string, viewer: TicketViewer) {
+    const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
+    await this.tickets.assertTicketOpen(ticket, clientId, 'unacknowledging its tasks');
+    if (!viewer.roles.includes('Admin') && !(await this.ownsTicket(ticketId, viewer.id))) {
+      throw new ForbiddenException("Only the ticket's agent, its functional lead or an Admin can unacknowledge tasks");
+    }
+    const ids = [...new Set(taskIds)];
+    const tasks = await this.prisma.ticketTask.findMany({
+      where: { id: { in: ids }, ticketId },
+      select: { id: true, taskNumber: true, title: true, acknowledgedAt: true },
+      orderBy: { taskNumber: 'asc' },
+    });
+    if (tasks.length !== ids.length) throw new NotFoundException('Task not found');
+    const acked = tasks.filter((t) => t.acknowledgedAt);
+    if (acked.length) {
+      await this.prisma.ticketTask.updateMany({
+        where: { id: { in: acked.map((t) => t.id) } },
+        data: { acknowledgedAt: null, acknowledgedById: null },
+      });
+      await this.activity.log({
+        ticketId, actorUserId: actorId, type: 'TASKS_UNACKNOWLEDGED',
+        summary: `Unacknowledged ${acked.length === 1 ? 'task' : `${acked.length} tasks`}: `
+          + acked.map((t) => `${taskCode(t.taskNumber)} "${t.title}"`).join(', '),
+        meta: { taskIds: acked.map((t) => t.id) },
+      });
+    }
+    return { unacknowledged: acked.length };
+  }
+
   /** A technical task is closed by its head once the assignee has completed it. */
   async close(ticketId: string, taskId: string, clientId: string, actorId: string, viewer: TicketViewer) {
     await this.tickets.findOne(ticketId, clientId, viewer);

@@ -22,6 +22,7 @@ export const CR_EMAIL_FIELDS: EmailFieldDef[] = [
   { key: 'deliveryDate', label: 'Agreed delivery date' },
   { key: 'product', label: 'Product' },
   { key: 'module', label: 'Module' },
+  { key: 'fsdAgent', label: 'FSD approval agent' },
 ];
 
 export const CR_PLACEHOLDERS: PlaceholderDef[] = [
@@ -31,7 +32,7 @@ export const CR_PLACEHOLDERS: PlaceholderDef[] = [
   { key: 'description', hint: 'The CR description' },
   { key: 'comment', hint: "The provider's comment sent with an approval" },
   { key: 'reason', hint: "The customer's comment on their decision" },
-  { key: 'agentName', hint: 'The functional agent' },
+  { key: 'agentName', hint: 'The agent just assigned (FSD approval agent or functional agent)' },
   { key: 'message', hint: 'A chat message' },
   { key: 'taskTitle', hint: 'An implementation task' },
   { key: 'defectCode', hint: 'A UAT defect, e.g. D-001' },
@@ -92,6 +93,14 @@ export const CR_EMAIL_DEFAULTS: Record<string, AudienceDefaults> = {
     client: w('[Change Request - Free] - {{crNumber}}', 'We have reviewed your change request. It will be done free of charge, and work will begin shortly.'),
     staff: w('[Change Request Reviewed] - {{crNumber}}', 'The change request has been reviewed as free.'),
   },
+  // New with the FSD approval agent (client request).
+  CR_FSD_AGENT_ASSIGNED: {
+    agent: w(
+      '[Change Request Assigned - FSD] - {{crNumber}}',
+      'You have been assigned as the FSD approval agent on this change request. Please prepare the functional specification and send it to the customer for approval.',
+    ),
+    staff: w('[Change Request Assigned - FSD] - {{crNumber}}', '{{agentName}} is now the FSD approval agent on this change request.'),
+  },
   CR_AGENT_ASSIGNED: {
     agent: w('[Change Request Assigned] - {{crNumber}}', 'You have been assigned as the functional agent on this change request.'),
     staff: w('[Change Request Assigned] - {{crNumber}}', '{{agentName}} is now the functional agent on this change request.'),
@@ -131,7 +140,7 @@ export const CR_EMAIL_DEFAULTS: Record<string, AudienceDefaults> = {
   CR_QUOTE_APPROVED: {
     staff: w(
       '[Commercial Approved] - {{crNumber}}',
-      'The customer has approved the commercial amount. An Admin can now move the change to Implementation.',
+      'The customer has approved the commercial amount. An Admin now picks the functional agent, which moves the change to Implementation.',
       reply,
     ),
   },

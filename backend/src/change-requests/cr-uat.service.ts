@@ -381,6 +381,12 @@ export class CrUatService {
     if (!handler && !assignee) throw new ForbiddenException('You cannot change this defect');
     if (!handler && dto.assigneeUserId !== undefined) throw new ForbiddenException('Only the functional agent or an Admin can assign a defect');
 
+    // A Fixed defect keeps who fixed it (client request): reassigning means
+    // moving it back first — in this request or an earlier one.
+    const reassigning = dto.assigneeUserId !== undefined && (dto.assigneeUserId || null) !== row.assigneeUserId;
+    if (reassigning && isFixed(dto.status ?? row.status)) {
+      throw new BadRequestException('This defect is Fixed — move it back to In progress to reassign it');
+    }
     const data: Prisma.ChangeRequestUatDefectUncheckedUpdateInput = {};
     if (dto.assigneeUserId !== undefined) {
       if (dto.assigneeUserId) {
@@ -401,13 +407,27 @@ export class CrUatService {
       }
       data.assigneeUserId = dto.assigneeUserId || null;
     }
+    // Marking a defect Fixed books the time the fix took, in the same step
+    // (client request): no hours, no Fixed. Each fix round adds an entry, so
+    // Time spent is the sum of every round.
+    let fixLog: Prisma.ChangeRequestUatDefectTimeUncheckedCreateInput | null = null;
     if (dto.status !== undefined && dto.status !== row.status) {
       const allowed = (await this.defectStatuses(clientId)).map((o) => o.value);
       if (!allowed.includes(dto.status)) throw new BadRequestException('Pick a status from the UAT Defect Status list');
       data.status = dto.status;
+      if (isFixed(dto.status) && !isFixed(row.status)) {
+        if (!(Number(dto.logHours) > 0)) throw new BadRequestException('Log the time the fix took to mark the defect Fixed');
+        fixLog = {
+          defectId, hours: new Prisma.Decimal(Number(dto.logHours).toFixed(2)), note: dto.logNote?.trim() || null,
+          userId: actor.id, userName: await this.nameOf(actor.id),
+        };
+      }
     }
     if (dto.comments !== undefined) data.comments = dto.comments?.trim() || null;
-    await this.prisma.changeRequestUatDefect.update({ where: { id: defectId }, data });
+    await this.prisma.$transaction([
+      ...(fixLog ? [this.prisma.changeRequestUatDefectTime.create({ data: fixLog })] : []),
+      this.prisma.changeRequestUatDefect.update({ where: { id: defectId }, data }),
+    ]);
     // A new assignee hears of it (Email Configuration's CR_DEFECT_ASSIGNED).
     const to = dto.assigneeUserId || null;
     if (to && to !== row.assigneeUserId && to !== actor.id) {
@@ -436,9 +456,11 @@ export class CrUatService {
   async logTime(crId: string, defectId: string, dto: UatTimeDto, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
     this.assertEditable(cr);
-    const row = await this.prisma.changeRequestUatDefect.findFirst({ where: { id: defectId, changeRequestId: crId }, select: { assigneeUserId: true } });
+    const row = await this.prisma.changeRequestUatDefect.findFirst({ where: { id: defectId, changeRequestId: crId }, select: { assigneeUserId: true, status: true } });
     if (!row) throw new NotFoundException('Defect not found');
     if (!this.handles(cr, actor) && row.assigneeUserId !== actor.id) throw new ForbiddenException('Only the assignee, the functional agent or an Admin can log time');
+    // A Fixed defect's time went in with its fix; more work means moving it back first.
+    if (isFixed(row.status)) throw new BadRequestException('This defect is Fixed — move it back to In progress to log more time');
     if (!(dto.hours > 0)) throw new BadRequestException('Hours must be greater than zero');
     await this.prisma.changeRequestUatDefectTime.create({
       data: {

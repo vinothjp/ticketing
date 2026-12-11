@@ -37,6 +37,8 @@ interface UatView {
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
 
 const defectCode = (n: number) => `D-${String(n).padStart(3, '0')}`;
+/** A solved defect — matched by label, as the server does. */
+const isFixed = (s?: string | null) => (s ?? '').trim().toLowerCase() === 'fixed';
 // "2026-12-07T10:30" for <input type="datetime-local">, in the browser's own zone.
 const toLocalInput = (v?: string | null) => {
   if (!v) return '';
@@ -89,6 +91,8 @@ export default function UatPanel({
   const [scenarioEdit, setScenarioEdit] = useState<Scenario | 'new' | null>(null);
   const [defectEdit, setDefectEdit] = useState<Defect | 'new' | null>(null);
   const [timeFor, setTimeFor] = useState<Defect | null>(null);
+  // Marking a defect Fixed asks for the time the fix took first (client request).
+  const [fixing, setFixing] = useState<{ defect: Defect; status: string } | null>(null);
   const [filter, setFilter] = useState<string>('');
 
   const refresh = (data?: UatView) => {
@@ -307,7 +311,7 @@ export default function UatPanel({
               <TableRow className="bg-muted/50 hover:bg-muted/50">
                 <TableHead className="w-px border-r"><HeadLabel icon={Bug}>Defect ID</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={ListChecks}>Scenario</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={AlignLeft}>Description</HeadLabel></TableHead>
+                <TableHead className="min-w-64 border-r"><HeadLabel icon={AlignLeft}>Description</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={AtSign}>Assignee</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={MessageSquare}>Comments</HeadLabel></TableHead>
@@ -322,31 +326,44 @@ export default function UatPanel({
               ) : defects.map((d) => (
                 <TableRow key={d.id}>
                   <TableCell className="border-r font-mono text-xs whitespace-nowrap text-muted-foreground">{defectCode(d.defectNumber)}</TableCell>
-                  <TableCell className="border-r">{clip2(scenarioLabel(d.scenarioId))}</TableCell>
-                  <TableCell className="border-r">{clip2(d.description)}</TableCell>
+                  {/* One line: the scenario's number and its name cut short, the full
+                      name on hover — wrapping it squeezed the Description to nothing. */}
+                  <TableCell className="border-r">
+                    {d.scenarioId
+                      ? <span className="block max-w-44 truncate whitespace-nowrap" title={scenarioLabel(d.scenarioId)}>{scenarioLabel(d.scenarioId)}</span>
+                      : <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  <TableCell className="min-w-64 border-r">{clip2(d.description)}</TableCell>
                   <TableCell className="border-r whitespace-nowrap" {...stop}>
-                    {handler && mayEditDefect(d) ? (
+                    {/* A Fixed defect keeps its assignee until it is moved back (client request). */}
+                    {handler && mayEditDefect(d) && !isFixed(d.status) ? (
                       <Combobox bare size="sm" className="w-44" value={d.assigneeUserId ?? ''} options={withCurrent(staffOptions, d)} placeholder="Unassigned" maxRows={5}
                         leading={d.assigneeName ? <Initials name={d.assigneeName} /> : undefined}
                         disabled={quickDefect.isPending}
                         onChange={(v) => { if (v !== (d.assigneeUserId ?? '')) quickDefect.mutate({ id: d.id, body: { assigneeUserId: v || null } }); }} />
                     ) : d.assigneeName
-                      ? <span className="flex items-center gap-2"><Initials name={d.assigneeName} /><span className="max-w-28 truncate">{d.assigneeName}</span></span>
+                      ? <span className="flex items-center gap-2" title={isFixed(d.status) && handler ? 'Fixed — move it back to In progress to reassign it' : undefined}><Initials name={d.assigneeName} /><span className="max-w-28 truncate">{d.assigneeName}</span></span>
                       : <span className="text-muted-foreground">Unassigned</span>}
                   </TableCell>
                   <TableCell className="border-r whitespace-nowrap" {...stop}>
                     {mayEditDefect(d) ? (
                       <Combobox bare size="sm" className="w-36" inputClassName="text-xs font-bold uppercase" value={d.status} options={statusChoices(d.status)} placeholder="Status" maxRows={5}
                         disabled={quickDefect.isPending}
-                        onChange={(v) => { if (v && v !== d.status) quickDefect.mutate({ id: d.id, body: { status: v } }); }} />
+                        onChange={(v) => {
+                          if (!v || v === d.status) return;
+                          if (isFixed(v) && !isFixed(d.status)) setFixing({ defect: d, status: v });
+                          else quickDefect.mutate({ id: d.id, body: { status: v } });
+                        }} />
                     ) : <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-bold uppercase">{d.status}</span>}
                   </TableCell>
                   <TableCell className="border-r">{clip2(d.comments)}</TableCell>
                   <TableCell className={`border-r tabular-nums whitespace-nowrap ${d.timeSpent ? 'font-semibold' : 'text-muted-foreground'}`}>{d.timeSpent ? `${d.timeSpent} h` : '—'}</TableCell>
                   {!customer && (
                     <TableCell className="w-px border-r whitespace-nowrap" {...stop}>
-                      <Button size="icon" variant="ghost" className="size-8 disabled:opacity-40" title={mayEditDefect(d) ? 'Log time on this defect' : 'Only the assignee, the functional agent or an Admin can log time'}
-                        disabled={!mayEditDefect(d)} onClick={() => setTimeFor(d)}>
+                      <Button size="icon" variant="ghost" className="size-8 disabled:opacity-40"
+                        title={!mayEditDefect(d) ? 'Only the assignee, the functional agent or an Admin can log time'
+                          : isFixed(d.status) ? 'Fixed — move it back to In progress to log more time' : 'Log time on this defect'}
+                        disabled={!mayEditDefect(d) || isFixed(d.status)} onClick={() => setTimeFor(d)}>
                         <Clock className="size-4" />
                       </Button>
                     </TableCell>
@@ -384,13 +401,18 @@ export default function UatPanel({
           save={(body) => post(`/defects/${timeFor.id}/time`, body)}
           onSaved={(d) => { refresh(d); toast.success('Time logged'); }} onError={err} />
       )}
+      {fixing && (
+        <TimeDialog defect={fixing.defect} fixStatus={fixing.status} onClose={() => setFixing(null)}
+          save={(body) => patch(`/defects/${fixing.defect.id}`, { status: fixing.status, logHours: body.hours, logNote: body.note })}
+          onSaved={(d) => { refresh(d); setFixing(null); toast.success(`${defectCode(fixing.defect.defectNumber)} marked ${fixing.status}`); }} onError={err} />
+      )}
     </div>
   );
 }
 
 // The defects grid wraps its text to two lines rather than widening the row.
 const clip2 = (v?: string | null) => (v?.trim()
-  ? <span className="line-clamp-2 block max-w-48 whitespace-normal" title={v}>{v}</span>
+  ? <span className="line-clamp-2 block max-w-80 whitespace-normal" title={v}>{v}</span>
   : <span className="text-muted-foreground">—</span>);
 const clip = (v?: string | null) => (v?.trim()
   ? <span className="block max-w-56 truncate" title={v}>{v}</span>
@@ -473,13 +495,18 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
   const d = row === 'new' ? undefined : row;
   const [f, setF] = useState({
     scenarioId: d?.scenarioId ?? '', description: d?.description ?? '', comments: d?.comments ?? '',
-    assigneeUserId: d?.assigneeUserId ?? '', status: d?.status ?? '',
+    assigneeUserId: d?.assigneeUserId ?? '', status: d?.status ?? '', logHours: '',
   });
+  // Moving it to Fixed here asks for the fix's hours, as the grid does.
+  const fixingNow = !customer && isFixed(f.status) && !isFixed(d?.status);
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const m = useMutation({
     mutationFn: () => save(customer
       ? { scenarioId: f.scenarioId || null, description: f.description.trim(), comments: f.comments }
-      : { ...(handler ? { assigneeUserId: f.assigneeUserId || null } : {}), status: f.status, comments: f.comments }),
+      : {
+          ...(handler ? { assigneeUserId: f.assigneeUserId || null } : {}), status: f.status, comments: f.comments,
+          ...(fixingNow ? { logHours: Number(f.logHours) } : {}),
+        }),
     onSuccess: onSaved, onError,
   });
   const staffOptions = [{ value: '', label: 'Unassigned' }, ...staff.filter((u) => u.isActive !== false).map((u) => ({ value: u.id, label: u.name?.trim() || u.username }))];
@@ -503,25 +530,34 @@ function DefectDialog({ row, customer, handler, scenarios, staff, onClose, save,
               <p className="text-sm text-muted-foreground">{d!.description}</p>
               {handler && (
                 <F label="Assignee">
-                  <Combobox value={f.assigneeUserId} options={row === 'new' ? staffOptions : withCurrent(staffOptions, row)} onChange={(v) => set({ assigneeUserId: v })} placeholder="Unassigned" maxRows={5} className="w-full" />
+                  <Combobox value={f.assigneeUserId} options={row === 'new' ? staffOptions : withCurrent(staffOptions, row)} onChange={(v) => set({ assigneeUserId: v })} placeholder="Unassigned" maxRows={5} className="w-full"
+                    disabled={isFixed(f.status)} />
+                  {isFixed(f.status) && <p className="text-xs text-muted-foreground">A Fixed defect keeps its assignee — set the status back to In progress to reassign it.</p>}
                 </F>
               )}
               <F label="Status"><OptionSelect listKey="defect_status" value={f.status} onChange={(v) => { if (v) set({ status: v }); }} placeholder="Select a status" /></F>
+              {fixingNow && (
+                <F label="Time the fix took (hours) *">
+                  <Input type="number" min="0" step="0.25" value={f.logHours} onChange={(e) => set({ logHours: e.target.value })} placeholder="e.g. 1.5" />
+                </F>
+              )}
             </>
           )}
           <F label="Comments"><Textarea rows={2} value={f.comments} onChange={(e) => set({ comments: e.target.value })} /></F>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={m.isPending || (customer && !f.description.trim())} onClick={() => m.mutate()}>{m.isPending ? 'Saving…' : 'Save'}</Button>
+          <Button disabled={m.isPending || (customer && !f.description.trim()) || (fixingNow && !(Number(f.logHours) > 0))} onClick={() => m.mutate()}>{m.isPending ? 'Saving…' : 'Save'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
 
-function TimeDialog({ defect, onClose, save, onSaved, onError }: {
+function TimeDialog({ defect, fixStatus, onClose, save, onSaved, onError }: {
   defect: Defect; onClose: () => void;
+  /** Set when the dialog stands between a defect and Fixed: Save books the hours and sets it. */
+  fixStatus?: string;
   save: (body: { hours: number; note?: string }) => Promise<UatView>; onSaved: (d: UatView) => void; onError: (e: any) => void;
 }) {
   const { fmtDateTime } = useDateFormat();
@@ -535,8 +571,9 @@ function TimeDialog({ defect, onClose, save, onSaved, onError }: {
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
-        <DialogHeader><DialogTitle>Log time · {defectCode(defect.defectNumber)}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{fixStatus ? `Mark ${defectCode(defect.defectNumber)} ${fixStatus}` : `Log time · ${defectCode(defect.defectNumber)}`}</DialogTitle></DialogHeader>
         <div className="space-y-3">
+          {fixStatus && <p className="text-sm text-muted-foreground">Log the time this fix took — the defect moves to {fixStatus} when you save. Time spent is the total of every entry.</p>}
           {defect.timeLogs.length > 0 && (
             <ul className="divide-y rounded-md border text-sm">
               {defect.timeLogs.map((t) => (
@@ -554,8 +591,10 @@ function TimeDialog({ defect, onClose, save, onSaved, onError }: {
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Close</Button>
-          <Button disabled={!(Number(hours) > 0) || m.isPending} onClick={() => m.mutate()}>{m.isPending ? 'Logging…' : 'Log time'}</Button>
+          <Button variant="outline" onClick={onClose}>{fixStatus ? 'Cancel' : 'Close'}</Button>
+          <Button disabled={!(Number(hours) > 0) || m.isPending} onClick={() => m.mutate()}>
+            {m.isPending ? 'Saving…' : fixStatus ? `Save & mark ${fixStatus}` : 'Log time'}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

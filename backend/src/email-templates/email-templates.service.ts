@@ -110,7 +110,7 @@ const SAMPLES: Partial<Record<EmailDomain, { vars: Record<string, string>; facts
     },
     facts: {
       crNumber: 'CR-000123', title: 'New interface for mobile', customer: 'Initech Inc', stage: 'Implementation', type: 'Commercial',
-      functionalAgent: 'Sara Iqbal', amount: 'USD 1500.00', product: 'SAP Business One', module: 'Sales',
+      functionalAgent: 'Sara Iqbal', fsdAgent: 'Ravi Kumar', amount: 'USD 1500.00', product: 'SAP Business One', module: 'Sales',
     },
   },
 };

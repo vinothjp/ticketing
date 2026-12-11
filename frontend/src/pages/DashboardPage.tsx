@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ListChecks, FolderKanban, ChevronDown, ChevronUp } from 'lucide-react';
@@ -12,6 +12,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { getPriorityMeta, formatDueStatus, isSettledStatus, isOverdueTicket, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, type TicketSummary } from './tickets/ticketHelpers';
 import { staffLabel } from '@/lib/staffLabel';
 import { ticketSourceLabel, useProviderName } from '@/lib/ticketSource';
+import { shownStage, stagesFor } from './change-requests/changeRequestMeta';
 
 interface UserOption { id: string; username: string; name?: string | null; }
 interface MyTask {
@@ -104,6 +105,20 @@ const STATUS_TONE: Record<string, Tone> = {
   duplicate: TONES.slate,
 };
 const statusTone = (status: string): Tone => STATUS_TONE[status.trim().toLowerCase()] ?? TONES.slate;
+/** A Change Request stage's tile colour, in pipeline order. */
+const CR_STAGE_TONE: Record<string, Tone> = {
+  Submission: TONES.indigo, Planning: TONES.blue, Commercial: TONES.amber, Implementation: TONES.violet,
+  UAT: TONES.cyan, Release: TONES.teal, Review: TONES.orange, Close: TONES.green,
+};
+/** One labelled group of tiles. */
+function DashSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="mb-8">
+      <h2 className="mb-3 text-base font-semibold text-foreground">{title}</h2>
+      {children}
+    </div>
+  );
+}
 /** Tile + count classes for one tone, so every tile reads the same way. */
 const tileCls = (t: Tone) => `rounded-lg p-4 transition-colors ${t.tile}`;
 const countCls = (t: Tone) => `mt-1 text-3xl font-bold ${t.value}`;
@@ -175,6 +190,27 @@ export default function DashboardPage() {
     })).data,
     enabled: !isCustomer,
   });
+  // Change Requests by stage (client request): staff read the list they can
+  // open (Admins all), a customer admin their company's own.
+  const showCr = !isCustomer || isCustomerAdmin;
+  const { data: crs = [] } = useQuery<{ id: string; stage?: string | null; createdAt: string; functionalAgentUserId?: string | null }[]>({
+    queryKey: isCustomer ? ['my-change-requests'] : ['change-requests', 'all'],
+    queryFn: async () => (await api.get(isCustomer ? '/api/my-change-requests' : '/api/change-requests')).data,
+    enabled: showCr,
+  });
+  // Commercial is the Admins' and the customer's; other staff read it as Planning.
+  const crHideCab = !isAdmin && !isCustomer;
+  const crStages = stagesFor(null, crHideCab);
+  const crCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of crs) {
+      if (monthKey(new Date(c.createdAt)) !== month) continue;
+      if (isAdmin && agentId !== 'all' && c.functionalAgentUserId !== agentId) continue;
+      const st = shownStage(c.stage ?? 'Submission', crHideCab);
+      counts[st] = (counts[st] ?? 0) + 1;
+    }
+    return counts;
+  }, [crs, month, agentId, isAdmin, crHideCab]);
   const { fmtDate } = useDateFormat();
   const [showAllQueue, setShowAllQueue] = useState(false);
   const [showAllTasks, setShowAllTasks] = useState(false);
@@ -309,7 +345,10 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className={`mb-8 grid grid-cols-2 gap-4 ${isCustomer ? 'lg:grid-cols-5' : 'lg:grid-cols-5 xl:grid-cols-9'}`}>
+      {/* The tiles in four sections (client request) — Tickets, Tasks, Change
+          Requests, Projects — every tile kept, only regrouped. */}
+      <DashSection title="Tickets">
+      <div className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${isCustomer ? 'lg:grid-cols-5' : 'lg:grid-cols-6'}`}>
         <Link to="/tickets" className={tileCls(TONES.blue)}>
           <div className="text-sm text-muted-foreground">Unresolved</div>
           <div className={countCls(TONES.blue)}>{isLoading ? '—' : stats.open.length}</div>
@@ -325,26 +364,6 @@ export default function DashboardPage() {
           <Link to={`/tickets?view=unassigned&status=__open__&${monthRange(month)}`} className={tileCls(TONES.amber)}>
             <div className="text-sm text-muted-foreground">Unassigned</div>
             <div className={countCls(TONES.amber)}>{isLoading ? '—' : stats.unassigned.length}</div>
-          </Link>
-        )}
-        {!isCustomer && (
-          <Link to="/tickets?view=tasks" className={tileCls(TONES.violet)}>
-            <div className="text-sm text-muted-foreground">Open tasks</div>
-            <div className={countCls(TONES.violet)}>{scopedTasks.length}</div>
-          </Link>
-        )}
-        {/* Resolved = the assignee has finished, awaiting the lead's review;
-            Completed = reviewed and done. Same assignee + month scope as Open tasks. */}
-        {!isCustomer && (
-          <Link to={`/tickets?view=tasks&taskStatus=RESOLVED&${taskScope}`} className={tileCls(TONES.amber)}>
-            <div className="text-sm text-muted-foreground">Resolved tasks</div>
-            <div className={countCls(TONES.amber)}>{resolvedTaskCount}</div>
-          </Link>
-        )}
-        {!isCustomer && (
-          <Link to={`/tickets?view=tasks&taskStatus=DONE&${taskScope}`} className={tileCls(TONES.green)}>
-            <div className="text-sm text-muted-foreground">Completed tasks</div>
-            <div className={countCls(TONES.green)}>{completedTaskCount}</div>
           </Link>
         )}
         <Link to="/tickets" className={tileCls(TONES.cyan)}>
@@ -364,13 +383,12 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
-
       {/* Per-status breakdown — same card style/size as the KPI row, click to filter the list.
           The two condition tiles (Created today / Overdue) ride along at the end, so the desktop
           column count is taken from the real tile count: one evenly-sized row, no wrapping,
           however many statuses the tenant actually uses. */}
       {statusBreakdown.length > 0 && (
-        <div className="mb-8">
+        <div className="mt-4">
           <div className="mb-2 text-sm font-medium text-muted-foreground">By status</div>
           <div
             className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:[grid-template-columns:repeat(var(--status-tiles),minmax(0,1fr))]"
@@ -401,12 +419,56 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+      </DashSection>
+
+      {!isCustomer && (
+        <DashSection title="Tasks">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <Link to="/tickets?view=tasks" className={tileCls(TONES.violet)}>
+            <div className="text-sm text-muted-foreground">Open tasks</div>
+            <div className={countCls(TONES.violet)}>{scopedTasks.length}</div>
+          </Link>
+        {/* Resolved = the assignee has finished, awaiting the lead's review;
+            Completed = reviewed and done. Same assignee + month scope as Open tasks. */}
+          <Link to={`/tickets?view=tasks&taskStatus=RESOLVED&${taskScope}`} className={tileCls(TONES.amber)}>
+            <div className="text-sm text-muted-foreground">Resolved tasks</div>
+            <div className={countCls(TONES.amber)}>{resolvedTaskCount}</div>
+          </Link>
+          <Link to={`/tickets?view=tasks&taskStatus=DONE&${taskScope}`} className={tileCls(TONES.green)}>
+            <div className="text-sm text-muted-foreground">Completed tasks</div>
+            <div className={countCls(TONES.green)}>{completedTaskCount}</div>
+          </Link>
+          </div>
+        </DashSection>
+      )}
+
+      {/* Change Requests by stage (client request) — the month and agent filters
+          apply (created that month; the agent = its functional agent). Admins and
+          the customer admin see every stage, other staff read Commercial as
+          Planning, as on the Change Request screens. */}
+      {showCr && (
+        <DashSection title="Change Requests">
+          <div
+            className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:[grid-template-columns:repeat(var(--cr-tiles),minmax(0,1fr))]"
+            style={{ '--cr-tiles': crStages.length } as CSSProperties}
+          >
+            {crStages.map((st) => {
+              const tone = CR_STAGE_TONE[st] ?? TONES.slate;
+              return (
+                <Link key={st} to={`${isCustomer ? '/my-change-requests' : '/change-requests'}?stage=${encodeURIComponent(st)}&month=${month}`} className={tileCls(tone)}>
+                  <div className="truncate text-sm text-muted-foreground" title={st}>{st}</div>
+                  <div className={countCls(tone)}>{crCounts[st] ?? 0}</div>
+                </Link>
+              );
+            })}
+          </div>
+        </DashSection>
+      )}
 
       {/* Projects — running projects by health, the same rule as Project Analytics.
           Staff only; like the ticket tiles, each opens the Projects list — filtered to that health. */}
       {!isCustomer && projectSummary && (
-        <div className="mb-8">
-          <div className="mb-2 text-sm font-medium text-muted-foreground">Projects</div>
+        <DashSection title="Projects">
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {[
               { label: 'Active projects', value: projectSummary.active, tone: TONES.blue, to: '/projects' },
@@ -420,7 +482,7 @@ export default function DashboardPage() {
               </Link>
             ))}
           </div>
-        </div>
+        </DashSection>
       )}
 
       <div className={`grid grid-cols-1 gap-6 ${isCustomer ? '' : 'lg:grid-cols-2'}`}>

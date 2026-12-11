@@ -1,10 +1,13 @@
 import {
-  Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Request,
+  Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Request, Res,
   UseInterceptors, UploadedFiles, UploadedFile, BadRequestException,
 } from '@nestjs/common';
 import { APPROVAL_KINDS, type ApprovalKind } from './change-stage';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { unlink } from 'fs/promises';
+import type { Response } from 'express';
+import { rangeStamp, sendWorkbook } from '../lib/spreadsheet';
+import { ExportTicketsDto } from '../tickets/dto/export-tickets.dto';
 import { ChangeRequestsService } from './change-requests.service';
 import { CrFlowService } from './cr-flow.service';
 import { CrUatService } from './cr-uat.service';
@@ -14,7 +17,7 @@ import { CrAttachmentsService } from './cr-attachments.service';
 import {
   CreateChangeRequestDto, UpdateChangeRequestDto,
   CreateCrOptionDto, UpdateCrOptionDto, CrAttachmentLinkDto,
-  AdvanceStageDto, ReviewCrDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto, MoveCrTaskDto, ProviderUatScenarioDto, ProviderUatDefectDto, UatTimeDto,
+  AdvanceStageDto, ReviewCrDto, AssignFunctionalAgentDto, SendFsdDto, SendQuoteDto, CreateCrTaskDto, UpdateCrTaskDto, MoveCrTaskDto, ProviderUatScenarioDto, ProviderUatDefectDto, UatTimeDto,
 } from './dto/change-request.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
@@ -60,13 +63,23 @@ export class ChangeRequestsController {
     return this.options.remove(optId, req.user.clientId);
   }
 
+  /**
+   * The list as a spreadsheet (client request; before ':id'). A POST, as on the
+   * ticket list: the body carries the ids the screen is showing, and the rows
+   * are still read through the list's own visibility rule.
+   */
+  @Post('export')
+  async exportList(@Body() dto: ExportTicketsDto, @Request() req: AuthedRequest, @Res() res: Response) {
+    const book = await this.crs.exportSheet(req.user.clientId, req.user, dto.ids);
+    sendWorkbook(res, `change-requests-${rangeStamp(dto.from, dto.to)}.xlsx`, book);
+  }
+
   // The client's products a CR may be raised on (New CR form; before ':id').
   @Get('products')
   products(@Request() req: AuthedRequest, @Query('customerCompanyId') customerCompanyId?: string) {
     return customerCompanyId ? this.crs.crProducts(req.user.clientId, customerCompanyId) : [];
   }
 
-  // Who the Submission review may name as functional agent (null = any staff).
   // Who a CR task may be given to (client request): the client's consultants for its product.
   @Get(':id/task-assignees')
   async taskAssignees(@Param('id') id: string, @Request() req: AuthedRequest) {
@@ -173,10 +186,18 @@ export class ChangeRequestsController {
   // CAB (Change Approval Board) sign-off decision.
 
   // ---- Commercial flow ----
-  // Submission: an Admin decides Commercial / Free and names the functional agent.
+  // Submission: an Admin decides Commercial / Free and names the FSD approval agent.
   @Post(':id/review')
   review(@Param('id') id: string, @Body() dto: ReviewCrDto, @Request() req: AuthedRequest) {
     return this.flow.review(id, dto, req.user.clientId, req.user);
+  }
+
+  // Commercial (a Free change: Planning): an Admin picks the functional agent,
+  // which moves the change to Implementation.
+  @Post(':id/functional-agent')
+  @Roles('Admin')
+  assignFunctionalAgent(@Param('id') id: string, @Body() dto: AssignFunctionalAgentDto, @Request() req: AuthedRequest) {
+    return this.flow.assignFunctionalAgent(id, dto.userId, req.user.clientId, req.user);
   }
 
   // ---- UAT (run by the customer; the provider remarks, assigns and logs time) ----
@@ -232,8 +253,9 @@ export class ChangeRequestsController {
   @Get(':id/approval-history')
   async approvalHistory(@Param('id') id: string, @Query('kind') kind: string, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
-    await this.crs.assertHandler(id, req.user.clientId, req.user);
     if (!APPROVAL_KINDS.includes(kind as ApprovalKind)) throw new BadRequestException('Unknown approval');
+    // The FSD is read by everyone on the CR (its Documents tab shows the last
+    // one sent — client request); the charge and the amount are the Admins'.
     if (kind !== 'FSD') this.crs.assertAdmin(req.user, 'see the commercial approvals');
     return this.flow.approvalHistory(id, kind as ApprovalKind);
   }
@@ -264,10 +286,11 @@ export class ChangeRequestsController {
   }
 
   // Chat shared with the customer.
+  // The chat is open to everyone on the provider's side who can see the CR
+  // (client request): Admins, both agents, task and defect assignees.
   @Get(':id/messages')
   async messages(@Param('id') id: string, @Request() req: AuthedRequest) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
-    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.flow.listMessages(id);
   }
 
@@ -278,7 +301,6 @@ export class ChangeRequestsController {
     @UploadedFiles() files: Express.Multer.File[], @Request() req: AuthedRequest,
   ) {
     await this.crs.assertVisible(id, req.user.clientId, req.user);
-    await this.crs.assertHandler(id, req.user.clientId, req.user);
     return this.flow.postMessage(id, req.user.clientId, body, files, req.user, false);
   }
 

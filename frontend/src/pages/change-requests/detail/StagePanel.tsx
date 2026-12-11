@@ -11,19 +11,19 @@ import { DateField } from '@/components/ui/date-field';
 import { OptionSelect } from '../OptionSelect';
 import { useAuth } from '../../../context/AuthContext';
 import {
-  CAB_STAGE, stagesFor, stageIndexIn, dateVal, hidesCab, shownStage, type ChangeRequest,
+  CAB_STAGE, stagesFor, stageIndexIn, dateVal, hidesCab, handlesCr, shownStage, type ChangeRequest,
 } from '../changeRequestMeta';
 import { Field, InfoTip } from './section';
 import CrTasksPanel from './CrTasksPanel';
-import { CabApprovals, PlanningApprovals, ReviewSection } from './CommercialPanels';
+import { CabApprovals, FreeFunctionalAgent, PlanningApprovals, ReviewSection } from './CommercialPanels';
 import UatPanel from './UatPanel';
 
 // What each stage is for — shown on hover of the ⓘ beside the stage's name,
 // never as a line in the panel (client request).
 const STAGE_HINTS: Record<string, string> = {
-  Submission: 'An Admin reviews the change: Commercial or Free, then the functional agent — a commercial change once the customer accepts the charge. Confirming the agent moves the change on (Planning, or Implementation for a free change).',
-  Planning: 'The functional agent sends the FSD for the customer’s approval. The change moves on by itself once they approve it, and Planning is then locked.',
-  'Commercial': 'Admins only: send the commercial amount for the customer’s approval; the change moves to Implementation by itself once they approve it.',
+  Submission: 'An Admin reviews the change: Commercial or Free, then the FSD approval agent — a commercial change once the customer accepts the charge. Confirming the FSD agent moves the change to Planning.',
+  Planning: 'The FSD approval agent sends the FSD for the customer’s approval. A commercial change moves on to Commercial by itself once they approve it; a free one waits for an Admin to pick the functional agent, which moves it to Implementation.',
+  'Commercial': 'Admins only: send the commercial amount for the customer’s approval; once they approve it, pick the functional agent, which moves the change to Implementation.',
   Implementation: 'The work itself, as tasks, and the UAT scenarios the customer will test — added by the functional agent or an Admin. Save moves the change to UAT once every task is completed or cancelled and there is at least one scenario; the tasks and schedule are then locked.',
   UAT: 'Run by the customer: they kick it off, mark each scenario Pass or Fail and raise defects, then close it — once every scenario has passed and every defect is fixed. You can add scenarios (a marked one keeps its wording), add consultant remarks, assign the defects and log time. UAT closure moves the change to Release and locks UAT.',
   Release: 'Record how and when the change was released to production. Save moves the change to Review once the deployment date is entered; Release is then locked.',
@@ -117,7 +117,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
   const openFromImplementation = !closed && !locked && (stage === 'UAT' || stage === 'Release') && crIdx >= implIdx;
   const readOnly = closed || locked || (openFromImplementation ? false : (relation === 'future' || waitingOnAdmin));
   const canAdvance = relation === 'current' && !!nextStage && !waitingOnAdmin;
-  const handlerHere = !!user && (user.roles.includes('Admin') || (!!cr.functionalAgentUserId && cr.functionalAgentUserId === user.id));
+  const handlerHere = handlesCr(cr, user);
 
   const buildPayload = () => {
     const payload: Record<string, unknown> = {};
@@ -303,6 +303,8 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
         {/* Planning (client request): Impact over Risk on the left, Benefit and
             Services affected as tall boxes beside them; then the FSD at full
             width; then the stage notes. */}
+        {/* A Free change's functional agent heads Planning, above Impact (client request). */}
+        {stage === 'Planning' && cr.billing === 'FREE' && <FreeFunctionalAgent cr={cr} readOnly={readOnly} />}
         {stage === 'Planning' && (
           <fieldset disabled={readOnly} className="grid grid-cols-1 gap-3 disabled:opacity-70 md:grid-cols-3">
             <div className="space-y-3">
@@ -317,7 +319,7 @@ export default function StagePanel({ cr, stage }: { cr: ChangeRequest; stage: st
             </Field>
           </fieldset>
         )}
-        {stage === 'Planning' && cr.billing === 'COMMERCIAL' && <PlanningApprovals cr={cr} readOnly={readOnly} completed={relation === 'done' || waitingOnAdmin} />}
+        {stage === 'Planning' && cr.billing && <PlanningApprovals cr={cr} readOnly={readOnly} completed={relation === 'done' || waitingOnAdmin} />}
 
         <fieldset disabled={readOnly} className="space-y-3 disabled:opacity-70">
           {stage === 'Release' && (

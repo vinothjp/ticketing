@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Plus, Search, ChevronLeft, ChevronRight,
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Plus, Search, ChevronLeft, ChevronRight, Download,
   Hash, AlignLeft, User, Milestone, Building2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import api from '../../lib/api';
+import { blobErrorMessage, downloadFilePost } from '../../lib/download';
+import { monthKey, monthLabel, monthRange } from '../tickets/ticketHelpers';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,9 +31,9 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
 
 import { cn } from '@/lib/utils';
 import {
-  crOptionsQuery, crBuckets, CR_TILE_TONE,
-  type ChangeRequestSummary, type CrOption, type CrBucket, type CrTileTone,
-  hidesCab, shownStage,
+  crBuckets, CR_TILE_TONE,
+  type ChangeRequestSummary, type CrBucket, type CrTileTone,
+  hidesCab, shownStage, stagesFor,
 } from './changeRequestMeta';
 
 const PAGE_SIZE = 10;
@@ -60,8 +63,14 @@ export default function ChangeRequestListPage() {
   // Commercial is the Admins' only — anyone else reads Planning (client request).
   const hideCab = hidesCab(user?.roles);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  // The summary tile picked, if any — applied on top of the Status dropdown.
+  // Filters on the stage as this viewer sees it, so a non-Admin's "Planning"
+  // also finds CRs sitting at Commercial (hidden from them).
+  // A dashboard tile opens the list on its stage and month (?stage=&month=).
+  const [params] = useSearchParams();
+  const [stageFilter, setStageFilter] = useState(() => params.get('stage') || 'all');
+  // The month the CR was created in ('all' = every month).
+  const [monthFilter, setMonthFilter] = useState(() => (/^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : 'all'));
+  // The summary tile picked, if any — applied on top of the Stage dropdown.
   const [bucket, setBucket] = useState<CrBucket | 'all'>('all');
   const [page, setPage] = useState(1);
 
@@ -69,9 +78,13 @@ export default function ChangeRequestListPage() {
     queryKey: ['change-requests', 'all'],
     queryFn: async () => (await api.get('/api/change-requests')).data,
   });
-  const { data: statusOpts = [] } = useQuery<CrOption[]>(crOptionsQuery('status'));
+  const stageOpts = stagesFor(null, hideCab);
 
-  useEffect(() => { setPage(1); }, [search, statusFilter, bucket]);
+  useEffect(() => { setPage(1); }, [search, stageFilter, monthFilter, bucket]);
+
+  // Months that have CRs, newest first, plus the current one.
+  const monthOptions = Array.from(new Set([monthKey(new Date()), ...crs.map((c) => monthKey(new Date(c.createdAt)))]))
+    .sort().reverse();
 
   // Tile counts across the whole dataset (independent of the active filters),
   // so the summary stays a stable overview.
@@ -87,25 +100,37 @@ export default function ChangeRequestListPage() {
     { key: 'REJECTED', label: 'Rejected / Cancelled', tone: 'red' },
   ];
 
-  const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return crs.filter((c) => {
+  // A small list filtered on every render — cheap, and no memo for the React
+  // compiler to second-guess.
+  const term = search.trim().toLowerCase();
+  const filtered = crs.filter((c) => {
       const matchesSearch = !term
         || c.crNumber.toLowerCase().includes(term)
         || c.title.toLowerCase().includes(term)
         || (c.customer ?? '').toLowerCase().includes(term)
         || (c.projectName ?? '').toLowerCase().includes(term);
-      const matchesStatus = statusFilter === 'all' || c.status === statusFilter;
+      const matchesStage = stageFilter === 'all' || shownStage(c.stage, hideCab) === stageFilter;
       const matchesBucket = bucket === 'all' || crBuckets(c).includes(bucket);
-      return matchesSearch && matchesStatus && matchesBucket;
-    });
-  }, [crs, search, statusFilter, bucket]);
+      const matchesMonth = monthFilter === 'all' || monthKey(new Date(c.createdAt)) === monthFilter;
+      return matchesSearch && matchesStage && matchesMonth && matchesBucket;
+  });
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const isAdmin = !!user?.roles.includes('Admin');
+
+  // Export what the list is showing (client request): its search, stage, month
+  // and tile, in its order — the server reads the rows through the list's own
+  // visibility rule, so the ids only narrow it.
+  const exportSheet = useMutation({
+    mutationFn: () => {
+      const [from, to] = monthFilter === 'all' ? [undefined, undefined] : monthRange(monthFilter);
+      return downloadFilePost('/api/change-requests/export', { ids: filtered.map((c) => c.id), from, to }, 'change-requests.xlsx');
+    },
+    onError: async (e) => toast.error(await blobErrorMessage(e, 'Export failed')),
+  });
 
   return (
     <div>
@@ -140,16 +165,27 @@ export default function ChangeRequestListPage() {
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter by number, title, customer..." className="pl-8" />
         </div>
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+        <Select value={stageFilter} onValueChange={setStageFilter}>
+          <SelectTrigger className="w-44"><SelectValue placeholder="All Stages" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            {statusOpts.filter((o) => o.isActive).map((o) => <SelectItem key={o.id} value={o.value}>{o.label}</SelectItem>)}
+            <SelectItem value="all">All Stages</SelectItem>
+            {stageOpts.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={monthFilter} onValueChange={setMonthFilter}>
+          <SelectTrigger className="w-44"><SelectValue placeholder="All months" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All months</SelectItem>
+            {monthOptions.map((m) => <SelectItem key={m} value={m}>{monthLabel(m)}</SelectItem>)}
           </SelectContent>
         </Select>
         <span className="text-sm text-muted-foreground">
           {filtered.length} change request{filtered.length === 1 ? '' : 's'}
         </span>
+        <Button variant="outline" className="ml-auto" onClick={() => exportSheet.mutate()}
+          disabled={filtered.length === 0 || exportSheet.isPending}>
+          <Download className="size-4" /> {exportSheet.isPending ? 'Exporting…' : 'Export'}
+        </Button>
       </div>
 
       {isLoading ? (

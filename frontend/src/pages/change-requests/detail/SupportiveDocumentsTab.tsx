@@ -10,7 +10,8 @@ import CrAttachments from './CrAttachments';
  * (the copy kept on that send) and Others: the provider's own documents
  * (emails, minutes, …; entityType 'supportive', titled from `doc_title`).
  */
-export default function SupportiveDocumentsTab({ cr }: { cr: ChangeRequest }) {
+/** `canEdit`: may add or remove the provider's own documents — a handler (client request). */
+export default function SupportiveDocumentsTab({ cr, canEdit = true }: { cr: ChangeRequest; canEdit?: boolean }) {
   const { data: requirement = [] } = useQuery<CrDoc[]>({
     queryKey: ['cr-attachments', cr.id, 'requirement'],
     queryFn: async () => (await api.get(`/api/change-requests/${cr.id}/attachments`, { params: { entityType: 'requirement' } })).data,
@@ -34,7 +35,7 @@ export default function SupportiveDocumentsTab({ cr }: { cr: ChangeRequest }) {
       </div>
       <div className="min-w-0 space-y-2">
         <div className="text-sm font-semibold text-foreground">Others</div>
-        <CrAttachments crId={cr.id} entityType="supportive" withTitle titleListKey="doc_title" />
+        <CrAttachments crId={cr.id} entityType="supportive" withTitle titleListKey="doc_title" canEdit={canEdit} />
       </div>
     </div>
   );

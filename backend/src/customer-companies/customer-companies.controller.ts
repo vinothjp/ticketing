@@ -12,7 +12,7 @@ import { CustomerProductsService } from './customer-products.service';
 import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto } from './dto/customer-company.dto';
 import {
   AssignProductDto, UpdateProductTermsDto, RenewAmcDto, GrantRequestDto, DeclineRequestDto, SetContractDto,
-  RenewContractDto, AddCustomerConsultantDto, LogUsageDto, SetPoNumberDto, SetModuleActiveDto, SetProductManagerDto, SetDeploymentModelDto,
+  RenewContractDto, AddCustomerConsultantDto, LogUsageDto, SetPoNumberDto, SetModuleActiveDto, SetProductManagerDto, SetDeploymentModelDto, SetTrApprovalDto,
   SetClientTypeDto, SetClientServicesDto,
 } from './dto/customer-product.dto';
 import { sendWorkbook, stamp } from '../lib/spreadsheet';
@@ -210,6 +210,13 @@ export class CustomerCompaniesController {
   @Roles('Admin')
   setDeploymentModel(@Param('cpId') cpId: string, @Body() dto: SetDeploymentModelDto, @Request() req: AuthedRequest) {
     return this.customerProducts.setDeploymentModel(cpId, dto.model, req.user.clientId);
+  }
+
+  /** "Moving TRs to production needs customer approval" (S/4HANA, TR Review). */
+  @Patch('purchased-products/:cpId/tr-approval')
+  @Roles('Admin')
+  setTrApproval(@Param('cpId') cpId: string, @Body() dto: SetTrApprovalDto, @Request() req: AuthedRequest) {
+    return this.customerProducts.setTrApproval(cpId, dto.required, req.user.clientId);
   }
 
   @Patch('purchased-products/:cpId/modules/:moduleId')

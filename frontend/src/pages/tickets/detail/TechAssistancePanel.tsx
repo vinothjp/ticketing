@@ -65,8 +65,12 @@ export const useTechAssistance = (ticketId: string, enabled = true) =>
  * ticks. Closing any other way with unsaved ticks asks first.
  */
 export function TechAssistanceField({
-  ticketId, data, settled,
-}: { ticketId: string; data: TechAssistanceData; settled: boolean }) {
+  ticketId, data, settled, usesTransports = false,
+}: {
+  ticketId: string; data: TechAssistanceData; settled: boolean;
+  /** The ticket's product is SAP S/4HANA — the Add task offers TR required. */
+  usesTransports?: boolean;
+}) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<TechDraft>(EMPTY_TECH);
@@ -118,7 +122,7 @@ export function TechAssistanceField({
           <DialogHeader><DialogTitle>Technical assistance</DialogTitle></DialogHeader>
           <div className="-mx-1 overflow-y-auto px-1">
             <TechAssistancePanel data={data} settled={settled} draft={draft} onDraft={setDraft}
-              />
+              usesTransports={usesTransports} />
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={close} disabled={save.isPending}>Cancel</Button>
@@ -169,8 +173,9 @@ function AssignedToLead({ lead }: { lead: TechPerson | undefined }) {
  * own statuses say whether the work is done.
  */
 function TechAssistancePanel({
-  data, settled, draft, onDraft,
+  data, settled, draft, onDraft, usesTransports = false,
 }: {
+  usesTransports?: boolean;
   data: TechAssistanceData;
   settled: boolean;
   draft: TechDraft;
@@ -323,6 +328,16 @@ function TechAssistancePanel({
                 <Input type="date" value={task.dueDate} onChange={(e) => setTask({ ...task, dueDate: e.target.value })} />
               </div>
             </div>
+            {usesTransports && (
+              <label className="flex w-fit cursor-pointer items-start gap-2 text-sm font-medium">
+                <Checkbox className="mt-0.5 border-muted-foreground" checked={!!task.trRequired}
+                  onCheckedChange={(v) => setTask({ ...task, trRequired: v === true })} />
+                <span>
+                  TR required
+                  <span className="block text-xs font-normal text-muted-foreground">This task changes the SAP system — it needs a Transport Request and shows on TR Review until one is added.</span>
+                </span>
+              </label>
+            )}
             <AssignedToLead lead={adding?.lead} />
           </div>
           <DialogFooter>

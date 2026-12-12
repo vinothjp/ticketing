@@ -1,0 +1,37 @@
+import { Body, Controller, Get, Param, Post, Query, Request, UseGuards, BadRequestException } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { TenantGuard } from '../auth/tenant.guard';
+import { StaffGuard } from '../auth/staff.guard';
+import { TransportsService } from './transports.service';
+import { AddTransportDto, MoveTransportDto } from './dto/transport.dto';
+
+type AuthedRequest = { user: { id: string; clientId: string; roles: string[] } };
+
+/** The TR Review screen and the task windows' Transport Requests section — staff only. */
+@UseGuards(JwtAuthGuard, TenantGuard, StaffGuard)
+@Controller('api/transports')
+export class TransportsController {
+  constructor(private transports: TransportsService) {}
+
+  @Get()
+  list(@Request() req: AuthedRequest) {
+    return this.transports.list(req.user);
+  }
+
+  /** One task's TRs. Declared before the `:id` routes. */
+  @Get('task')
+  forTask(@Query('kind') kind: string, @Query('taskId') taskId: string, @Request() req: AuthedRequest) {
+    if ((kind !== 'TICKET_TASK' && kind !== 'CR_TASK') || !taskId) throw new BadRequestException('kind and taskId are required');
+    return this.transports.forTask(kind, taskId, req.user);
+  }
+
+  @Post()
+  add(@Body() dto: AddTransportDto, @Request() req: AuthedRequest) {
+    return this.transports.add(dto, req.user);
+  }
+
+  @Post(':id/move')
+  move(@Param('id') id: string, @Body() dto: MoveTransportDto, @Request() req: AuthedRequest) {
+    return this.transports.move(id, dto, req.user);
+  }
+}

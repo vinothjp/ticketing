@@ -60,6 +60,11 @@ export class SetProductManagerDto {
 }
 
 // How the client runs this product (S/4HANA's deployment model); null clears it.
+/** TRs to production need the customer's approval (S/4HANA). */
+export class SetTrApprovalDto {
+  @IsBoolean() required!: boolean;
+}
+
 export class SetDeploymentModelDto {
   @IsOptional() @IsIn(DEPLOYMENT_MODELS) model?: DeploymentModel | null;
 }

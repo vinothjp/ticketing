@@ -1,0 +1,24 @@
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { TR_STATUSES, TR_TYPES } from '../transport-status';
+
+export class AddTransportDto {
+  @IsIn(['TICKET_TASK', 'CR_TASK']) taskKind!: 'TICKET_TASK' | 'CR_TASK';
+  @IsString() @IsNotEmpty() taskId!: string;
+  @IsString() @IsNotEmpty() @MaxLength(20) trNumber!: string;
+  @IsIn(TR_TYPES as unknown as string[]) trType!: string;
+  @IsOptional() @IsString() @MaxLength(500) description?: string;
+}
+
+export class MoveTransportDto {
+  @IsIn(TR_STATUSES as unknown as string[]) status!: string;
+  /** Required for QA failed and Cancelled. */
+  @IsOptional() @IsString() @MaxLength(1000) remarks?: string;
+}
+
+/** The Customer admin's Approve / Reject on TRs awaiting them. */
+export class DecideTransportsDto {
+  @IsArray() @ArrayNotEmpty() @ArrayMaxSize(200) @IsString({ each: true }) ids!: string[];
+  @IsIn(['APPROVE', 'REJECT']) decision!: 'APPROVE' | 'REJECT';
+  /** Required to reject. */
+  @IsOptional() @IsString() @MaxLength(1000) reason?: string;
+}

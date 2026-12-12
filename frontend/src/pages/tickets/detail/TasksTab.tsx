@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  Plus, Trash2, Pencil, AlignLeft, CircleDot, AtSign, Calendar, Timer, Hash, CheckCheck, Forward, Undo2,
+  Plus, Trash2, Pencil, AlignLeft, CircleDot, AtSign, Calendar, Timer, Hash, CheckCheck, Forward, Undo2, Truck,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import api from '../../../lib/api';
@@ -25,6 +25,8 @@ import {
 } from './taskMeta';
 import { useTechAssistance } from './TechAssistancePanel';
 import { staffLabel } from '@/lib/staffLabel';
+import { TaskTransportsDialog } from '../../transports/TaskTransports';
+import { trPill, trSummary } from '../../transports/transportMeta';
 
 export interface Task {
   id: string;
@@ -56,6 +58,10 @@ export interface Task {
   acknowledgedByName?: string | null;
   /** Who raised it — for a Tech task a category lead raised, the lead who judges it. */
   createdBy?: string | null;
+  /** SAP S/4HANA: the task needs Transport Requests (TR Review). */
+  trRequired?: boolean;
+  /** Each of its TRs' statuses — the TR column. */
+  transportStatuses?: string[];
 }
 export interface UserOption { id: string; username: string; name?: string | null; }
 
@@ -66,7 +72,10 @@ export default function TasksTab({
   settled = false,
   viewOnly = false,
   timeOptional = false,
+  usesTransports = false,
 }: {
+  /** The ticket's product is SAP S/4HANA — tasks can be marked TR required (TR Review). */
+  usesTransports?: boolean;
   /** A manager reading their team member's ticket — nothing here can be changed. */
   viewOnly?: boolean;
   ticketId: string;
@@ -105,6 +114,10 @@ export default function TasksTab({
   // "Technical assistance" (client request): optional; ticking it picks the
   // ticket's product-line technical lead as the assignee (still changeable).
   const [technical, setTechnical] = useState(false);
+  // SAP S/4HANA: the task changes the SAP system and needs Transport Requests.
+  const [trRequired, setTrRequired] = useState(false);
+  // The task whose TRs are open (the TR column's dialog).
+  const [trFor, setTrFor] = useState<Task | null>(null);
   // With technical assistance categories on: what the new task is for ('' =
   // functional, else a category on the ticket), and the task it takes over from.
   const [forEntry, setForEntry] = useState('');
@@ -250,7 +263,7 @@ export default function TasksTab({
   };
   const closeAdd = () => {
     setAddOpen(false);
-    setTitle(''); setDescription(''); setEstimate(''); setAssignee(''); setDueDate(''); setTechnical(false);
+    setTitle(''); setDescription(''); setEstimate(''); setAssignee(''); setDueDate(''); setTechnical(false); setTrRequired(false);
     setForEntry(''); setFollowsTask(null);
   };
   const openAdd = () => {
@@ -293,6 +306,7 @@ export default function TasksTab({
       technicalAssistance: technical || undefined,
       techAssistanceId: forEntry || undefined,
       followsTaskId: followsTask?.id,
+      trRequired: (usesTransports && trRequired) || undefined,
     }),
     onSuccess: () => { invalidate(); qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] }); closeAdd(); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error adding task'),
@@ -525,6 +539,15 @@ export default function TasksTab({
                   <span className="text-xs font-normal text-muted-foreground">· goes to the technical lead, {staffLabel(techLead.data.lead)}</span>
                 )}
               </label>}
+              {usesTransports && (
+                <label className="flex w-fit cursor-pointer items-start gap-2 text-sm font-medium">
+                  <Checkbox className="mt-0.5 border-muted-foreground" checked={trRequired} onCheckedChange={(v) => setTrRequired(v === true)} />
+                  <span>
+                    TR required
+                    <span className="block text-xs font-normal text-muted-foreground">This task changes the SAP system — it needs a Transport Request and shows on TR Review until one is added.</span>
+                  </span>
+                </label>
+              )}
             </div>
             <DialogFooter>
               <Button onClick={() => create.mutate()} disabled={!title.trim() || create.isPending}>Add</Button>
@@ -610,13 +633,14 @@ export default function TasksTab({
               <TableHead className="border-r"><HeadLabel icon={AtSign}>Assignee</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={Calendar}>Due</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={Timer}>Time spent</HeadLabel></TableHead>
+              {usesTransports && <TableHead className="border-r"><HeadLabel icon={Truck}>TR</HeadLabel></TableHead>}
               <TableHead className="w-px" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {tasks.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={8} className="text-center text-muted-foreground">No tasks yet.</TableCell>
+                <TableCell colSpan={usesTransports ? 9 : 8} className="text-center text-muted-foreground">No tasks yet.</TableCell>
               </TableRow>
             ) : tasks.map((t) => {
               // Which moves this viewer may make; one choice (the current) = read-only.
@@ -738,6 +762,21 @@ export default function TasksTab({
                     {spent > 0 ? hrs(spent) : '—'}
                   </TableCell>
 
+                  {usesTransports && (
+                    <TableCell className="border-r whitespace-nowrap" {...stop}>
+                      {(() => {
+                        const s = trSummary(t.trRequired, t.transportStatuses, t.status);
+                        if (!s) return <span className="text-muted-foreground">—</span>;
+                        return (
+                          <button type="button" title={s.title} onClick={() => setTrFor(t)}
+                            className={s.pending ? `rounded px-1.5 py-0.5 text-xs font-bold uppercase ${trPill('PENDING')}` : 'flex items-center gap-1 text-xs text-foreground hover:underline'}>
+                            {!s.pending && <Truck className="size-3.5 text-muted-foreground" />}{s.text}
+                          </button>
+                        );
+                      })()}
+                    </TableCell>
+                  )}
+
                   <TableCell className="w-px whitespace-nowrap" {...stop}>
                     <div className="flex items-center justify-end">
                       {!frozen && !!leadOf(t) && isCompleted(t) && !t.reviewedAt && (isAdmin || ownsCategory(t)) && (
@@ -776,7 +815,7 @@ export default function TasksTab({
             {/* The foot of the grid is where a new row is added, so that is where
                 the control lives — not in a band of its own above the table. */}
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={8} className="p-0">
+              <TableCell colSpan={usesTransports ? 9 : 8} className="p-0">
                 {viewOnly ? (
                   <p className="px-3 py-2.5 text-sm text-muted-foreground">
                     Your team member’s ticket — its tasks are read-only to you.
@@ -810,6 +849,8 @@ export default function TasksTab({
 
       {ConfirmDialog}
 
+      {trFor && <TaskTransportsDialog kind="TICKET_TASK" taskId={trFor.id} title={`${taskCode(trFor)} ${trFor.title}`} onClose={() => setTrFor(null)} />}
+
       <TicketTaskDialog
         ticketId={ticketId}
         taskId={openTaskId}
@@ -822,6 +863,7 @@ export default function TasksTab({
         canEditResolution={mayEditResolution}
         canDelete={mayDelete}
         rightsFor={rightsFor}
+        usesTransports={usesTransports}
         pendingStatus={pendingStatus}
         onPendingHandled={() => setPendingStatus(null)}
         onClose={() => { setOpenTaskId(null); setPendingStatus(null); }}

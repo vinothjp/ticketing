@@ -724,6 +724,10 @@ model CustomerCompanyProduct {
   // screen): PRIVATE_CLOUD | PUBLIC_CLOUD | ON_PREMISES. Null = not set.
   // Not a term — saved on pick, kept across scope / client-type switches.
   deploymentModel      String?
+  // SAP S/4HANA (client request — TR Review): a Transport Request waits for the
+  // client's Customer admin to approve it after QA passed, before it is imported
+  // to PRD. Default on; an Admin switches it off for clients who don't need it.
+  trPrdApproval     Boolean   @default(true)
   // Technical assistance categories ticked for THIS client (client product
   // screen) — only these are offered on the client's tickets. A subset of the
   // product's own `techCategories`; one the product drops simply stops applying.
@@ -1195,9 +1199,15 @@ model TicketTask {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
+  // SAP S/4HANA only (client request — the TR Review screen): this task changes
+  // the SAP system, so it needs Transport Requests. Listed on TR Review as
+  // "TR pending" until one is added; Completed waits for its TRs to reach PRD.
+  trRequired     Boolean   @default(false)
+
   statusEvents   TicketTaskStatusEvent[]
   comments       TicketComment[]
   worklogs       TicketWorklog[]
+  transports     TransportRequest[]
 
   @@index([ticketId])
 }
@@ -2119,6 +2129,10 @@ model ChangeRequestTask {
   // Hours booked on the task (client request — like a UAT defect's): Completed
   // books the fix's time, entries summed; a record only, no pool.
   timeLogs        ChangeRequestTaskTime[]
+  // SAP S/4HANA only (client request — the TR Review screen): see TicketTask.trRequired.
+  // Completed waits for its TRs to be Released; leaving Release, for them to reach PRD.
+  trRequired      Boolean       @default(false)
+  transports      TransportRequest[]
 
   @@unique([changeRequestId, taskNumber])
   @@index([assigneeUserId])
@@ -2152,7 +2166,7 @@ model ChangeRequestUatScenario {
   clientRepresentative String?
   status               String?                                      // PASS | FAIL
   clientRemarks        String?                                      // required when FAIL
-  ownership            String?                                      // free text
+  ownership            String?                                      // ADMIN | AGENT (who added it by default); older rows: free text
   consultantRemarks    String?                                      // the provider's
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
@@ -2531,4 +2545,46 @@ model Attendance {
 
   @@unique([userId, attendanceDate])
   @@index([clientId, attendanceDate])
+}
+
+// A Transport Request (client request — the TR Review screen): the SAP package
+// that carries one change DEV -> QA -> PRD. Recorded on a ticket task or a
+// Change Request implementation task (exactly one of the two ids), SAP S/4HANA
+// products only. Statuses and who moves each live in `transports/transport-status.ts`.
+model TransportRequest {
+  id              String   @id @default(uuid())
+  clientId        String
+  ticketTaskId    String?
+  ticketTask      TicketTask?        @relation(fields: [ticketTaskId], references: [id], onDelete: Cascade)
+  crTaskId        String?
+  crTask          ChangeRequestTask? @relation(fields: [crTaskId], references: [id], onDelete: Cascade)
+  trNumber        String                                        // e.g. S4DK900123, upper-cased
+  trType          String                                        // WORKBENCH | CUSTOMIZING
+  description     String?
+  status          String   @default("DEV")
+  statusChangedAt DateTime @default(now())
+  createdById     String?
+  createdByName   String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  events          TransportRequestEvent[]
+
+  @@unique([clientId, trNumber])
+  @@index([ticketTaskId])
+  @@index([crTaskId])
+}
+
+// Every status move of a TR — its Status history.
+model TransportRequestEvent {
+  id          String           @id @default(uuid())
+  transportId String
+  transport   TransportRequest @relation(fields: [transportId], references: [id], onDelete: Cascade)
+  fromStatus  String?
+  toStatus    String
+  remarks     String?
+  actorUserId String?
+  actorName   String?
+  at          DateTime         @default(now())
+
+  @@index([transportId])
 }

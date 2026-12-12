@@ -47,6 +47,7 @@ import AssetFormPage from './pages/assets/AssetFormPage';
 import TimesheetPage from './pages/timesheet/TimesheetPage';
 import { ClientVisitsPage } from './pages/client-visits/ClientVisitsPage';
 import AttendancePage from './pages/attendance/AttendancePage';
+import TransportReviewPage from './pages/transports/TransportReviewPage';
 import { ClientVisitFormPage } from './pages/client-visits/ClientVisitFormPage';
 import ChangeRequestListPage from './pages/change-requests/ChangeRequestListPage';
 import ChangeRequestCreatePage from './pages/change-requests/ChangeRequestCreatePage';
@@ -136,6 +137,7 @@ export default function App() {
                           <Route path="/my-team" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerTeamPage /></RoleGate>} />
                           <Route path="/my-products" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><MyProductsPage /></RoleGate>} />
                           <Route path="/my-change-requests" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerChangeRequestsPage /></RoleGate>} />
+                          <Route path="/my-transports" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><TransportReviewPage side="customer" /></RoleGate>} />
                           <Route path="/my-change-requests/new" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerChangeRequestCreatePage /></RoleGate>} />
                           <Route path="/my-change-requests/:id" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerChangeRequestDetailPage /></RoleGate>} />
                           <Route path="/knowledge-base/new" element={<RoleGate allow={isStaff} redirectTo="/knowledge-base"><KbArticleEditorPage /></RoleGate>} />
@@ -153,6 +155,7 @@ export default function App() {
                           <Route path="/communications/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><CommunicationViewPage /></RoleGate>} />
                           <Route path="/client-visits" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ClientVisitsPage /></RoleGate>} />
                           <Route path="/attendance" element={<RoleGate allow={isStaff} redirectTo="/tickets"><AttendancePage /></RoleGate>} />
+                          <Route path="/transport-review" element={<RoleGate allow={isStaff} redirectTo="/tickets"><TransportReviewPage /></RoleGate>} />
                           <Route path="/client-visits/new" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ClientVisitFormPage /></RoleGate>} />
                           <Route path="/client-visits/:id/edit" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ClientVisitFormPage /></RoleGate>} />
                           <Route path="/projects/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ProjectDetailPage /></RoleGate>} />

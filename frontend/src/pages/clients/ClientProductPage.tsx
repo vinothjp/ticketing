@@ -17,6 +17,7 @@ import { useTechAssistanceEnabled, useTechCategories, type TechAssignment } from
 import { useConsultantDraft } from '@/components/useConsultantDraft';
 import ManagerSelect from '@/components/ManagerSelect';
 import DeploymentModelChoice, { hasDeploymentModel } from '@/components/DeploymentModelChoice';
+import TrApprovalChoice from '@/components/TrApprovalChoice';
 import SupportHoursChoice from '@/components/SupportHoursChoice';
 import AutoAssignChoice from '@/components/AutoAssignChoice';
 import PurchaseOrderFields from '@/components/PurchaseOrderFields';
@@ -54,6 +55,8 @@ interface Purchased {
   productManagerId: string | null; productManagerName: string | null;
   // How the client runs the product — offered for S/4HANA only.
   deploymentModel: string | null;
+  /** S/4HANA: TRs to production need the client's approval (TR Review). */
+  trPrdApproval?: boolean;
 }
 interface Consultant { id: string; userId: string; username: string | null; name?: string | null; productId: string | null; moduleId: string | null; track: string | null; isPrimary?: boolean }
 interface CatAgent { user: { id: string; username: string; name?: string | null } }
@@ -207,6 +210,9 @@ export default function ClientProductPage() {
       userId ? 'Project manager assigned' : 'Project manager removed');
   const setDeploymentModel = (model: string) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/deployment-model`, { model }), 'Deployment model saved');
+  const setTrApproval = (required: boolean) =>
+    run(api.patch(`/api/customer-companies/purchased-products/${cpId}/tr-approval`, { required }),
+      required ? 'TRs to production now need customer approval' : 'TRs go to production without customer approval');
   const setModuleActive = (moduleId: string, isActive: boolean) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/modules/${moduleId}`, { isActive }),
       isActive ? 'Module activated for this client' : 'Module deactivated for this client');
@@ -254,6 +260,9 @@ export default function ClientProductPage() {
               deployment model sits up here instead. */}
           {showDeployment && customerScoped && (
             <DeploymentModelChoice className="mt-2" required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
+          )}
+          {showDeployment && customerScoped && (
+            <TrApprovalChoice className="mt-2" value={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
           )}
         </div>
         <div className="flex gap-2">
@@ -307,6 +316,9 @@ export default function ClientProductPage() {
                 Sits above Support hours (client request). */}
             {showDeployment && (
               <DeploymentModelChoice required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
+            )}
+            {showDeployment && (
+              <TrApprovalChoice value={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
             )}
             <SupportHoursChoice unlimited={terms.supportHoursUnlimited} disabled={!isAdmin} onChange={(u) => setTerms({ ...terms, supportHoursUnlimited: u })} />
             <div className="grid grid-cols-2 gap-2">

@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  AlignLeft, ArrowDown, ArrowUp, AtSign, Calendar, ChevronDown, ChevronRight, CircleDot, Clock, ListTree, Pencil, Plus, Timer, Trash2,
+  AlignLeft, ArrowDown, ArrowUp, AtSign, Calendar, ChevronDown, ChevronRight, CircleDot, Clock, ListTree, Pencil, Plus, Timer, Trash2, Truck, Info,
   type LucideIcon,
 } from 'lucide-react';
 import api from '../../../lib/api';
@@ -19,6 +19,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { dateVal, type ChangeRequest } from '../changeRequestMeta';
 import ReopenReasonDialog, { TimeAndReopens, type ReopenEntry } from './ReopenReasonDialog';
+import { Checkbox } from '@/components/ui/checkbox';
+import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
+import TaskTransports, { TaskTransportsDialog } from '../../transports/TaskTransports';
+import { trPill, trSummary } from '../../transports/transportMeta';
 
 interface CrTask {
   id: string;
@@ -36,6 +40,10 @@ interface CrTask {
   timeLogs?: TimeLog[];
   /** Each time it was taken back out of Completed, and why. */
   reopens?: ReopenEntry[];
+  /** SAP S/4HANA: the task needs Transport Requests (TR Review). */
+  trRequired?: boolean;
+  /** Each of its TRs' statuses — the TR column. */
+  transportStatuses?: string[];
 }
 interface TimeLog { id: string; hours: number; note?: string | null; userName?: string | null; createdAt: string }
 type StaffUser = { id: string; username: string; name?: string | null; isActive?: boolean };
@@ -85,7 +93,7 @@ function wbsRows(tasks: CrTask[]): Row[] {
 }
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
-const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN', parentTaskId: '', logHours: '', reopenNote: '' };
+const blank = { title: '', description: '', assigneeUserId: '', dueDate: '', status: 'OPEN', parentTaskId: '', logHours: '', reopenNote: '', trRequired: false };
 /** Leaving Completed for Open / In progress is a reopen. */
 const isReopen = (from?: string, to?: string) => from === 'DONE' && (to === 'OPEN' || to === 'IN_PROGRESS');
 
@@ -113,6 +121,10 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
   const [editing, setEditing] = useState<CrTask | 'new' | null>(null);
   const [form, setForm] = useState(blank);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  // SAP S/4HANA (client request — TR Review): tasks can be marked TR required;
+  // the TR cell opens the task's Transport Requests.
+  const usesTransports = hasDeploymentModel(cr.productName);
+  const [trFor, setTrFor] = useState<{ task: CrTask; wbs: string } | null>(null);
   const key = ['cr-tasks', cr.id];
 
   const isAdmin = !!user?.roles.includes('Admin');
@@ -160,12 +172,18 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
         assigneeUserId: form.assigneeUserId || null,
         dueDate: form.dueDate || null,
       };
-      if (editing === 'new') return api.post(`/api/change-requests/${cr.id}/tasks`, { ...payload, parentTaskId: form.parentTaskId || null });
+      if (editing === 'new') {
+        return api.post(`/api/change-requests/${cr.id}/tasks`, {
+          ...payload, parentTaskId: form.parentTaskId || null, ...(usesTransports && form.trRequired && { trRequired: true }),
+        });
+      }
       // A parent's status is derived — never sent from here.
       const t = editing as CrTask;
       if (rowOf.get(t.id)?.hasChildren) return api.patch(`/api/change-requests/${cr.id}/tasks/${t.id}`, payload);
       // A Completed task keeps its assignee (client request) — not sent while it stays Completed.
-      const body: Record<string, unknown> = { ...payload, status: form.status };
+      const body: Record<string, unknown> = {
+        ...payload, status: form.status, ...(usesTransports && form.trRequired !== !!t.trRequired && { trRequired: form.trRequired }),
+      };
       if (form.status === 'DONE') delete body.assigneeUserId;
       if (form.status === 'DONE' && t.status !== 'DONE' && Number(form.logHours) > 0) body.logHours = Number(form.logHours);
       if (isReopen(t.status, form.status)) body.reopenNote = form.reopenNote.trim();
@@ -202,6 +220,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
     setForm(t === 'new' ? { ...blank, parentTaskId } : {
       title: t.title, description: t.description ?? '', assigneeUserId: t.assigneeUserId ?? '',
       dueDate: dateVal(t.dueDate), status: t.status, parentTaskId: t.parentTaskId ?? '', logHours: '', reopenNote: '',
+      trRequired: !!t.trRequired,
     });
     setEditing(t);
   };
@@ -215,6 +234,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
   const stop = { onClick: (e: SyntheticEvent) => e.stopPropagation(), onKeyDown: (e: SyntheticEvent) => e.stopPropagation() };
   // The Actions column only when there are actions to put in it (none on a closed CR or for an assignee).
   const showActions = manager && !readOnly;
+  const cols = (showActions ? 8 : 7) + (usesTransports ? 1 : 0);
   const mayMove = (r: Row) => !readOnly && !r.hasChildren && (manager || r.task.assigneeUserId === user?.id);
   const editingRow = editing && editing !== 'new' ? rowOf.get(editing.id) : undefined;
   const parentRow = form.parentTaskId ? rowOf.get(form.parentTaskId) : undefined;
@@ -244,6 +264,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
               <TableHead className="border-r"><HeadLabel icon={Calendar}>Due</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={Clock}>Time spent</HeadLabel></TableHead>
+              {usesTransports && <TableHead className="border-r"><HeadLabel icon={Truck}>TR</HeadLabel></TableHead>}
               <TableHead className={`w-px ${showActions ? 'border-r' : ''}`}><HeadLabel icon={Timer}>Log time</HeadLabel></TableHead>
               {showActions && <TableHead className="w-px" />}
             </TableRow>
@@ -251,7 +272,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
           <TableBody>
             {rows.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={showActions ? 8 : 7} className="text-center text-muted-foreground">No tasks yet.</TableCell>
+                <TableCell colSpan={cols} className="text-center text-muted-foreground">No tasks yet.</TableCell>
               </TableRow>
             ) : visible.map((r) => {
               const t = r.task;
@@ -321,6 +342,21 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
                 <TableCell className={`border-r whitespace-nowrap tabular-nums ${t.timeSpent ? 'font-semibold' : 'text-muted-foreground'}`}>
                   {t.timeSpent ? `${t.timeSpent} h` : '—'}
                 </TableCell>
+                {usesTransports && (
+                  <TableCell className="border-r whitespace-nowrap" {...stop}>
+                    {(() => {
+                      // TRs go on leaf tasks, like time.
+                      const s = r.hasChildren ? null : trSummary(t.trRequired, t.transportStatuses, t.status);
+                      if (!s) return <span className="text-muted-foreground">—</span>;
+                      return (
+                        <button type="button" title={s.title} onClick={() => setTrFor({ task: t, wbs: r.wbs })}
+                          className={s.pending ? `rounded px-1.5 py-0.5 text-xs font-bold uppercase ${trPill('PENDING')}` : 'flex items-center gap-1 text-xs text-foreground hover:underline'}>
+                          {!s.pending && <Truck className="size-3.5 text-muted-foreground" />}{s.text}
+                        </button>
+                      );
+                    })()}
+                  </TableCell>
+                )}
                 <TableCell className={`w-px whitespace-nowrap ${showActions ? 'border-r' : ''}`} {...stop}>
                   {!r.hasChildren && (
                     <Button size="icon" variant="ghost" className="size-8 disabled:opacity-40"
@@ -350,7 +386,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
             {/* Add task for whoever adds them; the note only for someone who can't —
                 nothing on a closed CR, where nobody adds anything. */}
             {(showActions || !manager) && <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={showActions ? 8 : 7} className="p-0">
+              <TableCell colSpan={cols} className="p-0">
                 {showActions ? (
                   <button type="button" onClick={() => open('new')}
                     className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted/40 hover:text-foreground">
@@ -366,7 +402,8 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
       </div>
 
       <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent>
+        {/* Wide enough for the task's TR table, so nothing scrolls sideways. */}
+        <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>
               {editing === 'new'
@@ -429,6 +466,29 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
             {editing !== 'new' && form.status === 'DONE' && (
               <p className="text-xs text-muted-foreground">A Completed task keeps its assignee — set it back to In progress to reassign it.</p>
             )}
+            {/* SAP S/4HANA (client request — TR Review). TRs go on leaf tasks; the TR cell holds them. */}
+            {usesTransports && !(editing !== 'new' && editingRow?.hasChildren) && (
+              <label className="flex w-fit cursor-pointer items-start gap-2 text-sm font-medium">
+                <Checkbox className="mt-0.5 border-muted-foreground" checked={form.trRequired}
+                  // A finished task takes no TRs — move it back to work first (untick still allowed).
+                  disabled={!form.trRequired && editing !== 'new' && (form.status === 'DONE' || form.status === 'CANCELLED')}
+                  onCheckedChange={(v) => setForm((f) => ({ ...f, trRequired: v === true }))} />
+                <span className="flex items-center gap-1">
+                  TR required
+                  <span className="inline-flex cursor-help text-muted-foreground"
+                    title="Tick when this task changes the SAP system. Completed waits until its TRs are Released; the Release stage, until they are Imported to PRD. A completed or cancelled task can't be ticked — move it back to In progress first.">
+                    <Info className="size-3.5" />
+                  </span>
+                </span>
+              </label>
+            )}
+            {/* Ticked: its TRs straight away (adding one saves the tick). A new task gets them once added. */}
+            {usesTransports && form.trRequired && editing && editing !== 'new' && !editingRow?.hasChildren && (
+              <TaskTransports kind="CR_TASK" taskId={editing.id} ticked />
+            )}
+            {usesTransports && form.trRequired && editing === 'new' && (
+              <p className="text-xs text-muted-foreground">Add the task, then add its TRs from the TR column.</p>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
@@ -456,6 +516,7 @@ export default function CrTasksPanel({ cr, readOnly = false, schedule }: {
           save={(b) => api.post(`/api/change-requests/${cr.id}/tasks/${timeFor.id}/time`, b)}
           onSaved={() => { invalidate(); toast.success('Time logged'); }} onError={err} />
       )}
+      {trFor && <TaskTransportsDialog kind="CR_TASK" taskId={trFor.task.id} title={`${trFor.wbs} ${trFor.task.title}`} onClose={() => setTrFor(null)} />}
       {ConfirmDialog}
     </div>
   );

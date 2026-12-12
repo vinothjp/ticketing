@@ -21,6 +21,8 @@ export class CreateTaskDto {
   @IsOptional() @IsString() techAssistanceId?: string;
   // The "Not completed" task this one takes over from.
   @IsOptional() @IsString() followsTaskId?: string;
+  // SAP S/4HANA only: the task needs Transport Requests (the TR Review screen).
+  @IsOptional() @IsBoolean() trRequired?: boolean;
 }
 
 export class UpdateTaskDto {
@@ -33,6 +35,8 @@ export class UpdateTaskDto {
   @IsOptional() @IsIn(TASK_STATUSES as unknown as string[]) status?: string;
   @IsOptional() @IsDateString() dueDate?: string;
   @IsOptional() @IsInt() sortOrder?: number;
+  // SAP S/4HANA only: the task needs Transport Requests (the TR Review screen).
+  @IsOptional() @IsBoolean() trRequired?: boolean;
   // `estimatedHours` is deliberately absent: the estimate is what the task was
   // raised against, so it is typed once on create and read-only thereafter — a
   // figure that could be edited afterwards is not an estimate. The global

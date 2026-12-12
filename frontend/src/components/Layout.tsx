@@ -42,6 +42,7 @@ import {
   DatabaseBackup,
   Eraser,
   Network,
+  Truck,
 } from 'lucide-react';
 import WorkTabs from './WorkTabs';
 import { useWorkTabs } from './useWorkTabs';
@@ -120,6 +121,8 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/knowledge-base', label: 'Knowledge Base', icon: BookOpen },
       { to: '/projects', label: 'Projects', icon: FolderKanban },
       { to: '/change-requests', label: 'Change Request', icon: GitPullRequestArrow },
+      // Transport Requests on SAP S/4HANA ticket and implementation tasks (client request) — staff only.
+      { to: '/transport-review', label: 'TR Review', icon: Truck },
       { to: '/timesheet', label: 'Timesheet', icon: Clock3 },
       // Every internal staff member checks in and out here (client request); customers never get it.
       { to: '/attendance', label: 'Attendance / Field Visit', icon: MapPinCheckInside },
@@ -329,6 +332,12 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
     queryFn: async () => (await api.get('/api/customer-companies/product-requests/access')).data,
     enabled: !!user && !isSuperAdmin && !isAdmin && !isCustomer,
   });
+  // A Customer admin whose S/4HANA product approves TRs gets the customer's TR Review.
+  const { data: trAccess } = useQuery<{ allowed: boolean }>({
+    queryKey: ['my-transports-access'],
+    queryFn: async () => (await api.get('/api/my-transports/access')).data,
+    enabled: !!user && isCustomerAdmin && !isAdmin,
+  });
   // Anyone with people reporting to them gets the My Team screen.
   const { data: teamAccess } = useQuery<{ hasTeam: boolean }>({
     queryKey: ['team-access', user?.id],
@@ -362,6 +371,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
               if (isCustomerAdmin) {
                 items.push({ to: '/my-products', label: 'Products', icon: Boxes });
                 items.push({ to: '/my-change-requests', label: 'Change Request', icon: GitPullRequestArrow });
+                if (trAccess?.allowed) items.push({ to: '/my-transports', label: 'TR Review', icon: Truck });
                 items.push({ to: '/my-team', label: 'Team', icon: Users });
               }
               return { ...group, items };

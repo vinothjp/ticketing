@@ -16,6 +16,8 @@ import {
 } from './taskMeta';
 import type { Task, UserOption } from './TasksTab';
 import TaskComments from './TaskComments';
+import TaskTransports from '../../transports/TaskTransports';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
 import { staffLabel } from '@/lib/staffLabel';
 import { optionListQuery } from '@/lib/optionLists';
@@ -73,6 +75,7 @@ export default function TicketTaskDialog({
   canEditDescription,
   canEditResolution = () => false,
   rightsFor,
+  usesTransports = false,
   pendingStatus,
   onPendingHandled,
   onClose,
@@ -96,6 +99,8 @@ export default function TicketTaskDialog({
   canEditResolution?: (task: Task) => boolean;
   /** Which status moves the viewer may make on this task. */
   rightsFor: (task: Task) => { track: boolean; head: boolean; reopen: boolean; complete?: boolean; technical?: boolean; timeOptional?: boolean };
+  /** The ticket's product is SAP S/4HANA — the TR required tick and the task's TRs show. */
+  usesTransports?: boolean;
   /** A move picked in the grid, queued for the panel below rather than written there. */
   pendingStatus?: string | null;
   /** Clears that queued move once it has been confirmed or dropped. */
@@ -128,9 +133,11 @@ export default function TicketTaskDialog({
   // '' for the assignee means Unassigned.
   const [assigneeDraft, setAssigneeDraft] = useState<string | null>(null);
   const [dueDraft, setDueDraft] = useState<string | null>(null);
+  // The TR required tick (SAP S/4HANA); null = untouched.
+  const [trDraft, setTrDraft] = useState<boolean | null>(null);
   // Another task opened in the same dialog starts clean.
   const [draftFor, setDraftFor] = useState(taskId);
-  if (draftFor !== taskId) { setDraftFor(taskId); setAssigneeDraft(null); setDueDraft(null); }
+  if (draftFor !== taskId) { setDraftFor(taskId); setAssigneeDraft(null); setDueDraft(null); setTrDraft(null); }
 
   const { data: task } = useQuery<TaskDetail>({
     queryKey: ['ticket-task', taskId],
@@ -202,6 +209,7 @@ export default function TicketTaskDialog({
   const assigneeNow = assigneeDraft ?? task?.assigneeUserId ?? '';
   const dueNow = dueDraft ?? toDateInput(task?.dueDate);
   const asksForAssignee = pending === 'IN_PROGRESS' && !assigneeNow;
+  const trNow = trDraft ?? !!task?.trRequired;
   // The fields that differ from what is stored — what Save sends.
   const fieldChanges = (): Record<string, unknown> => {
     if (!task) return {};
@@ -211,6 +219,7 @@ export default function TicketTaskDialog({
     if (resolution.trim() !== (task.resolutionNotes ?? '').trim()) c.resolutionNotes = resolution.trim();
     if (assigneeNow !== (task.assigneeUserId ?? '')) c.assigneeUserId = assigneeNow;
     if (dueNow !== toDateInput(task.dueDate)) c.dueDate = dueNow || null;
+    if (usesTransports && trNow !== !!task.trRequired) c.trRequired = trNow;
     return c;
   };
   const dirty = !!pending || Object.keys(fieldChanges()).length > 0;
@@ -296,6 +305,7 @@ export default function TicketTaskDialog({
     dropPending();
     setAssigneeDraft(null);
     setDueDraft(null);
+    setTrDraft(null);
     setTitle(task?.title ?? '');
     setDescription(task?.description ?? '');
     setResolution(task?.resolutionNotes ?? '');
@@ -621,6 +631,27 @@ export default function TicketTaskDialog({
                 rounds={task.rounds.filter((r) => r.reopened || r.settled)}
                 total={task.rounds.reduce((sum, r) => sum + r.hours, 0)}
               />
+            )}
+
+            {/* SAP S/4HANA (client request — TR Review): whether the task needs
+                Transport Requests (part of the draft, saved with Save), and its TRs. */}
+            {usesTransports && (
+              <div className="space-y-2 border-t pt-4">
+                <label className="flex items-center gap-1 text-sm font-medium">
+                  Transport Requests
+                  <Hint text="Tick TR required when this task changes the SAP system. Completed waits until its TRs are Imported to PRD." />
+                </label>
+                <label className={`flex w-fit items-start gap-2 text-sm ${editable ? 'cursor-pointer' : 'cursor-not-allowed text-muted-foreground'}`}>
+                  <Checkbox className="mt-0.5 border-muted-foreground" checked={trNow}
+                    // A finished task takes no TRs — reopen it first (untick still allowed).
+                    disabled={!editable || (!trNow && ['DONE', 'CANCELLED', 'NOT_COMPLETED'].includes(pending ?? task.status))}
+                    onCheckedChange={(v) => setTrDraft(v === true)} />
+                  <span>
+                    TR required
+                  </span>
+                </label>
+                {(trNow || task.trRequired) && <TaskTransports kind="TICKET_TASK" taskId={task.id} ticked={trNow} />}
+              </div>
             )}
 
             {/* The task's own thread, on the screen the task is worked from. Reads

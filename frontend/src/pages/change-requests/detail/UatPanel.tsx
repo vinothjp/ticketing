@@ -6,6 +6,7 @@ import {
   Pencil, Play, Plus, Timer, Trash2, User, UserCog, type LucideIcon,
 } from 'lucide-react';
 import api from '../../../lib/api';
+import { useAuth } from '../../../context/AuthContext';
 import { useDateFormat } from '@/lib/dateFormat';
 import { useConfirm } from '@/hooks/useConfirm';
 import { Button } from '@/components/ui/button';
@@ -202,7 +203,7 @@ export default function UatPanel({
                     </TableCell>
                   )}
                   {mode === 'uat' && <TableCell className="border-r">{clip(s.clientRemarks)}</TableCell>}
-                  <TableCell className="border-r">{clip(s.ownership)}</TableCell>
+                  <TableCell className="border-r">{clip(ownerLabel(s.ownership))}</TableCell>
                   <TableCell className={rowActions ? 'border-r' : ''}>{clip(s.consultantRemarks)}</TableCell>
                   {rowActions && <TableCell className="w-px whitespace-nowrap" {...stop}>
                     {(providerEdit || customerMark) && (
@@ -426,6 +427,9 @@ export default function UatPanel({
 const clip2 = (v?: string | null) => (v?.trim()
   ? <span className="line-clamp-2 block max-w-80 whitespace-normal" title={v}>{v}</span>
   : <span className="text-muted-foreground">—</span>);
+/** A scenario's owner (client request): Admin or the functional agent; older rows hold free text. */
+const OWNERS: Record<string, string> = { ADMIN: 'Admin', AGENT: 'Functional agent' };
+const ownerLabel = (v?: string | null) => (v ? OWNERS[v] ?? v : null);
 const clip = (v?: string | null) => (v?.trim()
   ? <span className="block max-w-56 truncate" title={v}>{v}</span>
   : <span className="text-muted-foreground">—</span>);
@@ -435,13 +439,16 @@ function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
   save: (body: Record<string, unknown>) => Promise<UatView>; onSaved: (d: UatView) => void; onError: (e: any) => void;
 }) {
   const s = row === 'new' ? undefined : row;
+  const { user } = useAuth();
+  const isAdmin = !!user?.roles.includes('Admin');
   // A scenario the customer has marked keeps its wording (client request):
   // the provider may change only their consultant remarks.
   const fixed = !customer && !!s?.status;
   const [f, setF] = useState({
     scenario: s?.scenario ?? '', startAt: toLocalInput(s?.startAt), endAt: toLocalInput(s?.endAt),
     clientRepresentative: s?.clientRepresentative ?? '', status: s?.status ?? '', clientRemarks: s?.clientRemarks ?? '',
-    ownership: s?.ownership ?? '', consultantRemarks: s?.consultantRemarks ?? '',
+    // A new scenario is owned by whoever adds it (client request).
+    ownership: s ? s.ownership ?? '' : isAdmin ? 'ADMIN' : 'AGENT', consultantRemarks: s?.consultantRemarks ?? '',
   });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   // The provider writes the scenario (client request); the customer gives the verdict.
@@ -451,7 +458,9 @@ function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
       : fixed ? { consultantRemarks: f.consultantRemarks }
       : {
           scenario: f.scenario.trim(), startAt: fromLocalInput(f.startAt), endAt: fromLocalInput(f.endAt),
-          clientRepresentative: f.clientRepresentative, ownership: f.ownership, consultantRemarks: f.consultantRemarks,
+          clientRepresentative: f.clientRepresentative, consultantRemarks: f.consultantRemarks,
+          // Sent only when picked, so an older row's free-text owner is kept.
+          ...(f.ownership !== (s?.ownership ?? '') ? { ownership: f.ownership } : {}),
         }),
     onSuccess: onSaved, onError,
   });
@@ -484,7 +493,15 @@ function ScenarioDialog({ row, customer, onClose, save, onSaved, onError }: {
                 <F label="Start (date and time)"><Input type="datetime-local" value={f.startAt} onChange={(e) => set({ startAt: e.target.value })} /></F>
                 <F label="End (date and time)"><Input type="datetime-local" value={f.endAt} min={f.startAt || undefined} onChange={(e) => set({ endAt: e.target.value })} /></F>
                 <F label="Client representative"><Input value={f.clientRepresentative} onChange={(e) => set({ clientRepresentative: e.target.value })} /></F>
-                <F label="Ownership"><Input value={f.ownership} onChange={(e) => set({ ownership: e.target.value })} /></F>
+                {/* Admin or the functional agent; the functional agent can't hand it to Admin (client request). */}
+                <F label="Ownership">
+                  <select value={f.ownership} onChange={(e) => set({ ownership: e.target.value })} className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
+                    {f.ownership && !OWNERS[f.ownership] && <option value={f.ownership}>{f.ownership}</option>}
+                    {!f.ownership && <option value="">Not set</option>}
+                    <option value="ADMIN" disabled={!isAdmin}>Admin{!isAdmin ? ' (an Admin sets this)' : ''}</option>
+                    <option value="AGENT">Functional agent</option>
+                  </select>
+                </F>
               </div>
               </fieldset>
               <F label="Consultant remarks"><Textarea rows={2} value={f.consultantRemarks} onChange={(e) => set({ consultantRemarks: e.target.value })} /></F>

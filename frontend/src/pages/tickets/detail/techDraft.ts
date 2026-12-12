@@ -10,6 +10,8 @@ export interface NewTechTask {
   description: string;
   estimate: string;
   dueDate: string;
+  /** SAP S/4HANA: the task needs Transport Requests (TR Review). */
+  trRequired?: boolean;
 }
 
 /**
@@ -101,6 +103,7 @@ const postTask = (ticketId: string, techAssistanceId: string, t: NewTechTask) =>
     estimatedHours: t.estimate.trim() ? Number(t.estimate) : undefined,
     dueDate: t.dueDate || undefined,
     techAssistanceId,
+    trRequired: t.trRequired || undefined,
   });
 
 /**

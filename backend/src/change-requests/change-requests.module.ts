@@ -17,6 +17,6 @@ import { CrUatService } from './cr-uat.service';
   controllers: [ChangeRequestsController, MyChangeRequestsController],
   providers: [ChangeRequestsService, CrOptionsService, CrAttachmentsService, CrNotifyService, CrFlowService, CrUatService],
   // The unified Option List registry reuses the CR option store's seeding.
-  exports: [CrOptionsService],
+  exports: [CrOptionsService, ChangeRequestsService],
 })
 export class ChangeRequestsModule {}

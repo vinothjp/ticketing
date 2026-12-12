@@ -33,6 +33,7 @@ import ConversationTab from './detail/ConversationTab';
 import { ClientVisitsPanel } from '../client-visits/ClientVisitsPanel';
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
+import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
 
 interface TicketDetail {
   id: string;
@@ -1154,7 +1155,7 @@ export default function TicketDetailPage() {
                     )}
                     {/* Beside Module: clicking it opens the categories in a dialog. */}
                     {isStaff && !ticket.teamViewer && tech && (
-                      <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} />
+                      <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} usesTransports={hasDeploymentModel(ticket.productName)} />
                     )}
 
                     {/* The values captured for the template's own fields, on a row of their own.
@@ -1321,6 +1322,7 @@ export default function TicketDetailPage() {
                 settled={!slaClockRunning}
                 viewOnly={ticket.teamViewer}
                 timeOptional={!!ticket.chargeByEstimate}
+                usesTransports={hasDeploymentModel(ticket.productName)}
               />
             </TabsContent>
             <TabsContent value="approvals">

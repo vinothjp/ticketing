@@ -26,6 +26,9 @@ import {
   isFunctionalOwner, leadsTicketCategory,
 } from '../tickets/tech-assistance';
 import { technicalLeadFor } from '../tickets/technical-lead';
+import {
+  assertNoLiveTransports, assertTicketTaskTransportsDone, assertTrRequiredChange,
+} from '../transports/transport-rules';
 
 /** A task's grid id, `T-001` — as `taskCode()` renders it on the frontend. */
 const taskCode = (n: number | null | undefined) => `T-${String(n ?? 0).padStart(3, '0')}`;
@@ -396,15 +399,17 @@ export class TasksService {
       this.prisma.ticketTask.findMany({
         where: { ticketId, ...scope },
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-        include: { _count: { select: { comments: true } } },
+        include: { _count: { select: { comments: true } }, transports: { select: { status: true } } },
       }),
       this.bookedHours(ticketId),
     ]);
     // Names resolved live (full name, else username): the stored assigneeName
     // was a username on rows written before.
     const names = await this.fullNames(tasks.flatMap((t) => [t.assigneeUserId, t.acknowledgedById]));
-    return tasks.map(({ _count, ...t }) => ({
+    return tasks.map(({ _count, transports, ...t }) => ({
       ...t,
+      // The TR column: each TR's status (the TR Review screen holds the rest).
+      transportStatuses: transports.map((x) => x.status),
       assigneeName: (t.assigneeUserId && names.get(t.assigneeUserId)) || t.assigneeName,
       acknowledgedByName: t.acknowledgedById ? names.get(t.acknowledgedById) ?? null : null,
       hoursSpent: round4(booked.get(t.id) ?? 0),
@@ -540,6 +545,7 @@ export class TasksService {
       if (!lead) throw new BadRequestException(reason ?? 'Assign a technical lead first');
       assigneeUserId ??= lead.id;
     }
+    if (dto.trRequired) await assertTrRequiredChange(this.prisma, 'TICKET_TASK', { parentId: ticketId, required: true });
     const last = await this.prisma.ticketTask.aggregate({
       where: { ticketId },
       _max: { sortOrder: true, taskNumber: true },
@@ -557,6 +563,7 @@ export class TasksService {
         assigneeName: await this.assigneeName(assigneeUserId),
         dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
         estimatedHours: dto.estimatedHours ?? null,
+        trRequired: !!dto.trRequired,
         sortOrder: (last._max.sortOrder ?? -1) + 1,
         createdBy: actorId,
       },
@@ -725,9 +732,20 @@ export class TasksService {
       if (!outcomeNote) throw new BadRequestException(`Say why "${existing.title}" is being cancelled`);
     }
     // Editing the task itself, as opposed to moving its status.
-    if (dto.title !== undefined || dto.assigneeUserId !== undefined || dto.dueDate !== undefined) {
+    const trRequiredChanges = dto.trRequired !== undefined && dto.trRequired !== existing.trRequired;
+    if (dto.title !== undefined || dto.assigneeUserId !== undefined || dto.dueDate !== undefined || trRequiredChanges) {
       await this.assertMayEdit(ticketId, existing, viewer);
     }
+    // A finished task takes no TRs, so ticking it would leave it "TR pending" for
+    // good — reopen it first (a move out of finished in this same save counts).
+    if (trRequiredChanges && dto.trRequired && ['DONE', 'CANCELLED', 'NOT_COMPLETED'].includes(movingTo ?? existing.status)) {
+      throw new BadRequestException(`"${existing.title}" is finished — reopen it to mark it TR required`);
+    }
+    if (trRequiredChanges) {
+      await assertTrRequiredChange(this.prisma, 'TICKET_TASK', { parentId: ticketId, taskId, required: !!dto.trRequired });
+    }
+    // A task can't be cancelled out from under a TR still on its way (TR Review).
+    if (cancelling) await assertNoLiveTransports(this.prisma, 'TICKET_TASK', taskId, 'cancelling the task');
 
     // Work in progress is somebody's work. A task may be *raised* unassigned —
     // often it is, before anyone has picked it up — but it cannot be started
@@ -744,6 +762,13 @@ export class TasksService {
           `Assign "${existing.title}" to someone before starting it`,
         );
       }
+    }
+
+    // TR required (SAP S/4HANA): Completed waits until its TRs are Imported to
+    // PRD — the change is live. Checked before the hours below are booked, so a
+    // refused completion charges nothing. Read with the tick as this save leaves it.
+    if (movingTo === COMPLETED_TASK_STATUS && (dto.trRequired ?? existing.trRequired)) {
+      await assertTicketTaskTransportsDone(this.prisma, taskId, existing.title);
     }
 
     // The hours typed on the edit screen's completion prompt, booked as a worklog —
@@ -797,6 +822,7 @@ export class TasksService {
         }),
         ...(dueChanges && { dueDate: dto.dueDate ? new Date(dto.dueDate) : null }),
         ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
+        ...(trRequiredChanges && { trRequired: !!dto.trRequired }),
         ...(movingTo && {
           status: movingTo,
           completedAt: movingTo === 'DONE' ? new Date() : null,
@@ -1094,6 +1120,8 @@ export class TasksService {
     // them by. The task's own `hoursSpent` is audit only and charges nothing, so
     // there is no second reversal to make — its status events and comments go by
     // cascade.
+    // A TR on its way to production keeps its task (TR Review): cancel it first.
+    await assertNoLiveTransports(this.prisma, 'TICKET_TASK', taskId, 'deleting the task');
     const removed = await this.tickets.dropWorklogsForTask(ticketId, taskId, clientId, viewer);
     await this.prisma.ticketTask.delete({ where: { id: taskId } });
     // Ticking a category is raising its task (client request), so deleting the

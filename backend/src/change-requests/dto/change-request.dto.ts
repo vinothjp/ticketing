@@ -310,6 +310,8 @@ export class CreateCrTaskDto {
   @IsOptional() @IsString() description?: string;
   @IsOptional() @IsString() assigneeUserId?: string | null;
   @IsOptional() @IsDateString() dueDate?: string | null;
+  /** SAP S/4HANA only: the task needs Transport Requests (the TR Review screen). */
+  @IsOptional() @IsBoolean() trRequired?: boolean;
 }
 
 export class CustomerReviewDto {
@@ -371,4 +373,6 @@ export class UpdateCrTaskDto {
   @IsOptional() @IsString() logNote?: string;
   /** Why a Completed task goes back to work — required for that move (client request). */
   @IsOptional() @IsString() reopenNote?: string;
+  /** SAP S/4HANA only: the task needs Transport Requests (the TR Review screen). */
+  @IsOptional() @IsBoolean() trRequired?: boolean;
 }

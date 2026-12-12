@@ -12,6 +12,7 @@ import { assertCrWithinContract } from './cr-limits';
 import { crAgentCandidates, crProductsFor, resolveCrProduct } from './cr-product';
 import { changedCustomerFields, CUSTOMER_SELECT, logCrActivity } from './cr-activity';
 import { dueOutsideWindow, windowText } from './cr-task-window';
+import { assertCrTransportsInPrd } from '../transports/transport-rules';
 
 type Actor = { id: string; username?: string; roles?: string[] };
 type CustomerActor = { id: string; clientId: string; customerCompanyId: string };
@@ -820,6 +821,8 @@ export class ChangeRequestsService {
     if (cr.stage === 'Release' && !cr.deploymentDate) {
       throw new BadRequestException('Enter the deployment date to complete the Release');
     }
+    // SAP S/4HANA: the change is released once its Transport Requests are live (TR Review).
+    if (cr.stage === 'Release') await assertCrTransportsInPrd(this.prisma, id);
     const updated = await this.prisma.changeRequest.update({
       where: { id }, data: { stage: targetStage, updatedBy: actor.id },
     });

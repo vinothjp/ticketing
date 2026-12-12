@@ -11,6 +11,9 @@ import type {
   CustomerUatDefectDto, CustomerUatScenarioDto, ProviderUatDefectDto, ProviderUatScenarioDto, UatTimeDto,
 } from './dto/change-request.dto';
 
+/** Who owns a UAT scenario (client request): Admin or the CR's functional agent. */
+const SCENARIO_OWNERS = ['ADMIN', 'AGENT'] as const;
+
 type Actor = { id: string; username?: string; roles?: string[] };
 type CustomerActor = { id: string; clientId: string; customerCompanyId: string };
 type CrState = { id: string; clientId: string; stage: string | null; billing: string | null; uatStartedAt: Date | null; uatClosedAt: Date | null; functionalAgentUserId: string | null };
@@ -304,12 +307,27 @@ export class CrUatService {
    * remarks still change) and can't be deleted, so a verdict always matches
    * what was tested.
    */
+  /**
+   * A scenario's ownership is Admin or the functional agent (client request):
+   * it starts as whoever added it, and the functional agent may never hand one
+   * to Admin. Older rows hold free text, which stays until someone changes it.
+   */
+  private assertOwnership(value: string, actor: Actor) {
+    if (!(SCENARIO_OWNERS as readonly string[]).includes(value)) throw new BadRequestException('Ownership is Admin or the functional agent');
+    if (value === 'ADMIN' && !this.crs.isAdmin(actor)) {
+      throw new ForbiddenException("The functional agent can't hand a scenario to Admin");
+    }
+  }
+
   async addScenarioAsProvider(crId: string, dto: ProviderUatScenarioDto, clientId: string, actor: Actor) {
     const cr = await this.providerCr(crId, clientId);
     if (!this.handles(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can add scenarios');
     this.assertEditable(cr);
     if (!dto.scenario?.trim()) throw new BadRequestException('Name the scenario');
-    const data = this.scenarioData(dto);
+    // Owned by whoever adds it unless they pick otherwise.
+    const ownership = dto.ownership || (this.crs.isAdmin(actor) ? 'ADMIN' : 'AGENT');
+    this.assertOwnership(ownership, actor);
+    const data = this.scenarioData({ ...dto, ownership });
     const consultantRemarks = dto.consultantRemarks?.trim() || null;
     await this.prisma.$transaction(async (tx) => {
       const last = await tx.changeRequestUatScenario.aggregate({ where: { changeRequestId: crId }, _max: { seq: true } });
@@ -330,6 +348,9 @@ export class CrUatService {
     const row = await this.prisma.changeRequestUatScenario.findFirst({ where: { id: scenarioId, changeRequestId: crId } });
     if (!row) throw new NotFoundException('Scenario not found');
     const { consultantRemarks, ...fields } = dto;
+    if (fields.ownership !== undefined && (fields.ownership || null) !== row.ownership) {
+      this.assertOwnership(fields.ownership ?? '', actor);
+    }
     if (row.status && this.rewords(row, fields)) {
       throw new BadRequestException(`The customer has marked scenario ${row.seq} ${row.status === 'PASS' ? 'Pass' : 'Fail'} — only consultant remarks can change now`);
     }

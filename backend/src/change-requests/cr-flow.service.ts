@@ -8,6 +8,9 @@ import { assertCoversChildren, assertDueInWindow, assertWithinParent } from './c
 import { crAgentCandidates, crTaskAssignees } from './cr-product';
 import { CAB_STAGE, type ApprovalKind } from './change-stage';
 import type { CreateCrTaskDto, UpdateCrTaskDto } from './dto/change-request.dto';
+import {
+  assertCrTaskTransportsReleased, assertNoLiveTransports, assertTrRequiredChange,
+} from '../transports/transport-rules';
 
 type Actor = { id: string; username?: string; roles?: string[] };
 type CustomerActor = { id: string; clientId: string; customerCompanyId: string };
@@ -521,7 +524,7 @@ export class CrFlowService {
   async listTasks(id: string) {
     const rows = await this.prisma.changeRequestTask.findMany({
       where: { changeRequestId: id }, orderBy: [{ sortOrder: 'asc' }, { taskNumber: 'asc' }],
-      include: { timeLogs: { orderBy: { createdAt: 'asc' } } },
+      include: { timeLogs: { orderBy: { createdAt: 'asc' } }, transports: { select: { status: true } } },
     });
     const own = new Map(rows.map((t) => [t.id, t.timeLogs.reduce((n, l) => n + Number(l.hours), 0)]));
     const kids = new Map<string, string[]>();
@@ -533,8 +536,10 @@ export class CrFlowService {
     };
     const round = (n: number) => Math.round(n * 100) / 100;
     const reopens = await reopensBy(this.prisma, id, TASK_REOPENED, 'taskId');
-    return this.withNames(rows.map(({ timeLogs, ...t }) => ({
+    return this.withNames(rows.map(({ timeLogs, transports, ...t }) => ({
       ...t,
+      // The TR column: each TR's status (the TR Review screen holds the rest).
+      transportStatuses: transports.map((x) => x.status),
       timeSpent: round(total(t.id)),
       timeLogs: timeLogs.map((l) => ({ ...l, hours: Number(l.hours) })),
       reopens: reopens.get(t.id) ?? [],
@@ -660,6 +665,12 @@ export class CrFlowService {
       : null;
     if (parentTaskId && !parent) throw new BadRequestException('The parent task is not on this change request');
     assertWithinParent(dto.dueDate ? new Date(dto.dueDate) : null, parent?.dueDate);
+    // TRs go on leaf tasks, like time: a task with TRs can't gain sub-tasks, and a
+    // parent marked TR required hands the tick down to its first sub-task.
+    const parentTr = parent ? await this.prisma.changeRequestTask.findUnique({ where: { id: parent.id }, select: { trRequired: true } }) : null;
+    if (parent && parentTr?.trRequired) await assertNoLiveTransports(this.prisma, 'CR_TASK', parent.id, 'adding sub-tasks to it');
+    const trRequired = !!dto.trRequired || !!parentTr?.trRequired;
+    if (trRequired) await assertTrRequiredChange(this.prisma, 'CR_TASK', { parentId: id, required: true });
     const task = await this.prisma.$transaction(async (tx) => {
       const last = await tx.changeRequestTask.aggregate({ where: { changeRequestId: id }, _max: { taskNumber: true } });
       const lastSibling = await tx.changeRequestTask.aggregate({ where: { changeRequestId: id, parentTaskId }, _max: { sortOrder: true } });
@@ -669,9 +680,13 @@ export class CrFlowService {
           parentTaskId, sortOrder: (lastSibling._max.sortOrder ?? 0) + 1,
           title: dto.title.trim(), description: dto.description?.trim() || null,
           assigneeUserId: assignee, dueDate: dto.dueDate ? new Date(dto.dueDate) : null, createdBy: actor.id,
+          trRequired,
         },
       });
     });
+    if (parent && parentTr?.trRequired) {
+      await this.prisma.changeRequestTask.update({ where: { id: parent.id }, data: { trRequired: false } });
+    }
     // Its parent gains a child: the parent's status is now read off its children.
     await this.syncTaskAncestors(parentTaskId);
     // The email needs the assignee's address — resolve it once here.
@@ -698,7 +713,8 @@ export class CrFlowService {
     const assigneeOnly = !manager && task.assigneeUserId === actor.id;
     if (!manager && !assigneeOnly) throw new ForbiddenException('You cannot change this task');
     // The assignee moves their own task's status; everything else is the functional agent's or an Admin's.
-    if (assigneeOnly && (dto.title !== undefined || dto.description !== undefined || dto.assigneeUserId !== undefined || dto.dueDate !== undefined)) {
+    const trRequiredChanges = dto.trRequired !== undefined && dto.trRequired !== task.trRequired;
+    if (assigneeOnly && (dto.title !== undefined || dto.description !== undefined || dto.assigneeUserId !== undefined || dto.dueDate !== undefined || trRequiredChanges)) {
       throw new ForbiddenException('You can only change the status of a task assigned to you');
     }
     if (assigneeOnly && dto.status === 'CANCELLED') {
@@ -723,6 +739,19 @@ export class CrFlowService {
     if (completing && !bookNow && !(await this.prisma.changeRequestTaskTime.count({ where: { taskId } }))) {
       throw new BadRequestException('Log the time the task took to mark it Completed');
     }
+    // TR required (SAP S/4HANA): the tick, Completed waiting for its TRs to be
+    // Released, and no cancelling while a TR is still on its way (TR Review).
+    if (trRequiredChanges && dto.trRequired && ['DONE', 'CANCELLED'].includes(dto.status ?? task.status)) {
+      throw new BadRequestException(`"${task.title}" is finished — move it back to In progress to mark it TR required`);
+    }
+    if (trRequiredChanges) {
+      if (await this.prisma.changeRequestTask.count({ where: { parentTaskId: taskId } })) {
+        throw new BadRequestException('A task with sub-tasks carries no TRs — mark its sub-tasks TR required');
+      }
+      await assertTrRequiredChange(this.prisma, 'CR_TASK', { parentId: id, taskId, required: !!dto.trRequired });
+    }
+    if (completing && (dto.trRequired ?? task.trRequired)) await assertCrTaskTransportsReleased(this.prisma, taskId, task.title);
+    if (statusMoves && dto.status === 'CANCELLED') await assertNoLiveTransports(this.prisma, 'CR_TASK', taskId, 'cancelling the task');
     const staysDone = (dto.status ?? task.status) === 'DONE';
     if (dto.assigneeUserId !== undefined && (dto.assigneeUserId || null) !== task.assigneeUserId && staysDone) {
       throw new BadRequestException('This task is Completed — move it back to In progress to reassign it');
@@ -730,6 +759,7 @@ export class CrFlowService {
     const data: Prisma.ChangeRequestTaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title.trim();
     if (dto.description !== undefined) data.description = dto.description?.trim() || null;
+    if (trRequiredChanges) data.trRequired = !!dto.trRequired;
     if (statusMoves) data.status = dto.status;
     if (dto.dueDate !== undefined) {
       data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
@@ -779,6 +809,8 @@ export class CrFlowService {
     if (!this.isAgentOrAdmin(cr, actor)) throw new ForbiddenException('Only the functional agent or an Admin can delete tasks');
     const task = await this.prisma.changeRequestTask.findFirst({ where: { id: taskId, changeRequestId: id }, select: { id: true, parentTaskId: true } });
     if (!task) throw new NotFoundException('Task not found');
+    // A TR on its way to production keeps its task (TR Review): cancel it first.
+    await assertNoLiveTransports(this.prisma, 'CR_TASK', taskId, 'deleting the task');
     // Its sub-tasks move up a level, to where it stood (the WBS rule).
     await this.prisma.$transaction([
       this.prisma.changeRequestTask.updateMany({ where: { parentTaskId: taskId }, data: { parentTaskId: task.parentTaskId } }),

@@ -238,6 +238,26 @@ export const OTHER_EVENTS: Record<string, OtherEventDef> = {
       }),
     },
   },
+  // TR Review (client request): a Transport Request passed QA and waits for the
+  // client's approval before it is imported to production.
+  TR_APPROVAL_REQUESTED: {
+    label: 'Transport Request waiting for customer approval',
+    recipient: { key: 'CUSTOMER_ADMIN', label: "The client's Customer admin" },
+    placeholders: [
+      P('trNumber', 'e.g. S4DK900123'), P('source', 'The ticket or change request, e.g. TCK-000241'),
+      P('taskTitle', 'The task the TR belongs to'), P('description', "The TR's description"),
+    ],
+    defaults: {
+      '': letter({
+        subject: '[TR Approval] - {{trNumber}} · {{source}}',
+        intro: 'A Transport Request has passed testing in the QA system and is ready to move to your production system.\nIt needs your approval before it is imported to production.',
+        tableHeading: 'Transport Request Details',
+        rows: [['TR Number', '{{trNumber}}'], ['Ticket / Change Request', '{{source}}'], ['Task', '{{taskTitle}}'], ['Description', '{{description}}']],
+        outro: 'Please approve or reject it from TR Review in the support portal.',
+        linkLabel: 'Review Transport Requests',
+      }),
+    },
+  },
   COVERAGE_REMINDER_CLIENT: {
     label: 'Coverage reminder to the client',
     recipient: { key: 'CLIENT_CONTACT', label: "The client's contact email" },

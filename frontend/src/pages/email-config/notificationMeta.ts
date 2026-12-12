@@ -41,6 +41,13 @@ export const NOTIFICATION_EVENTS: { value: string; label: string }[] = [
   { value: 'CR_DEFECT_ASSIGNED', label: 'Change request UAT defect assigned' },
   { value: 'CR_REVIEW_SUBMITTED', label: 'Change request review submitted' },
   { value: 'CR_CLOSED', label: 'Change request closed' },
+  // Ticketing Bug Reporting (client request)
+  { value: 'BUG_REPORTED', label: 'Bug reported' },
+  { value: 'BUG_IN_PROGRESS', label: 'Bug in progress' },
+  { value: 'BUG_FIXED', label: 'Bug fixed — reporter asked to close' },
+  { value: 'BUG_CLOSED', label: 'Bug closed' },
+  { value: 'BUG_REOPENED', label: 'Bug reopened' },
+  { value: 'BUG_COMMENTED', label: 'Bug conversation message' },
 ];
 
 export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
@@ -57,6 +64,8 @@ export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
   { value: 'FUNCTIONAL_AGENT', label: 'Functional agent (change request)' },
   { value: 'FSD_AGENT', label: 'FSD approval agent (change request)' },
   { value: 'DEFECT_ASSIGNEE', label: 'Defect assignee (change request)' },
+  { value: 'DEVELOPER', label: 'Developer (bug reports)' },
+  { value: 'BUG_REPORTER', label: 'Bug reporter' },
 ];
 
 /** An address, not a user: it can be emailed but never belled. */
@@ -121,11 +130,22 @@ export const DEFAULT_RULES: NotificationRule[] = [
   row('CR_DEFECT_ASSIGNED', ['DEFECT_ASSIGNEE'], true, true),
   row('CR_REVIEW_SUBMITTED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
   row('CR_CLOSED', ['CLIENT_ADMIN', 'FUNCTIONAL_AGENT'], true, true),
+  row('BUG_REPORTED', ['DEVELOPER'], true, true),
+  row('BUG_REPORTED', ['TENANT_ADMINS'], false, true),
+  row('BUG_IN_PROGRESS', ['BUG_REPORTER'], true, true),
+  row('BUG_FIXED', ['BUG_REPORTER'], true, true),
+  row('BUG_FIXED', ['TENANT_ADMINS'], false, true),
+  row('BUG_CLOSED', ['DEVELOPER'], true, true),
+  row('BUG_CLOSED', ['TENANT_ADMINS'], false, true),
+  row('BUG_REOPENED', ['DEVELOPER'], true, true),
+  row('BUG_REOPENED', ['TENANT_ADMINS'], false, true),
+  row('BUG_COMMENTED', ['DEVELOPER', 'BUG_REPORTER'], false, true),
 ];
 
 /** Which filter an event sits under on the screen. */
-export type EventDomain = 'TICKET' | 'CR';
-export const eventDomain = (event: string): EventDomain => (event.startsWith('CR_') ? 'CR' : 'TICKET');
+export type EventDomain = 'TICKET' | 'CR' | 'BUG';
+export const eventDomain = (event: string): EventDomain =>
+  (event.startsWith('CR_') ? 'CR' : event.startsWith('BUG_') ? 'BUG' : 'TICKET');
 
 export const recipientLabel = (v: string) => NOTIFICATION_RECIPIENTS.find((r) => r.value === v)?.label ?? v;
 

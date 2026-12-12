@@ -79,6 +79,7 @@ interface MyClientDetail {
   technicalLeadS4PrivateId?: string | null;
   technicalLeadS4PublicId?: string | null;
   technicalLeadS4OnPremId?: string | null;
+  developerUserId?: string | null;
   license: License | null; _count: { users: number };
 }
 
@@ -132,6 +133,8 @@ const orgSchema = z.object({
   technicalLeadS4PrivateId: z.string(),
   technicalLeadS4PublicId: z.string(),
   technicalLeadS4OnPremId: z.string(),
+  // Who every bug report goes to ('' = nobody).
+  developerUserId: z.string(),
 }).refine((v) => !v.criticalTicketAlerts || !!v.criticalTicketEmail?.trim(), {
   message: 'Enter the email that critical tickets go to',
   path: ['criticalTicketEmail'],
@@ -184,6 +187,7 @@ export default function OrganizationPage() {
       criticalTicketEmail: '', criticalTicketAlerts: false, helpdeskEmail: '',
       ticketMaxOpenPerAgent: '10', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false,
       technicalLeadB1Id: '', technicalLeadS4PrivateId: '', technicalLeadS4PublicId: '', technicalLeadS4OnPremId: '',
+      developerUserId: '',
     },
   });
 
@@ -210,6 +214,7 @@ export default function OrganizationPage() {
       technicalLeadS4PrivateId: client.technicalLeadS4PrivateId ?? '',
       technicalLeadS4PublicId: client.technicalLeadS4PublicId ?? '',
       technicalLeadS4OnPremId: client.technicalLeadS4OnPremId ?? '',
+      developerUserId: client.developerUserId ?? '',
     });
   }, [client, form]);
 
@@ -243,6 +248,8 @@ export default function OrganizationPage() {
         technicalLeadS4PrivateId: values.technicalLeadS4PrivateId || null,
         technicalLeadS4PublicId: values.technicalLeadS4PublicId || null,
         technicalLeadS4OnPremId: values.technicalLeadS4OnPremId || null,
+        // Empty = nobody receives bug reports.
+        developerUserId: values.developerUserId || null,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['my-client-detail'] });
@@ -442,7 +449,7 @@ export default function OrganizationPage() {
                   name="ticketReopenWindowDays"
                   render={({ field }) => (
                     <FormItem>
-                      <LabelWithHint hint="Days after it is resolved that a ticket can still be reopened. After that, the user raises a new ticket.">Ticket reopen window (days)</LabelWithHint>
+                      <LabelWithHint hint="Days after it is resolved that a ticket can still be reopened. After that, the user raises a new ticket. Bug reports follow it too, counted from the fix.">Ticket reopen window (days)</LabelWithHint>
                       <FormControl>
                         <Input type="number" min={1} max={3650} step={1} {...field} />
                       </FormControl>
@@ -455,7 +462,7 @@ export default function OrganizationPage() {
                   name="ticketAutoCloseDays"
                   render={({ field }) => (
                     <FormItem>
-                      <LabelWithHint hint="Days a resolved client ticket waits for acknowledgement before closing itself. Internal tickets are closed by staff.">Auto-close after (days)</LabelWithHint>
+                      <LabelWithHint hint="Days a resolved client ticket waits for acknowledgement before closing itself. Internal tickets are closed by staff. A fixed bug report the reporter does not close closes itself after this too.">Auto-close after (days)</LabelWithHint>
                       <FormControl>
                         <Input type="number" min={1} max={365} step={1} {...field} />
                       </FormControl>
@@ -468,7 +475,7 @@ export default function OrganizationPage() {
                   name="ticketMaxReopens"
                   render={({ field }) => (
                     <FormItem>
-                      <LabelWithHint hint="How many times one ticket can be reopened. Once used up, the user raises a new ticket.">No. of Reopens allowed</LabelWithHint>
+                      <LabelWithHint hint="How many times one ticket can be reopened. Once used up, the user raises a new ticket. Bug reports follow the same limit.">No. of Reopens allowed</LabelWithHint>
                       <FormControl>
                         <Input type="number" min={0} max={100} step={1} {...field} />
                       </FormControl>
@@ -644,6 +651,28 @@ export default function OrganizationPage() {
                     />
                   ))}
                 </div>
+              </div>
+
+              {/* Ticketing Bug Reporting (client request): every bug report goes to this person. */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField
+                  control={form.control}
+                  name="developerUserId"
+                  render={({ field }) => (
+                    <FormItem>
+                      <LabelWithHint hint="All bugs reported in the ticketing system will go to this person.">Developer</LabelWithHint>
+                      <Combobox
+                        value={field.value || NO_LEAD}
+                        options={leadOptions(field.value)}
+                        placeholder="Type a name…"
+                        emptyText="No staff member matches that"
+                        maxRows={5}
+                        onChange={(v) => field.onChange(v === NO_LEAD ? '' : v)}
+                      />
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
               </div>
 
               {/* Right-aligned, so the eye lands on it after reading down the

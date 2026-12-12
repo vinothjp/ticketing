@@ -105,6 +105,12 @@ model Client {
   technicalLeadS4PrivateId   String?
   technicalLeadS4PublicId    String?
   technicalLeadS4OnPremId    String?
+  // Ticketing Bug Reporting (client request): the developer every bug report
+  // goes to — any active internal staff user (Organization screen), null = none.
+  // In `assertUserDeletable`.
+  developerUserId            String?
+  // BUG-000001 numbering, as ticketSequence / crSequence.
+  bugSequence                Int      @default(0)
   // Technical Assistance Categories (client request): off = tickets, assignment
   // and tasks behave as before.
   techAssistanceEnabled      Boolean @default(false)
@@ -2591,4 +2597,79 @@ model TransportRequestEvent {
   at          DateTime         @default(now())
 
   @@index([transportId])
+}
+
+// Ticketing Bug Reporting (client request): a bug an internal staff member found
+// in this application, sent to the Organization screen's developer. Staff only —
+// never a customer. Statuses OPEN | IN_PROGRESS | FIXED | CLOSED: the developer
+// and Admins move Open / In progress / Fixed; the reporter or an Admin closes a
+// fixed bug or reopens a fixed / closed one with a reason. `bug-reports/bug-status.ts`.
+model BugReport {
+  id              String   @id @default(uuid())
+  clientId        String
+  bugNumber       String
+  subject         String
+  description     String
+  // The screen or page the bug was seen on (free text).
+  screen          String
+  severity        String   // LOW | MEDIUM | HIGH | CRITICAL
+  status          String   @default("OPEN")
+  // Screenshots: [{ fileName, filePath }] under uploads/bugs.
+  attachments     Json     @default("[]")
+  reportedById    String
+  reportedByName  String
+  fixedAt         DateTime?
+  fixedById       String?
+  closedAt        DateTime?
+  closedById      String?
+  reopenedCount   Int      @default(0)
+  // The latest reopen's reason (each one is also in the history).
+  reopenReason    String?
+  // The developer's fix notes (Resolution tab) — required to mark it Fixed; what
+  // the reporter checks before closing. Each round's notes are in the history.
+  resolution      String?
+  statusChangedAt DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  comments        BugComment[]
+  activities      BugActivity[]
+
+  @@unique([clientId, bugNumber])
+  @@index([clientId, status])
+  @@index([reportedById])
+}
+
+/** A comment on a bug report — the reporter, the developer and Admins talk here. */
+model BugComment {
+  id          String    @id @default(uuid())
+  bugId       String
+  bug         BugReport @relation(fields: [bugId], references: [id], onDelete: Cascade)
+  authorId    String
+  authorName  String
+  body        String
+  attachments Json      @default("[]")
+  // CHAT = in-app only; EMAIL = also emailed to the other side (the reporter's
+  // message to the developer, anyone else's to the reporter), like a ticket's Email reply.
+  channel     String    @default("CHAT")
+  emailTo     String?
+  emailStatus String?   // SENT | FAILED, for an EMAIL message
+  createdAt   DateTime  @default(now())
+
+  @@index([bugId])
+}
+
+/** A bug's history: reported, status moves, closed, reopened (with the reason), comments. */
+model BugActivity {
+  id         String    @id @default(uuid())
+  bugId      String
+  bug        BugReport @relation(fields: [bugId], references: [id], onDelete: Cascade)
+  type       String
+  summary    String
+  actorId    String?
+  actorName  String?
+  meta       Json?
+  createdAt  DateTime  @default(now())
+
+  @@index([bugId, createdAt])
 }

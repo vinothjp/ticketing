@@ -30,6 +30,7 @@ import { ResourcesModule } from './resources/resources.module';
 import { TimesheetModule } from './timesheet/timesheet.module';
 import { ClientVisitsModule } from './client-visits/client-visits.module';
 import { AttendanceModule } from './attendance/attendance.module';
+import { BugReportsModule } from './bug-reports/bug-reports.module';
 import { TransportsModule } from './transports/transports.module';
 import { RegistersModule } from './project-registers/registers.module';
 import { ProjectAttachmentsModule } from './project-attachments/project-attachments.module';
@@ -75,6 +76,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
     TimesheetModule,
     ClientVisitsModule,
     AttendanceModule,
+    BugReportsModule,
     TransportsModule,
     RegistersModule,
     ProjectAttachmentsModule,

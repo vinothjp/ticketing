@@ -206,7 +206,7 @@ export class DataCleanupService {
     await tx.customerConsultant.deleteMany({ where: { userId } });
     await tx.customerTechConsultant.deleteMany({ where: { userId } });
     await tx.productTechConsultant.deleteMany({ where: { userId } });
-    for (const field of ['technicalLeadB1Id', 'technicalLeadS4PrivateId', 'technicalLeadS4PublicId', 'technicalLeadS4OnPremId'] as const) {
+    for (const field of ['technicalLeadB1Id', 'technicalLeadS4PrivateId', 'technicalLeadS4PublicId', 'technicalLeadS4OnPremId', 'developerUserId'] as const) {
       await tx.client.updateMany({ where: { id: clientId, [field]: userId }, data: { [field]: null } });
     }
     await tx.user.deleteMany({ where: { id: userId } });

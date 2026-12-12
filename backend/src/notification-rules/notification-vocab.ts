@@ -54,9 +54,23 @@ export const CR_EVENTS = [
   'CR_CLOSED',            // the review acknowledged — the CR closed (v4)
 ] as const;
 export type CrNotificationEvent = (typeof CR_EVENTS)[number];
-export type AnyNotificationEvent = NotificationEvent | CrNotificationEvent;
 
-export const NOTIFICATION_EVENTS: readonly AnyNotificationEvent[] = [...TICKET_EVENTS, ...CR_EVENTS];
+/**
+ * Ticketing Bug Reporting events (client request — nothing in the bug flow
+ * names a recipient; `BugNotifyService` reads these rows). Added in rules version 7.
+ */
+export const BUG_EVENTS = [
+  'BUG_REPORTED',     // a staff member reported a bug
+  'BUG_IN_PROGRESS',  // the developer started on it
+  'BUG_FIXED',        // the developer marked it Fixed — the reporter is asked to close it
+  'BUG_CLOSED',       // the reporter (or an Admin) closed it
+  'BUG_REOPENED',     // the reporter (or an Admin) reopened it, with a reason
+  'BUG_COMMENTED',    // a Conversation message on the bug
+] as const;
+export type BugNotificationEvent = (typeof BUG_EVENTS)[number];
+export type AnyNotificationEvent = NotificationEvent | CrNotificationEvent | BugNotificationEvent;
+
+export const NOTIFICATION_EVENTS: readonly AnyNotificationEvent[] = [...TICKET_EVENTS, ...CR_EVENTS, ...BUG_EVENTS];
 
 export const NOTIFICATION_RECIPIENTS = [
   'REQUESTOR',
@@ -78,6 +92,10 @@ export const NOTIFICATION_RECIPIENTS = [
   'FSD_AGENT',
   // Whoever a UAT defect is assigned to — named only by CR_DEFECT_ASSIGNED.
   'DEFECT_ASSIGNEE',
+  // The Organization screen's developer — every bug report goes to them. Bug events only.
+  'DEVELOPER',
+  // Whoever reported a bug. Bug events only.
+  'BUG_REPORTER',
 ] as const;
 export type NotificationRecipient = (typeof NOTIFICATION_RECIPIENTS)[number];
 
@@ -154,6 +172,18 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
   row('CR_DEFECT_ASSIGNED', ['DEFECT_ASSIGNEE'], true, true),
   row('CR_REVIEW_SUBMITTED', ['FUNCTIONAL_AGENT', 'TENANT_ADMINS'], true, true),
   row('CR_CLOSED', ['CLIENT_ADMIN', 'FUNCTIONAL_AGENT'], true, true),
+  // Bug reports (client request): the developer and the reporter are emailed,
+  // the Admins only belled.
+  row('BUG_REPORTED', ['DEVELOPER'], true, true),
+  row('BUG_REPORTED', ['TENANT_ADMINS'], false, true),
+  row('BUG_IN_PROGRESS', ['BUG_REPORTER'], true, true),
+  row('BUG_FIXED', ['BUG_REPORTER'], true, true),
+  row('BUG_FIXED', ['TENANT_ADMINS'], false, true),
+  row('BUG_CLOSED', ['DEVELOPER'], true, true),
+  row('BUG_CLOSED', ['TENANT_ADMINS'], false, true),
+  row('BUG_REOPENED', ['DEVELOPER'], true, true),
+  row('BUG_REOPENED', ['TENANT_ADMINS'], false, true),
+  row('BUG_COMMENTED', ['DEVELOPER', 'BUG_REPORTER'], false, true),
 ];
 
 /**
@@ -162,12 +192,13 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
  * when its version is below the one the event arrived in — never again, so an
  * admin who deletes them afterwards is not overridden.
  */
-export const NOTIFICATION_RULES_VERSION = 6;
+export const NOTIFICATION_RULES_VERSION = 7;
 export const EVENTS_ADDED_IN: Record<number, AnyNotificationEvent[]> = {
   2: ['TASK_ASSIGNED', 'TECHNICAL_ASSISTANCE_REQUESTED'],
   3: [...CR_EVENTS],
   4: ['CR_CREATED', 'CR_UAT_STARTED', 'CR_UAT_CLOSED', 'CR_DEFECT_RAISED', 'CR_DEFECT_ASSIGNED', 'CR_REVIEW_SUBMITTED', 'CR_CLOSED'],
   5: ['CR_FSD_AGENT_ASSIGNED'],
+  7: [...BUG_EVENTS],
 };
 
 /**

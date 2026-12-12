@@ -29,6 +29,7 @@ import {
   Wallet,
   Clock3,
   MapPinCheckInside,
+  Bug,
   GitPullRequestArrow,
   Boxes,
   PackagePlus,
@@ -131,6 +132,9 @@ const tenantNavGroups: NavGroup[] = [
       // Customers never get it (their Workspace is narrowed to an allow-list below).
       { to: '/communications', label: 'Communications', icon: Megaphone },
       { to: '/gallery', label: 'Gallery', icon: Images },
+      // Bugs found in this application go to the Organization screen's developer
+      // (client request) — staff only; customers never get it (allow-list below).
+      { to: '/bug-reports', label: 'Ticketing Bug Reporting', icon: Bug },
     ],
   },
   {

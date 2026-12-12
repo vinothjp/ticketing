@@ -26,6 +26,9 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
   FUNCTIONAL_AGENT: 'agent',
   FSD_AGENT: 'agent',
   DEFECT_ASSIGNEE: 'agent',
+  // Bug reports: the developer works it; the reporter reads the "requester" wording.
+  DEVELOPER: 'agent',
+  BUG_REPORTER: 'client',
 };
 
 /**
@@ -33,7 +36,7 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
  * in the wording of the most specific role.
  */
 const ROLE_PRIORITY: PersonRole[] = [
-  'TASK_ASSIGNEE', 'TECHNICAL_LEAD', 'FUNCTIONAL_AGENT', 'FSD_AGENT',
+  'TASK_ASSIGNEE', 'TECHNICAL_LEAD', 'FUNCTIONAL_AGENT', 'FSD_AGENT', 'DEVELOPER', 'BUG_REPORTER',
   'NEW_ASSIGNED_AGENT', 'PREVIOUS_AGENT', 'ASSIGNED_AGENT', 'REQUESTOR', 'CLIENT_ADMIN',
   'PROJECT_MANAGER', 'TENANT_ADMINS',
 ];

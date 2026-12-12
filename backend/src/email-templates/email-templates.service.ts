@@ -2,10 +2,11 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
-import { CR_EVENTS, NOTIFICATION_EVENTS, TICKET_EVENTS } from '../notification-rules/notification-vocab';
+import { BUG_EVENTS, CR_EVENTS, NOTIFICATION_EVENTS, TICKET_EVENTS } from '../notification-rules/notification-vocab';
 import { AUDIENCE, type PersonRole } from '../tickets/ticket-notify';
 import { portalLink, renderLetter, type LetterEmail } from '../lib/letter-email';
 import { CR_EMAIL_DEFAULTS, CR_EMAIL_FIELDS, CR_PLACEHOLDERS } from './cr-email-defaults';
+import { BUG_CLOSED_AUTO, BUG_EMAIL_DEFAULTS, BUG_EMAIL_FIELDS, BUG_PLACEHOLDERS, BUG_VARIANTS } from './bug-email-defaults';
 import {
   TICKET_EMAIL_DEFAULTS, TICKET_EMAIL_FIELDS, TICKET_PLACEHOLDERS, TICKET_VARIANTS, genericTicketEmail,
 } from './ticket-email-defaults';
@@ -16,7 +17,7 @@ import {
 } from './email-template-types';
 
 /** The domains the screen filters by. Ticket and "other" emails join in later parts. */
-export type EmailDomain = 'TICKET' | 'CR' | 'OTHER';
+export type EmailDomain = 'TICKET' | 'CR' | 'BUG' | 'OTHER';
 
 interface DomainDef {
   events: readonly string[];
@@ -65,6 +66,16 @@ const DOMAINS: Partial<Record<EmailDomain, DomainDef>> = {
     fields: CR_EMAIL_FIELDS, placeholders: CR_PLACEHOLDERS,
     helpdeskOrder: ['staff', 'client', 'agent'], previewPath: '/change-requests',
   },
+  // Ticketing Bug Reporting (client request).
+  BUG: {
+    events: BUG_EVENTS,
+    defaults: Object.fromEntries(Object.entries(BUG_EMAIL_DEFAULTS).map(([e, byAudience]) => [e, e === 'BUG_CLOSED'
+      ? { reporter: byAudience as Record<string, EmailTemplateContent>, auto: BUG_CLOSED_AUTO as Record<string, EmailTemplateContent> }
+      : { '': byAudience as Record<string, EmailTemplateContent> }] as [string, Record<string, Record<string, EmailTemplateContent>>])),
+    variants: BUG_VARIANTS,
+    fields: BUG_EMAIL_FIELDS, placeholders: BUG_PLACEHOLDERS,
+    helpdeskOrder: ['staff', 'agent', 'client'], previewPath: '/bug-reports',
+  },
 };
 
 /** Made-up values the preview fills a template with. */
@@ -111,6 +122,18 @@ const SAMPLES: Partial<Record<EmailDomain, { vars: Record<string, string>; facts
     facts: {
       crNumber: 'CR-000123', title: 'New interface for mobile', customer: 'Initech Inc', stage: 'Implementation', type: 'Commercial',
       functionalAgent: 'Sara Iqbal', fsdAgent: 'Ravi Kumar', amount: 'USD 1500.00', product: 'SAP Business One', module: 'Sales',
+    },
+  },
+  BUG: {
+    vars: {
+      bugNumber: 'BUG-000012', subject: 'Status dropdown is empty', reportedBy: 'Priya Sharma', by: 'Priya Sharma',
+      reason: 'The dropdown is still empty after the update.', comment: 'It happens only on the ticket list.', days: '3',
+    },
+    facts: {
+      bugNumber: 'BUG-000012', subject: 'Status dropdown is empty', screen: 'Tickets › Ticket list', severity: 'High', status: 'Fixed',
+      reportedBy: 'Priya Sharma', reportedOn: '11/12/2026 10:30 IST', developer: 'Ravi Kumar',
+      description: 'The status dropdown on the ticket list shows no options.',
+      resolution: 'The status list was not loading for new tenants; it now seeds on first use.',
     },
   },
 };

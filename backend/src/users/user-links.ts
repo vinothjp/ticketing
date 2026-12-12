@@ -88,6 +88,8 @@ export async function assertUserDeletable(prisma: PrismaService, userId: string,
       { technicalLeadB1Id: userId }, { technicalLeadS4PrivateId: userId },
       { technicalLeadS4PublicId: userId }, { technicalLeadS4OnPremId: userId },
     ] } }))],
+    // The Organization screen's developer — every bug report goes to them.
+    [['developer post (bug reports)', 'developer posts (bug reports)'], count(prisma.client.count({ where: { developerUserId: userId } }))],
   ];
   const results = await Promise.all(checks.map(([, c]) => c));
   const links = checks

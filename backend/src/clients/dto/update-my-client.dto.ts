@@ -98,6 +98,10 @@ export class UpdateMyClientDto {
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadS4PublicId?: string | null;
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadS4OnPremId?: string | null;
 
+  // Ticketing Bug Reporting (client request): who every bug report goes to —
+  // any active internal staff user, checked in ClientsService.update. null clears it.
+  @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() developerUserId?: string | null;
+
   // Helpdesk email: CC'd on every ticket email. An empty string clears it.
   @IsOptional()
   @ValidateIf((_o, v) => v !== '' && v !== null)

@@ -17,6 +17,7 @@ async function bootstrap() {
   mkdirSync(join(process.cwd(), 'uploads/po'), { recursive: true });
   mkdirSync(join(process.cwd(), 'uploads/gallery'), { recursive: true });
   mkdirSync(join(process.cwd(), 'uploads/attendance'), { recursive: true });
+  mkdirSync(join(process.cwd(), 'uploads/bugs'), { recursive: true });
   app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads' });
 
   app.enableCors({

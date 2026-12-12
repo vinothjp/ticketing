@@ -174,6 +174,7 @@ export class ClientsService {
       technicalLeadS4PrivateId?: string | null;
       technicalLeadS4PublicId?: string | null;
       technicalLeadS4OnPremId?: string | null;
+      developerUserId?: string | null;
     },
     actorId: string,
   ) {
@@ -185,6 +186,11 @@ export class ClientsService {
       if (v === undefined) continue;
       if (!v) { dto = { ...dto, [key]: null }; continue; }
       await assertAssignableManager(this.prisma, v, id, 'technical lead');
+    }
+    // The developer bug reports go to: same rule as a technical lead.
+    if (dto.developerUserId !== undefined) {
+      if (!dto.developerUserId) dto = { ...dto, developerUserId: null };
+      else await assertAssignableManager(this.prisma, dto.developerUserId, id, 'developer');
     }
     // Critical ticket admin: a blank address is stored as none, and the alerts
     // cannot be on without one — they would silently go nowhere.

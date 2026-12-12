@@ -47,6 +47,9 @@ import AssetFormPage from './pages/assets/AssetFormPage';
 import TimesheetPage from './pages/timesheet/TimesheetPage';
 import { ClientVisitsPage } from './pages/client-visits/ClientVisitsPage';
 import AttendancePage from './pages/attendance/AttendancePage';
+import BugListPage from './pages/bug-reports/BugListPage';
+import BugCreatePage from './pages/bug-reports/BugCreatePage';
+import BugDetailPage from './pages/bug-reports/BugDetailPage';
 import TransportReviewPage from './pages/transports/TransportReviewPage';
 import { ClientVisitFormPage } from './pages/client-visits/ClientVisitFormPage';
 import ChangeRequestListPage from './pages/change-requests/ChangeRequestListPage';
@@ -155,6 +158,9 @@ export default function App() {
                           <Route path="/communications/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><CommunicationViewPage /></RoleGate>} />
                           <Route path="/client-visits" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ClientVisitsPage /></RoleGate>} />
                           <Route path="/attendance" element={<RoleGate allow={isStaff} redirectTo="/tickets"><AttendancePage /></RoleGate>} />
+                          <Route path="/bug-reports" element={<RoleGate allow={isStaff} redirectTo="/tickets"><BugListPage /></RoleGate>} />
+                          <Route path="/bug-reports/new" element={<RoleGate allow={isStaff} redirectTo="/tickets"><BugCreatePage /></RoleGate>} />
+                          <Route path="/bug-reports/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><BugDetailPage /></RoleGate>} />
                           <Route path="/transport-review" element={<RoleGate allow={isStaff} redirectTo="/tickets"><TransportReviewPage /></RoleGate>} />
                           <Route path="/client-visits/new" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ClientVisitFormPage /></RoleGate>} />
                           <Route path="/client-visits/:id/edit" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ClientVisitFormPage /></RoleGate>} />

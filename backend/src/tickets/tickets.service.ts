@@ -1028,6 +1028,9 @@ export class TicketsService {
       case 'FSD_AGENT':
       case 'DEFECT_ASSIGNEE':
         return []; // a change request's — named only by the CR events
+      case 'DEVELOPER':
+      case 'BUG_REPORTER':
+        return []; // a bug report's — named only by the bug events
       case 'TECHNICAL_LEAD': {
         // The Organization screen's lead for this ticket's product line.
         const { lead } = await technicalLeadFor(this.prisma, clientId, t);

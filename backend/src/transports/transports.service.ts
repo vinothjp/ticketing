@@ -214,16 +214,36 @@ export class TransportsService {
     };
     const deploymentModel = (c: TaskCtx) => product(c).then((p) => p.deploymentModel);
     const approval = (c: TaskCtx) => product(c).then((p) => p.approval);
-    return { basisTeam, functional, deploymentModel, approval };
+    // The TR's own Basis consultant (client request), else the team's starred lead.
+    const assignedBasis = async (c: TaskCtx, basisUserId?: string | null) => basisUserId ?? (await basisTeam(c))[0] ?? null;
+    const names = new Map<string, Promise<string | null>>();
+    const name = (id: string) => {
+      if (!names.has(id)) {
+        names.set(id, this.prisma.user.findUnique({ where: { id }, select: { name: true, username: true } })
+          .then((u) => (u ? u.name?.trim() || u.username : null)));
+      }
+      return names.get(id)!;
+    };
+    return { basisTeam, functional, deploymentModel, approval, assignedBasis, name };
   }
 
   /** What the viewer may do on one task's TRs. */
-  private async rights(c: TaskCtx, viewer: Viewer, h: ReturnType<TransportsService['helpers']>, trCreatedBy?: string | null) {
+  private async rights(
+    c: TaskCtx, viewer: Viewer, h: ReturnType<TransportsService['helpers']>,
+    tr?: { createdById: string | null; basisUserId: string | null } | null,
+  ) {
     const admin = this.isAdmin(viewer);
-    const consultant = admin || c.assigneeUserId === viewer.id || c.createdBy === viewer.id || (!!trCreatedBy && trCreatedBy === viewer.id);
+    const consultant = admin || c.assigneeUserId === viewer.id || c.createdBy === viewer.id || (!!tr?.createdById && tr.createdById === viewer.id);
     const functional = admin || (await h.functional(c));
-    const basis = admin || (await h.basisTeam(c)).includes(viewer.id);
+    // The imports are the TR's own Basis consultant's (client request).
+    const basis = admin || (!!tr && (await h.assignedBasis(c, tr.basisUserId)) === viewer.id);
     return { consultant, functional, basis };
+  }
+
+  /** Who may hand a TR to another Basis consultant: an Admin or the team's starred lead. */
+  private async mayReassignBasis(c: TaskCtx, viewer: Viewer, h: ReturnType<TransportsService['helpers']>) {
+    if (this.isAdmin(viewer)) return true;
+    return (await h.basisTeam(c))[0] === viewer.id;
   }
 
   private movesFor(status: string, r: { consultant: boolean; functional: boolean; basis: boolean }, approval: boolean): TrStatus[] {
@@ -246,13 +266,18 @@ export class TransportsService {
     c: TaskCtx, viewer: Viewer, h: ReturnType<TransportsService['helpers']>,
     tr: {
       id: string; trNumber: string; trType: string; description: string | null; status: string; statusChangedAt: Date;
-      createdById: string | null; createdByName: string | null; createdAt: Date;
+      createdById: string | null; createdByName: string | null; createdAt: Date; basisUserId: string | null;
       events: { id: string; fromStatus: string | null; toStatus: string; remarks: string | null; actorName: string | null; at: Date }[];
     } | null,
     names: Map<string, string>,
   ) {
-    const r = await this.rights(c, viewer, h, tr?.createdById);
+    const r = await this.rights(c, viewer, h, tr);
     const approval = await h.approval(c);
+    const team = await h.basisTeam(c);
+    // A TR arrives with the starred Basis consultant (client request) — a
+    // "TR pending" row shows who its TR will go to.
+    const basisId = await h.assignedBasis(c, tr?.basisUserId ?? null);
+    const settled = !tr || tr.status === 'PRD' || tr.status === 'CANCELLED';
     return {
       id: tr?.id ?? `pending:${c.id}`,
       pending: !tr,
@@ -273,6 +298,10 @@ export class TransportsService {
       productName: c.productName,
       deploymentModel: await h.deploymentModel(c),
       approvalRequired: approval,
+      // The TR's Basis consultant, and the team it may be handed to (starred lead first).
+      basis: basisId ? { userId: basisId, name: await h.name(basisId) } : null,
+      basisTeam: await Promise.all(team.map(async (id) => ({ id, name: await h.name(id) }))),
+      canReassignBasis: !settled && team.length > 0 && (await this.mayReassignBasis(c, viewer, h)),
       moves: tr ? this.movesFor(tr.status, r, approval) : [],
       /** The customer's Approve / Reject — set on the customer's own list only. */
       canDecide: false,
@@ -367,7 +396,7 @@ export class TransportsService {
     });
     const h = this.helpers(viewer, await this.basisCategories(viewer.clientId));
     const names = await this.fullNames([c.assigneeUserId]);
-    const r = await this.rights(c, viewer, h);
+    const r = await this.rights(c, viewer, h, null);
     return {
       applies,
       trRequired: c.trRequired,
@@ -393,7 +422,7 @@ export class TransportsService {
     if (c.ticket) await this.tickets.assertTicketOpen(c.ticket, viewer.clientId, 'adding Transport Requests');
     if (c.cr) this.crs.assertNotClosed(c.cr);
     const h = this.helpers(viewer, await this.basisCategories(viewer.clientId));
-    const r = await this.rights(c, viewer, h);
+    const r = await this.rights(c, viewer, h, null);
     if (!r.consultant && !r.functional) {
       throw new ForbiddenException("Only the task's assignee, its functional side or an Admin can add a Transport Request");
     }
@@ -429,6 +458,8 @@ export class TransportsService {
         ...(dto.taskKind === 'TICKET_TASK' ? { ticketTaskId: c.id } : { crTaskId: c.id }),
         trNumber, trType: dto.trType, description: dto.description?.trim() || null,
         status: 'DEV', createdById: viewer.id, createdByName: name,
+        // Goes to the client product's starred Basis lead (client request).
+        basisUserId: (await h.basisTeam(c))[0] ?? null,
         events: { create: { fromStatus: null, toStatus: 'DEV', actorUserId: viewer.id, actorName: name } },
       },
     });
@@ -455,12 +486,12 @@ export class TransportsService {
       const why = to === 'PRD' && approval ? ' — this client approves TRs before production' : '';
       throw new BadRequestException(`A TR that is ${trLabel(tr.status)} can't move to ${trLabel(to)}${why}`);
     }
-    const r = await this.rights(c, viewer, h, tr.createdById);
+    const r = await this.rights(c, viewer, h, tr);
     const seesAll = this.isAdmin(viewer) || (await this.onAnyBasisTeam(viewer.clientId, viewer.id, basis));
     if (!seesAll && !r.consultant && !r.functional && !r.basis) throw new NotFoundException('Transport Request not found');
     if (!this.movesFor(tr.status, r, approval).includes(to)) {
       const who = TR_MOVER[to] === 'BASIS'
-        ? "this client product's Basis team or an Admin"
+        ? "this TR's Basis consultant or an Admin"
         : TR_MOVER[to] === 'FUNCTIONAL'
           ? (c.cr ? "the CR's functional agent or an Admin" : "the ticket's functional consultant or an Admin")
           : "the task's consultant or an Admin";
@@ -486,6 +517,48 @@ export class TransportsService {
       },
     });
     if (sendsForApproval) await this.askCustomer(viewer.clientId, c, updated);
+    // Ready to import (to QA, or to PRD without approval): tell the TR's Basis consultant.
+    if (updated.status === 'RELEASED' || updated.status === 'QA_PASSED') {
+      await this.bellBasis(viewer.clientId, c, updated, viewer.id);
+    }
+    return updated;
+  }
+
+  /** Bell the TR's Basis consultant that it is waiting for them to import. */
+  private async bellBasis(
+    clientId: string, c: TaskCtx, tr: { trNumber: string; status: string; basisUserId: string | null }, actorId?: string,
+  ) {
+    const h = this.helpers({ id: actorId ?? '', clientId, roles: [] }, await this.basisCategories(clientId));
+    const basisId = await h.assignedBasis(c, tr.basisUserId);
+    if (!basisId || basisId === actorId) return;
+    const where = tr.status === 'RELEASED' ? 'QA' : 'PRD';
+    await this.notifications.notify({
+      clientId, userId: basisId, type: 'TR_READY_FOR_IMPORT',
+      title: `TR ${tr.trNumber} — import to ${where}`, body: `${c.source.number} · ${c.title}`, link: '/transport-review',
+    });
+  }
+
+  /**
+   * Hand a TR to another of the client product's Basis consultants (client
+   * request): an Admin or the team's starred lead — including to themselves.
+   */
+  async setBasis(id: string, userId: string, viewer: Viewer) {
+    const tr = await this.prisma.transportRequest.findFirst({
+      where: { id, clientId: viewer.clientId },
+      include: { ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT } },
+    });
+    const c = tr?.ticketTask ? this.ticketCtx(tr.ticketTask) : tr?.crTask ? this.crCtx(tr.crTask, new Map()) : null;
+    if (!tr || !c) throw new NotFoundException('Transport Request not found');
+    if (tr.status === 'PRD' || tr.status === 'CANCELLED') throw new BadRequestException(`${tr.trNumber} is ${trLabel(tr.status)} — nothing left to import`);
+    const h = this.helpers(viewer, await this.basisCategories(viewer.clientId));
+    if (!(await this.mayReassignBasis(c, viewer, h))) {
+      throw new ForbiddenException('Only an Admin or the starred Basis lead can reassign a TR');
+    }
+    if (!(await h.basisTeam(c)).includes(userId)) throw new BadRequestException("Pick one of this client product's Basis consultants");
+    const updated = await this.prisma.transportRequest.update({ where: { id }, data: { basisUserId: userId } });
+    if (updated.status === 'RELEASED' || updated.status === 'CUSTOMER_APPROVED' || updated.status === 'QA_PASSED') {
+      await this.bellBasis(viewer.clientId, c, updated, viewer.id);
+    }
     return updated;
   }
 
@@ -561,7 +634,11 @@ export class TransportsService {
     const names = await this.fullNames(items.map((x) => x.c.assigneeUserId));
     const rows = await Promise.all(items.map(async ({ c, tr }) => {
       const { visible: _v, ...r } = await this.row(c, viewer, h, tr, names);
-      return { ...r, moves: [], canAdd: false, canDecide: tr.status === 'AWAITING_APPROVAL' };
+      // The provider's people (consultant, Basis) are not the customer's to see (client request).
+      return {
+        ...r, task: { ...r.task, assigneeName: null }, basis: null, basisTeam: [], canReassignBasis: false,
+        moves: [], canAdd: false, canDecide: tr.status === 'AWAITING_APPROVAL',
+      };
     }));
     return { rows, statuses: TR_STATUS_LABELS };
   }
@@ -594,7 +671,9 @@ export class TransportsService {
         },
       });
       // Approved: the Basis team imports it next. Rejected: the consultant fixes it.
-      const basis = approve ? await this.helpers(viewer, await this.basisCategories(viewer.clientId)).basisTeam(c) : [];
+      // The TR's own Basis consultant imports it next (client request).
+      const assigned = approve ? await this.helpers(viewer, await this.basisCategories(viewer.clientId)).assignedBasis(c, tr.basisUserId) : null;
+      const basis = assigned ? [assigned] : [];
       await this.notifications.notifyMany(
         [...basis, c.assigneeUserId, tr.createdById].filter((x): x is string => !!x),
         {

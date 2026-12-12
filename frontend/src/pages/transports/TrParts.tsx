@@ -37,6 +37,12 @@ export interface TrRow {
   approvalRequired: boolean;
   /** The customer's own list: Approve / Reject is open on this TR. */
   canDecide: boolean;
+  /** The TR's Basis consultant (the starred Basis lead by default). */
+  basis: { userId: string; name: string | null } | null;
+  /** The client product's Basis team, starred lead first — who it may be handed to. */
+  basisTeam: { id: string; name: string | null }[];
+  /** An Admin or the starred Basis lead may reassign it. */
+  canReassignBasis: boolean;
 }
 
 export function TrPill({ status }: { status: string }) {

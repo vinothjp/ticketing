@@ -15,6 +15,11 @@ export class MoveTransportDto {
   @IsOptional() @IsString() @MaxLength(1000) remarks?: string;
 }
 
+/** Hand a TR to another Basis consultant (Admin or the starred Basis lead). */
+export class SetTransportBasisDto {
+  @IsString() @IsNotEmpty() userId!: string;
+}
+
 /** The Customer admin's Approve / Reject on TRs awaiting them. */
 export class DecideTransportsDto {
   @IsArray() @ArrayNotEmpty() @ArrayMaxSize(200) @IsString({ each: true }) ids!: string[];

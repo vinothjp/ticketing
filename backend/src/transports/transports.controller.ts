@@ -3,7 +3,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { StaffGuard } from '../auth/staff.guard';
 import { TransportsService } from './transports.service';
-import { AddTransportDto, MoveTransportDto } from './dto/transport.dto';
+import { AddTransportDto, MoveTransportDto, SetTransportBasisDto } from './dto/transport.dto';
 
 type AuthedRequest = { user: { id: string; clientId: string; roles: string[] } };
 
@@ -28,6 +28,12 @@ export class TransportsController {
   @Post()
   add(@Body() dto: AddTransportDto, @Request() req: AuthedRequest) {
     return this.transports.add(dto, req.user);
+  }
+
+  /** The TR's Basis consultant (client request): an Admin or the starred Basis lead reassigns it. */
+  @Post(':id/basis')
+  setBasis(@Param('id') id: string, @Body() dto: SetTransportBasisDto, @Request() req: AuthedRequest) {
+    return this.transports.setBasis(id, dto.userId, req.user);
   }
 
   @Post(':id/move')

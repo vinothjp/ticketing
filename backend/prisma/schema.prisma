@@ -2565,6 +2565,10 @@ model TransportRequest {
   statusChangedAt DateTime @default(now())
   createdById     String?
   createdByName   String?
+  // The Basis consultant who imports it to QA and PRD (client request): the
+  // client product's starred Basis lead by default; the Admin or that lead may
+  // reassign it within the Basis team. Plain id; null = the lead, read live.
+  basisUserId     String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   events          TransportRequestEvent[]

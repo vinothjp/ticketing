@@ -50,3 +50,6 @@ ALTER TABLE "TransportRequestEvent" ADD CONSTRAINT "TransportRequestEvent_transp
 
 -- Customer approval before PRD (client request): per client product, default on.
 ALTER TABLE "CustomerCompanyProduct" ADD COLUMN IF NOT EXISTS "trPrdApproval" BOOLEAN NOT NULL DEFAULT true;
+
+-- The Basis consultant assigned to a TR (client request); null = the starred Basis lead.
+ALTER TABLE "TransportRequest" ADD COLUMN IF NOT EXISTS "basisUserId" TEXT;

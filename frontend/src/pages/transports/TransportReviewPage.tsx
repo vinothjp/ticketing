@@ -19,6 +19,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { DEPLOYMENT_MODELS, deploymentModelLabel } from '@/components/DeploymentModelChoice';
 import { AddTrForm, TrHistoryDialog, TrPill, TrRowActions, type TrRow } from './TrParts';
+import { Combobox } from '@/components/ui/combobox';
+import { HardHat } from 'lucide-react';
 import { TR_STATUS_LABELS, TR_STATUS_ORDER, TR_TILE, trTypeLabel, type TrStatusOrPending } from './transportMeta';
 
 const PAGE_SIZE = 25;
@@ -93,7 +95,15 @@ export default function TransportReviewPage({ side = 'provider' }: {
   const decidable = paged.filter((r) => r.canDecide);
   const tickedRows = rows.filter((r) => ticked.has(r.id) && r.canDecide);
   const toggle = (id: string, on: boolean) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; });
-  const cols = 9;
+  // Provider: TR no · Source · Task · Client · Deployment · Consultant · Basis · Type · Status · actions.
+  // Customer: tick · TR no · Source · Task · Deployment · Type · Status · actions (no provider people).
+  const cols = customer ? 8 : 10;
+  // The TR's Basis consultant: an Admin or the starred Basis lead hands it on (client request).
+  const setBasis = useMutation({
+    mutationFn: (v: { id: string; userId: string }) => api.post(`/api/transports/${v.id}/basis`, { userId: v.userId }),
+    onSuccess: () => { invalidate(); toast.success('Basis consultant assigned'); },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not assign the Basis consultant'),
+  });
 
   return (
     <div>
@@ -186,7 +196,8 @@ export default function TransportReviewPage({ side = 'provider' }: {
                   <TableHead className="w-full border-r"><HeadLabel icon={AlignLeft}>Task</HeadLabel></TableHead>
                   {!customer && <TableHead className="border-r"><HeadLabel icon={Building2}>Client</HeadLabel></TableHead>}
                   <TableHead className="border-r"><HeadLabel icon={Server}>Deployment</HeadLabel></TableHead>
-                  <TableHead className="border-r"><HeadLabel icon={User}>Consultant</HeadLabel></TableHead>
+                  {!customer && <TableHead className="border-r"><HeadLabel icon={User}>Consultant</HeadLabel></TableHead>}
+                  {!customer && <TableHead className="border-r"><HeadLabel icon={HardHat}>Basis</HeadLabel></TableHead>}
                   <TableHead className="border-r"><HeadLabel icon={Layers}>Type</HeadLabel></TableHead>
                   <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
                   <TableHead className="w-px" />
@@ -222,7 +233,19 @@ export default function TransportReviewPage({ side = 'provider' }: {
                     </TableCell>
                     {!customer && <TableCell className="border-r"><span className="block max-w-32 truncate" title={r.clientName ?? ''}>{r.clientName ?? <span className="text-muted-foreground">Internal</span>}</span></TableCell>}
                     <TableCell className="border-r whitespace-nowrap">{deploymentModelLabel(r.deploymentModel) ?? <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell className="border-r"><span className="block max-w-32 truncate" title={r.task.assigneeName ?? ''}>{r.task.assigneeName ?? <span className="text-muted-foreground">Unassigned</span>}</span></TableCell>
+                    {!customer && <TableCell className="border-r"><span className="block max-w-32 truncate" title={r.task.assigneeName ?? ''}>{r.task.assigneeName ?? <span className="text-muted-foreground">Unassigned</span>}</span></TableCell>}
+                    {!customer && (
+                      <TableCell className="border-r">
+                        {r.canReassignBasis ? (
+                            <Combobox bare size="sm" className="w-40" value={r.basis?.userId ?? ''} placeholder="No Basis team" maxRows={6}
+                              options={r.basisTeam.map((u) => ({ value: u.id, label: u.name ?? 'Unknown' }))}
+                              disabled={setBasis.isPending}
+                              onChange={(v) => { if (v && v !== r.basis?.userId) setBasis.mutate({ id: r.id, userId: v }); }} />
+                          ) : r.basis
+                            ? <span className="block max-w-32 truncate" title={r.basis.name ?? ''}>{r.basis.name}</span>
+                            : <span className="text-muted-foreground" title="No Basis team is set up for this client product">—</span>}
+                      </TableCell>
+                    )}
                     <TableCell className="border-r whitespace-nowrap">{r.trType ? trTypeLabel(r.trType) : <span className="text-muted-foreground">—</span>}</TableCell>
                     {/* When it last moved sits under the status (no column of its own). */}
                     <TableCell className="border-r">

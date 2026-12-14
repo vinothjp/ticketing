@@ -4,7 +4,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CrOptionsService } from './cr-options.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateChangeRequestDto, CreateCustomerChangeRequestDto, UpdateChangeRequestDto } from './dto/change-request.dto';
-import { exportSheet } from '../lib/spreadsheet';
+import { exportSheet, importTemplate, readSheet, rowReader, asText, errorText, type ImportResult } from '../lib/spreadsheet';
+import { CR_IMPORT_COLUMNS, CR_IMPORT_NOTES } from './cr-import-sheet';
+import { clientMatcher, picklistMatcher } from '../lib/import-lookups';
 import { CR_COLUMNS, type CrSheetRow } from './cr-sheet';
 import { CAB_STAGE, CHANGE_STAGES, FSD_AGENT_STAGES, stageIndex, stagesFor } from './change-stage';
 import { CrNotifyService } from './cr-notify.service';
@@ -403,6 +405,66 @@ export class ChangeRequestsService {
    * An Admin creates a CR for a customer (the provider-side New Change Request).
    * The customer's people hear of it through Email Configuration's CR_CREATED.
    */
+  /** The New Change Request form's fields as a blank sheet, with an Instructions tab. */
+  importTemplate() {
+    return importTemplate('Change requests', CR_IMPORT_COLUMNS, CR_IMPORT_NOTES);
+  }
+
+  /**
+   * Adds change requests from a sheet, one per row, each through `createByStaff`
+   * — exactly what the New Change Request form does, contract checks and the
+   * "CR created" notice included. Rows run serially (the month's CR limit must
+   * count what earlier rows added) and answer in the per-row account.
+   */
+  async importSheet(clientId: string, actor: Actor, file?: Express.Multer.File): Promise<ImportResult> {
+    this.assertAdmin(actor, 'import change requests');
+    const records = readSheet(file);
+    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
+    const col = (h: string) => CR_IMPORT_COLUMNS.find((c) => c.header === h)!;
+    const findClient = await clientMatcher(this.prisma, clientId);
+    const findPriority = await picklistMatcher(this.prisma, clientId, 'priority');
+
+    for (const [i, record] of records.entries()) {
+      const line = i + 2;
+      try {
+        if (!Object.values(record).some((v) => asText(v))) continue;
+        const read = rowReader(record);
+        const cell = (h: string) => asText(read(col(h)));
+        const clientText = cell('Customer name');
+        const productText = cell('Product');
+        const title = cell('Title');
+        const description = cell('Description');
+        if (!clientText) throw new BadRequestException('Customer name is required');
+        if (!productText) throw new BadRequestException('Product is required');
+        if (!title) throw new BadRequestException('Title is required');
+        if (!description) throw new BadRequestException('Description is required');
+
+        const company = findClient(clientText, 'Customer name');
+        const offered = await crProductsFor(this.prisma, clientId, company.id);
+        const product = offered.find((p) => p.name.trim().toLowerCase() === productText.toLowerCase());
+        if (!product) {
+          throw new BadRequestException(
+            `Product "${productText}" is not one of ${company.name}'s products with CR applicable${offered.length ? ` (${offered.map((p) => p.name).join(', ')})` : ''}`,
+          );
+        }
+        const priorityText = cell('Priority');
+        await this.createByStaff({
+          title, description,
+          changeSource: 'CUSTOMER',
+          customerCompanyId: company.id,
+          customer: company.name,
+          productId: product.id,
+          priority: priorityText ? findPriority(priorityText, 'Priority') : undefined,
+        } as CreateChangeRequestDto, clientId, actor);
+        result.created += 1;
+      } catch (e) {
+        result.skipped += 1;
+        result.errors.push({ row: line, message: errorText(e) });
+      }
+    }
+    return result;
+  }
+
   async createByStaff(dto: CreateChangeRequestDto, clientId: string, actor: Actor) {
     const created = await this.create(dto, clientId, actor);
     if (created.customerCompanyId && created.changeSource !== 'INTERNAL') {

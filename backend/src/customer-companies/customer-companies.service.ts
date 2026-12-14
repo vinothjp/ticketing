@@ -117,7 +117,7 @@ export class CustomerCompaniesService {
     const companies = await this.prisma.customerCompany.findMany({
       where: { clientId },
       orderBy: { name: 'asc' },
-      include: { _count: { select: { users: true, tickets: true } } },
+      include: { _count: { select: { users: true, tickets: true } }, accountManager: MANAGER_SELECT },
     });
     return companies.map((c) => ({
       id: c.id,
@@ -127,6 +127,8 @@ export class CustomerCompaniesService {
       contactEmail: c.contactEmail,
       contactPerson: c.contactPerson,
       contactNumber: c.contactNumber,
+      region: c.region,
+      accountManagerName: managerName(c.accountManager),
       logoUrl: c.logoUrl,
       status: c.status,
       maxContacts: c.maxContacts,
@@ -169,7 +171,7 @@ export class CustomerCompaniesService {
     if (!c) throw new NotFoundException('Customer company not found');
     return {
       id: c.id, name: c.name, code: c.code, companyCode: c.companyCode, status: c.status, contactEmail: c.contactEmail,
-      contactPerson: c.contactPerson, contactNumber: c.contactNumber, logoUrl: c.logoUrl,
+      contactPerson: c.contactPerson, contactNumber: c.contactNumber, region: c.region, logoUrl: c.logoUrl,
       clientType: c.clientType, contractScope: c.contractScope, contractStart: c.contractStart, contractEnd: c.contractEnd, contractHours: c.contractHours,
       autoAssignTickets: c.autoAssignTickets,
       ticketClosers: c.ticketClosers,
@@ -296,10 +298,10 @@ export class CustomerCompaniesService {
   /**
    * Bulk add/update from a spreadsheet, matched on code and falling back to name.
    *
-   * Every row goes through the ordinary `create` / `update`, so the unique-name
+   * Every row goes through the ordinary `create` / `update`, so the company-code
    * check applies exactly as it does on the form — an import is a fast way to
-   * type, not a second way in. Rows run **serially**: two rows claiming the same
-   * new name have to see each other, which a `Promise.all` would race past.
+   * type, not a second way in. Rows run **serially**: two rows carrying the same
+   * new company code have to see each other, which a `Promise.all` would race past.
    */
   async importSheet(clientId: string, actorId: string, file?: Express.Multer.File): Promise<ImportResult> {
     const records = readSheet(file);
@@ -308,14 +310,30 @@ export class CustomerCompaniesService {
     const column = (header: string) => CLIENT_COLUMNS.find((c) => c.header === header)!;
     const COLS = {
       name: column('Client name'),
+      companyCode: column('Company code'),
       code: column('Code'),
       contactPerson: column('Contact person'),
       contactEmail: column('Contact email'),
       contactNumber: column('Contact number'),
+      region: column('Region'),
+      accountManager: column('Account manager'),
       maxContacts: column('Max contacts'),
       status: column('Status'),
       clientType: column('Client type'),
     };
+
+    // Account manager candidates, once: internal staff, named in a sheet by
+    // employee ID, full name or username. Only an active one may be assigned.
+    const staff = await this.prisma.user.findMany({
+      where: { clientId, customerCompanyId: null },
+      select: { id: true, employeeId: true, name: true, username: true, isActive: true },
+    });
+    const staffBy = new Map<string, typeof staff>();
+    for (const u of staff) {
+      for (const key of new Set([u.employeeId, u.name, u.username].map((k) => k?.trim().toLowerCase()).filter(Boolean) as string[])) {
+        staffBy.set(key, [...(staffBy.get(key) ?? []), u]);
+      }
+    }
 
     for (const [i, record] of records.entries()) {
       const line = i + 2; // the header is row 1, so a sheet row is its index + 2
@@ -326,34 +344,49 @@ export class CustomerCompaniesService {
         const read = rowReader(record);
         const cell = (c: keyof typeof COLS) => asText(read(COLS[c]));
         const name = cell('name');
+        const companyCode = cell('companyCode');
+
+        // An account manager who can't be linked leaves the field blank and is
+        // reported — the rest of the row still saves (client request).
+        let managerNote: string | null = null;
+        const managerCell = cell('accountManager');
+        let accountManagerId: string | null | undefined;
+        if (managerCell) {
+          if (['none', '-'].includes(managerCell.toLowerCase())) accountManagerId = null;
+          else {
+            const hits = staffBy.get(managerCell.toLowerCase()) ?? [];
+            const active = hits.filter((u) => u.isActive);
+            if (active.length === 1) accountManagerId = active[0].id;
+            else managerNote = `Account manager "${managerCell}" left blank — ${
+              !hits.length ? 'no staff user has that name, employee ID or username'
+                : active.length > 1 ? 'more than one staff user has that name; use their employee ID'
+                : 'that user is inactive'
+            }. The rest of the row was saved.`;
+          }
+        }
         const code = cell('code');
 
-        // `code` is the match key but carries no unique constraint — only
-        // (clientId, name) does — so an existing database may legitimately hold
-        // two clients under one code. Picking either of them would quietly
-        // rewrite the wrong client's details, a failure whose symptom (wrong
-        // data) lands nowhere near its cause, so an ambiguous code is refused
-        // and named instead. The name fallback needs no such check.
-        const byCode = code
-          ? await this.prisma.customerCompany.findMany({ where: { clientId, code }, select: { id: true, clientType: true }, take: 2 })
-          : [];
-        if (byCode.length > 1) {
-          throw new BadRequestException(
-            `Code ${code} is used by more than one client — give them distinct codes on the Clients screen, or leave the code blank to match on name`,
-          );
-        }
-        const matched =
-          byCode[0] ??
-          (name
-            ? await this.prisma.customerCompany.findFirst({ where: { clientId, name }, select: { id: true, clientType: true } })
-            : null);
+        // Company code is unique per tenant, so it is the surest match key.
+        const byCompanyCode = companyCode
+          ? await this.prisma.customerCompany.findFirst({
+              where: { clientId, companyCode: { equals: companyCode, mode: 'insensitive' } },
+              select: { id: true, clientType: true },
+            })
+          : null;
+
+        // The company code is the only match key (client request): names and
+        // Short names may repeat across clients, so matching on either merged
+        // different companies (SSP's two "Dilogue"s). A row with a blank or new
+        // company code adds a client.
+        const matched = byCompanyCode;
 
         // A blank cell on an update means "leave it alone", so only the columns
         // the sheet actually carries are sent — the DTO's undefined-skips-the-field
         // rule does the rest.
         const fields: Record<string, unknown> = {};
         if (code) fields.code = code;
-        for (const key of ['contactPerson', 'contactEmail', 'contactNumber'] as const) {
+        if (companyCode) fields.companyCode = companyCode;
+        for (const key of ['contactPerson', 'contactEmail', 'contactNumber', 'region'] as const) {
           const v = cell(key);
           if (v) fields[key] = v;
         }
@@ -381,14 +414,18 @@ export class CustomerCompaniesService {
             );
           }
           if (name) fields.name = name;
+          if (accountManagerId !== undefined) fields.accountManagerId = accountManagerId;
           await this.update(matched.id, fields as UpdateCompanyDto, clientId, actorId);
           result.updated += 1;
         } else {
           if (!name) throw new BadRequestException('Client name is required to add a new client');
           if (clientType) fields.clientType = clientType;
-          await this.create({ ...fields, name } as CreateCompanyDto, clientId, actorId);
+          const created = await this.create({ ...fields, name } as CreateCompanyDto, clientId, actorId);
+          // The account manager is not a create field; it goes on straight after.
+          if (accountManagerId) await this.update(created.id, { accountManagerId }, clientId, actorId);
           result.created += 1;
         }
+        if (managerNote) result.errors.push({ row: line, message: managerNote });
       } catch (e) {
         result.skipped += 1;
         result.errors.push({ row: line, message: errorText(e) });
@@ -460,9 +497,7 @@ export class CustomerCompaniesService {
    * give — and such a client gets its admin from the Edit dialog afterwards.
    */
   async create(dto: CreateCompanyDto, clientId: string, actorId: string, { requireAdmin = false } = {}) {
-    const dup = await this.prisma.customerCompany.findFirst({ where: { clientId, name: dto.name } });
-    if (dup) throw new ConflictException('A customer company with this name already exists');
-
+    // Names may repeat (client request) — only the company code is unique.
     // Everything about the admin is checked before the company is written, so a
     // bad admin never leaves an admin-less client behind.
     const admin = await this.resolveAdminInput(
@@ -473,24 +508,19 @@ export class CustomerCompaniesService {
       throw new BadRequestException('A client needs a customer admin — create a new one or link an existing one');
     }
 
-    // The company code (CC-000001) is generated, never typed: the tenant's counter
-    // is bumped in the same transaction as the insert, so two clients created at
-    // once can't be handed the same number.
+    // The company code is typed (client request) — optional, and unique per tenant.
+    const companyCode = await this.typedCompanyCode(clientId, dto.companyCode);
     const company = await this.prisma.$transaction(async (tx) => {
-      const { companySequence } = await tx.client.update({
-        where: { id: clientId },
-        data: { companySequence: { increment: 1 } },
-        select: { companySequence: true },
-      });
       return tx.customerCompany.create({
         data: {
           clientId,
           name: dto.name,
           code: dto.code,
-          companyCode: `CC-${String(companySequence).padStart(6, '0')}`,
+          companyCode,
           contactEmail: dto.contactEmail,
           contactPerson: dto.contactPerson,
           contactNumber: dto.contactNumber,
+          region: dto.region?.trim() || null,
           maxContacts: dto.maxContacts ?? 5,
           status: dto.status ?? 'ACTIVE',
           ...(dto.clientType ? { clientType: dto.clientType } : {}),
@@ -678,15 +708,26 @@ export class CustomerCompaniesService {
     return { message: 'Customer admin unlinked' };
   }
 
+  /**
+   * A typed company code, trimmed — null when blank. Any letters or digits are
+   * accepted, but no two clients of a tenant may share one (ignoring case).
+   */
+  private async typedCompanyCode(clientId: string, value: string | null | undefined, exceptId?: string) {
+    const code = value?.trim() || null;
+    if (!code) return null;
+    const taken = await this.prisma.customerCompany.findFirst({
+      where: { clientId, companyCode: { equals: code, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+      select: { name: true },
+    });
+    if (taken) throw new ConflictException(`Company code ${code} already exists (${taken.name})`);
+    return code;
+  }
+
   async update(id: string, dto: UpdateCompanyDto, clientId: string, actorId: string) {
     await this.getOwned(id, clientId);
-    if (dto.name) {
-      const dup = await this.prisma.customerCompany.findFirst({
-        where: { clientId, name: dto.name, id: { not: id } },
-      });
-      if (dup) throw new ConflictException('A customer company with this name already exists');
-    }
-    const { productIds, supportPeriodStart, supportPeriodEnd, accountManagerId, ...rest } = dto;
+    const { productIds, supportPeriodStart, supportPeriodEnd, accountManagerId, companyCode, ...rest } = dto;
+    // Absent leaves it be; empty clears it; a code another client holds is refused.
+    const typedCode = companyCode !== undefined ? await this.typedCompanyCode(clientId, companyCode, id) : undefined;
     if (accountManagerId) await assertAssignableManager(this.prisma, accountManagerId, clientId, 'account manager');
     // Re-arm the "hours low" alert whenever the pool is (re)configured, so a new
     // period or a raised cap can trigger a fresh alert.
@@ -701,6 +742,9 @@ export class CustomerCompaniesService {
         ...(poolChanged ? { supportAlertSentAt: null } : {}),
         // Absent leaves it be; empty or null clears it.
         ...(accountManagerId !== undefined ? { accountManagerId: accountManagerId || null } : {}),
+        // Absent leaves it be; empty clears it.
+        ...(typedCode !== undefined ? { companyCode: typedCode } : {}),
+        ...(rest.region !== undefined ? { region: rest.region?.trim() || null } : {}),
         ...(rest.ticketClosers ? { ticketClosers: [...new Set(rest.ticketClosers)] } : {}),
         updatedBy: actorId,
       },

@@ -74,6 +74,21 @@ export class ChangeRequestsController {
     sendWorkbook(res, `change-requests-${rangeStamp(dto.from, dto.to)}.xlsx`, book);
   }
 
+  /** The import template — the New Change Request form's fields (before ':id'). */
+  @Get('import-template')
+  @Roles('Admin')
+  importTemplate(@Res() res: Response) {
+    sendWorkbook(res, 'change-request-import-template.xlsx', this.crs.importTemplate());
+  }
+
+  /** Adds change requests from a sheet, one per row. Answers with a per-row account. */
+  @Post('import')
+  @Roles('Admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  importSheet(@UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.crs.importSheet(req.user.clientId, req.user, file);
+  }
+
   // The client's products a CR may be raised on (New CR form; before ':id').
   @Get('products')
   products(@Request() req: AuthedRequest, @Query('customerCompanyId') customerCompanyId?: string) {

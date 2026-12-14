@@ -11,10 +11,11 @@ import {
   Request,
   UseInterceptors,
   UploadedFiles,
+  UploadedFile,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
 import { randomUUID } from 'crypto';
@@ -60,6 +61,23 @@ export class TicketsController {
    * could not already open. No guard beyond the controller's: whoever can see
    * the ticket list can download the rows in it, customers included.
    */
+  /** The import template — the New Ticket form's fields (before ':id'). */
+  @Get('import-template')
+  @UseGuards(RolesGuard)
+  @Roles('Admin')
+  importTemplate(@Res() res: Response) {
+    sendWorkbook(res, 'ticket-import-template.xlsx', this.ticketsService.importTemplate());
+  }
+
+  /** Adds tickets from a sheet, one per row. Answers with a per-row account. */
+  @Post('import')
+  @UseGuards(RolesGuard)
+  @Roles('Admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  importSheet(@UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.ticketsService.importSheet(req.user.clientId, req.user, file);
+  }
+
   @Post('export')
   async exportTickets(
     @Body() dto: ExportTicketsDto,

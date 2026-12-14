@@ -13,9 +13,11 @@ class SupportHoursFields {
 export class CreateCompanyDto extends SupportHoursFields {
   @IsString() name!: string;
   @IsOptional() @IsString() code?: string;
+  @IsOptional() @IsString() companyCode?: string | null;
   @IsOptional() @IsEmail() contactEmail?: string;
   @IsOptional() @IsString() contactPerson?: string;
   @IsOptional() @IsString() contactNumber?: string;
+  @IsOptional() @IsString() region?: string | null;
   @IsOptional() @IsInt() @Min(1) @Max(50) maxContacts?: number;
   @IsOptional() @IsString() status?: string;
   // What the client bought — the New Client form requires it; the import leaves it
@@ -44,9 +46,11 @@ export class CustomerAdminDto {
 export class UpdateCompanyDto extends SupportHoursFields {
   @IsOptional() @IsString() name?: string;
   @IsOptional() @IsString() code?: string;
+  @IsOptional() @IsString() companyCode?: string | null;
   @IsOptional() @IsEmail() contactEmail?: string;
   @IsOptional() @IsString() contactPerson?: string;
   @IsOptional() @IsString() contactNumber?: string;
+  @IsOptional() @IsString() region?: string | null;
   @IsOptional() @IsInt() @Min(1) @Max(50) maxContacts?: number;
   @IsOptional() @IsString() status?: string;
   @IsOptional() @IsArray() @IsString({ each: true }) productIds?: string[];

@@ -37,11 +37,14 @@ export class DataCleanupService {
   private async counts(clientId: string): Promise<Record<CleanupKey, number>> {
     const p = this.prisma;
     const where = { where: { clientId } };
-    const [tickets, projects, changes, visits, timesheets, notifications, communications, albums, assets, clients, users] =
+    const [tickets, projects, changes, trs, kb, bugs, visits, timesheets, notifications, communications, albums, assets, clients, users] =
       await Promise.all([
         p.ticket.count(where),
         p.project.count(where),
         p.changeRequest.count(where),
+        p.transportRequest.count(where),
+        p.kbArticle.count(where),
+        p.bugReport.count(where),
         p.clientVisit.count(where),
         p.projectTimesheet.count({ where: { project: { clientId } } }),
         p.notification.count(where),
@@ -55,6 +58,9 @@ export class DataCleanupService {
       TICKETS: tickets,
       PROJECTS: projects,
       CHANGE_REQUESTS: changes,
+      TR_REVIEW: trs,
+      KNOWLEDGE_BASE: kb,
+      BUG_REPORTS: bugs,
       VISITS_TIMESHEETS: visits + timesheets,
       NOTIFICATIONS: notifications,
       COMMUNICATIONS_GALLERY: communications + albums,
@@ -154,6 +160,24 @@ export class DataCleanupService {
         await tx.changeRequest.deleteMany({ where: { clientId } });
         await tx.client.update({ where: { id: clientId }, data: { crSequence: 0 } });
         return;
+      case 'TR_REVIEW':
+        // Status history goes with each TR (cascade).
+        await tx.transportRequest.deleteMany({ where: { clientId } });
+        return;
+      case 'KNOWLEDGE_BASE':
+        push(await tx.kbAttachment.findMany({ where: { article: { clientId } }, select: { filePath: true } }));
+        await tx.kbArticle.deleteMany({ where: { clientId } });
+        await tx.client.update({ where: { id: clientId }, data: { kbSequence: 0 } });
+        return;
+      case 'BUG_REPORTS': {
+        // Screenshots on the reports and on their comments; comments and history cascade.
+        const shots = (v: unknown) => ((v as { filePath: string }[] | null) ?? []).map((a) => ({ filePath: a.filePath }));
+        for (const b of await tx.bugReport.findMany({ where: { clientId }, select: { attachments: true } })) push(shots(b.attachments));
+        for (const c of await tx.bugComment.findMany({ where: { bug: { clientId } }, select: { attachments: true } })) push(shots(c.attachments));
+        await tx.bugReport.deleteMany({ where: { clientId } });
+        await tx.client.update({ where: { id: clientId }, data: { bugSequence: 0 } });
+        return;
+      }
       case 'VISITS_TIMESHEETS':
         await tx.clientVisit.deleteMany({ where: { clientId } });
         await tx.projectTimesheet.deleteMany({ where: { project: { clientId } } });

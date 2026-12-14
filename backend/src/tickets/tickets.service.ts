@@ -18,7 +18,10 @@ import { UpdateTicketDto } from './dto/update-ticket.dto';
 import { CreateWorklogDto, UpdateWorklogDto } from './dto/worklog.dto';
 import { SETTLED_TASK_STATUSES, TICKET_READY_TASK_STATUSES } from '../tasks/task-status';
 import { productOffForClient } from '../customer-companies/module-switch';
-import { exportSheet as buildSheet, tenantDateFormat } from '../lib/spreadsheet';
+import { exportSheet as buildSheet, tenantDateFormat, importTemplate, readSheet, rowReader, asText, asEnum, errorText, type ImportResult } from '../lib/spreadsheet';
+import { TICKET_IMPORT_COLUMNS, TICKET_IMPORT_NOTES } from './ticket-import-sheet';
+import { clientMatcher, picklistMatcher } from '../lib/import-lookups';
+import { staffMatcher } from '../lib/staff-lookup';
 import { TICKET_COLUMNS, type TicketSheetRow } from './ticket-sheet';
 import {
   FREE_STATUS_LABELS, issueTypeLabel, offeredIssueTypes, pickLeastLoaded, routingIssueType, type AgentPicker,
@@ -1431,6 +1434,107 @@ export class TicketsService {
    * passes the approval gate and is routed to a consultant on creation, and a
    * spreadsheet row cannot stand in for any of that.
    */
+  /** The New Ticket form's fields as a blank sheet, with an Instructions tab. */
+  importTemplate() {
+    return importTemplate('Tickets', TICKET_IMPORT_COLUMNS, TICKET_IMPORT_NOTES);
+  }
+
+  /**
+   * Adds tickets from a sheet, one per row, each through `create` as the Admin
+   * who imports it — exactly what the New Ticket form does for staff (template
+   * required fields, the client's products and modules, numbering). Rows run
+   * serially and answer in the per-row account.
+   */
+  async importSheet(clientId: string, viewer: TicketViewer, file?: Express.Multer.File): Promise<ImportResult> {
+    const records = readSheet(file);
+    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
+    const col = (h: string) => TICKET_IMPORT_COLUMNS.find((c) => c.header === h)!;
+
+    const templates = await this.prisma.template.findMany({
+      where: { clientId, isActive: true },
+      select: { id: true, name: true, isDefault: true },
+      orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }],
+    });
+    const products = await this.prisma.product.findMany({
+      where: { clientId, isActive: true },
+      select: { id: true, name: true, code: true, modules: { select: { id: true, name: true } } },
+    });
+    const findClient = await clientMatcher(this.prisma, clientId);
+    const findStaff = await staffMatcher(this.prisma, clientId);
+    const lists = {
+      priority: await picklistMatcher(this.prisma, clientId, 'priority'),
+      category: await picklistMatcher(this.prisma, clientId, 'ticketCategory'),
+      subCategory: await picklistMatcher(this.prisma, clientId, 'subCategory'),
+      department: await picklistMatcher(this.prisma, clientId, 'department'),
+    };
+
+    for (const [i, record] of records.entries()) {
+      const line = i + 2;
+      try {
+        if (!Object.values(record).some((v) => asText(v))) continue;
+        const read = rowReader(record);
+        const cell = (h: string) => asText(read(col(h)));
+        const lower = (s: string) => s.trim().toLowerCase();
+
+        const templateText = cell('Template');
+        const template = templateText ? templates.find((t) => lower(t.name) === lower(templateText)) : templates[0];
+        if (!template) {
+          throw new BadRequestException(templateText ? `Template "${templateText}" is not an active template` : 'There is no active ticket template');
+        }
+
+        const productText = cell('Product');
+        if (!productText) throw new BadRequestException('Product is required');
+        const productHits = products.filter((p) => lower(p.name) === lower(productText) || lower(p.code ?? '') === lower(productText));
+        if (!productHits.length) throw new BadRequestException(`Product "${productText}" is not an active product`);
+        if (productHits.length > 1) throw new BadRequestException(`More than one product matches "${productText}" — use its code`);
+        const product = productHits[0];
+        const moduleText = cell('Module');
+        const module = moduleText ? product.modules.find((m) => lower(m.name) === lower(moduleText)) : undefined;
+        if (moduleText && !module) throw new BadRequestException(`Module "${moduleText}" is not a module of ${product.name}`);
+
+        const clientText = cell('Client');
+        const company = clientText ? findClient(clientText, 'Client') : null;
+        const pick = (h: string, find: (t: string, l: string) => string) => {
+          const t = cell(h);
+          return t ? find(t, h) : undefined;
+        };
+        const agentText = cell('Assigned agent');
+        let agentId: string | undefined;
+        if (agentText) {
+          const m = findStaff(agentText);
+          if (!m.id) throw new BadRequestException(`Assigned agent "${agentText}": ${m.problem}`);
+          agentId = m.id;
+        }
+        const issueType = asEnum(read(col('Issue type')), ['TECHNICAL', 'FUNCTIONAL', 'OTHERS'],
+          { TECHNICAL: 'Technical', FUNCTIONAL: 'Functional', OTHERS: 'Other' }, 'Issue type');
+
+        await this.create({
+          templateId: template.id,
+          customerCompanyId: company?.id,
+          customerName: company?.name,
+          productId: product.id,
+          moduleId: module?.id,
+          consultantType: (issueType ?? undefined) as CreateTicketDto['consultantType'],
+          priority: pick('Priority', lists.priority),
+          subject: cell('Subject') || undefined,
+          description: cell('Description') || undefined,
+          ticketCategory: pick('Category', lists.category),
+          subCategory: pick('Sub category', lists.subCategory),
+          department: pick('Department', lists.department),
+          requestorName: cell('Requester name') || undefined,
+          requestorEmail: cell('Requester email') || undefined,
+          requestorContact: cell('Requester contact') || undefined,
+          technicianUserIds: agentId ? [agentId] : undefined,
+        } as CreateTicketDto, clientId, viewer.id, viewer);
+        result.created += 1;
+      } catch (e) {
+        result.skipped += 1;
+        result.errors.push({ row: line, message: errorText(e) });
+      }
+    }
+    return result;
+  }
+
   async exportSheet(clientId: string, viewer: TicketViewer, ids?: string[]) {
     const where = await this.visibleTicketWhere(clientId, viewer);
     const tickets = await this.prisma.ticket.findMany({

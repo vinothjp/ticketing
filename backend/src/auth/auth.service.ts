@@ -316,8 +316,10 @@ export class AuthService {
   }
 
   async forgotPassword(dto: ForgotPasswordDto) {
-    const user = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+    // Matched ignoring case and surrounding spaces, as login matches an email —
+    // `Admin@rbac.com` used to find nobody and silently send nothing.
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: dto.email.trim(), mode: 'insensitive' }, isActive: true },
     });
 
     // Always return success to prevent email enumeration
@@ -333,8 +335,10 @@ export class AuthService {
       data: { resetToken: token, resetTokenExp: expiry },
     });
 
-    const smtpConfig = await this.prisma.smtpConfig.findUnique({ where: { id: 'global' } });
-    if (smtpConfig?.enabled && smtpConfig.host && smtpConfig.username && smtpConfig.passwordEncrypted) {
+    // Sent like every other email: the user's organization's own mail settings,
+    // else the global ones. It used to check only the global settings, so a
+    // tenant with working mail of its own sent nothing when the global was off.
+    if (await this.mailer.isConfigured(user.clientId)) {
       try {
         const frontendUrl = this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:5173';
         const resetUrl = `${frontendUrl}/reset-password?token=${token}`;

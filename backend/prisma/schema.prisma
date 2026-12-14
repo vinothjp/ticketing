@@ -69,7 +69,8 @@ model Client {
   projectSequence Int @default(0)
   crSequence   Int @default(0)
   clientVisitSequence Int @default(0) @map("clientLogSequence")
-  // Powers CustomerCompany.companyCode (CC-000001), the auto-generated client id.
+  // DORMANT — powered CustomerCompany.companyCode (CC-000001) while it was
+  // generated; the code is now typed (client request), so nothing reads it.
   companySequence Int @default(0)
   // How many days after a ticket is resolved it may still be reopened. Tenant-
   // editable on the Organization screen; past the window the UI sends the user
@@ -234,7 +235,8 @@ model CustomerCompany {
   name         String
   // "Short name" in the UI: admin-typed, optional, not unique.
   code         String?
-  // Auto-generated on create from Client.companySequence; never typed or edited.
+  // Typed by an Admin (client request), optional, any letters or digits, unique
+  // per tenant ignoring case. Clients created before keep their CC-000001 code.
   companyCode  String?
   // DORMANT — the per-client department filter on the New Ticket form was
   // withdrawn (client request). Nothing reads or writes it; kept so the stored
@@ -243,6 +245,8 @@ model CustomerCompany {
   contactEmail String?
   contactPerson String?
   contactNumber String?
+  // Free text, typed on the New / Edit Client pages (client request).
+  region       String?
   // Client logo, stored like Client.logoUrl: "/uploads/logos/<file>".
   logoUrl      String?
   status       String   @default("ACTIVE")
@@ -359,8 +363,8 @@ model CustomerCompany {
   clientVisits ClientVisit[]
   galleryAlbums GalleryAlbum[]
 
+  // Only the company code identifies a client; names may repeat (client request).
   @@unique([clientId, companyCode])
-  @@unique([clientId, name])
   techConsultants CustomerTechConsultant[]
 }
 

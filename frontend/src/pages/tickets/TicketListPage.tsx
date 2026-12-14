@@ -20,6 +20,7 @@ import {
 import { getPriorityMeta, getSlaMeta, isOverdueTicket, isSettledStatus, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, getApprovalMeta, getReopenMeta, monthKey, monthLabel, dayKey, monthRange, agentName, type TicketSummary } from './ticketHelpers';
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
+import ImportExportBar from '@/components/ImportExportBar';
 
 interface TemplateSummary { id: string; name: string; }
 interface CompanyOption { id: string; name: string; }
@@ -319,6 +320,16 @@ export default function TicketListPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {/* Admin only: the template is the New Ticket form's fields. */}
+          {isAdmin && (
+            <ImportExportBar
+              noun="tickets"
+              templateName="ticket-import-template.xlsx"
+              templateUrl="/api/tickets/import-template"
+              importUrl="/api/tickets/import"
+              onImported={() => qc.invalidateQueries({ queryKey: ['tickets'] })}
+            />
+          )}
           {view !== 'tasks' && (
             <Button
               variant="outline"

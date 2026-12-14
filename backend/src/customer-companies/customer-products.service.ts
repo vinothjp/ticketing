@@ -1,6 +1,9 @@
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
-import { isS4Hana } from './deployment-model';
+import { isS4Hana, DEPLOYMENT_MODELS } from './deployment-model';
+import { CLIENT_PRODUCT_COLUMNS, CLIENT_PRODUCT_IMPORT_NOTES } from './client-product-sheet';
+import { importTemplate, readSheet, rowReader, asText, asDate, asEnum, errorText, type ImportResult } from '../lib/spreadsheet';
+import { staffMatcher } from '../lib/staff-lookup';
 import { CustomerCompanyProduct, CustomerCompany, Prisma } from '@prisma/client';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
@@ -742,6 +745,105 @@ export class CustomerProductsService {
     return cp;
   }
 
+
+  // ---- Client screen: import products --------------------------------------
+
+  /** The Assign a product page's fields as a blank sheet, with an Instructions tab. */
+  productImportTemplate() {
+    return importTemplate('Products', CLIENT_PRODUCT_COLUMNS, CLIENT_PRODUCT_IMPORT_NOTES);
+  }
+
+  /**
+   * Assigns products to one client from a sheet, one row per product. A new
+   * product goes through `assignProduct`, exactly as the Assign a product page
+   * does; one the client already has keeps its terms (re-assigning would reset
+   * them and the hours used) and only its deployment model and project manager
+   * are updated. Rows run serially, and each answers in the per-row account.
+   */
+  async importProductsSheet(companyId: string, clientId: string, actorId: string, file?: Express.Multer.File): Promise<ImportResult> {
+    await this.ownedCompany(companyId, clientId);
+    const records = readSheet(file);
+    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
+    const col = (h: string) => CLIENT_PRODUCT_COLUMNS.find((c) => c.header === h)!;
+
+    const products = await this.prisma.product.findMany({ where: { clientId }, select: { id: true, name: true, code: true } });
+    const byName = new Map<string, typeof products>();
+    for (const p of products) {
+      for (const key of new Set([p.name, p.code].map((k) => k?.trim().toLowerCase()).filter(Boolean) as string[])) {
+        byName.set(key, [...(byName.get(key) ?? []), p]);
+      }
+    }
+    const matchStaff = await staffMatcher(this.prisma, clientId);
+    const MODEL_LABELS: Record<string, string> = { PRIVATE_CLOUD: 'Private Cloud', PUBLIC_CLOUD: 'Public Cloud', ON_PREMISES: 'On-Premises' };
+
+    for (const [i, record] of records.entries()) {
+      const line = i + 2;
+      try {
+        if (!Object.values(record).some((v) => asText(v))) continue;
+        const read = rowReader(record);
+        const cell = (h: string) => asText(read(col(h)));
+
+        const productText = cell('Product');
+        if (!productText) throw new BadRequestException('Product is required');
+        const hits = byName.get(productText.toLowerCase()) ?? [];
+        if (!hits.length) throw new BadRequestException(`Product "${productText}" is not on the Products screen`);
+        if (hits.length > 1) throw new BadRequestException(`More than one product matches "${productText}" — use its code`);
+        const product = hits[0];
+
+        const deploymentModel = (asEnum(read(col('Deployment model')), DEPLOYMENT_MODELS, MODEL_LABELS, 'Deployment model') ?? undefined) as
+          (typeof DEPLOYMENT_MODELS)[number] | undefined;
+
+        let managerId: string | undefined;
+        let note: string | null = null;
+        const managerText = cell('Project manager');
+        if (managerText) {
+          const m = matchStaff(managerText);
+          if (m.id) managerId = m.id;
+          else note = `Project manager "${managerText}" left blank — ${m.problem}. The rest of the row was saved.`;
+        }
+
+        const existing = await this.prisma.customerCompanyProduct.findUnique({
+          where: { customerCompanyId_productId: { customerCompanyId: companyId, productId: product.id } },
+          select: { id: true },
+        });
+        if (existing) {
+          if (deploymentModel && isS4Hana(product.name)) await this.setDeploymentModel(existing.id, deploymentModel, clientId);
+          if (managerId) await this.setProductManager(existing.id, managerId, clientId);
+          result.updated += 1;
+        } else {
+          const coverage = asEnum(read(col('Coverage')), ['WARRANTY', 'AMC'], { WARRANTY: 'Warranty', AMC: 'AMC' }, 'Coverage');
+          const num = (h: string, whole: boolean) => {
+            const t = cell(h);
+            if (!t) return undefined;
+            const n = Number(t);
+            if (!Number.isFinite(n) || n < 0 || (whole && !Number.isInteger(n))) {
+              throw new BadRequestException(`${h}: "${t}" is not a ${whole ? 'whole ' : ''}number`);
+            }
+            return n;
+          };
+          const hours = num('Support hours', true);
+          const cp = await this.assignProduct(companyId, {
+            productId: product.id,
+            deploymentModel,
+            coverageType: (coverage ?? 'WARRANTY') as 'WARRANTY' | 'AMC',
+            startDate: asDate(read(col('Start date')), 'Start date') ?? undefined,
+            endDate: asDate(read(col('End date')), 'End date') ?? undefined,
+            supportHoursUnlimited: hours === undefined,
+            supportHours: hours,
+            visits: num('Visits / month', true),
+            contractAmount: coverage === 'AMC' ? num('Contract amount', false) : undefined,
+          }, clientId, actorId);
+          if (managerId) await this.setProductManager(cp.id, managerId, clientId);
+          result.created += 1;
+        }
+        if (note) result.errors.push({ row: line, message: note });
+      } catch (e) {
+        result.skipped += 1;
+        result.errors.push({ row: line, message: errorText(e) });
+      }
+    }
+    return result;
+  }
 
   private async ownedCp(cpId: string, clientId: string) {
     const cp = await this.prisma.customerCompanyProduct.findFirst({

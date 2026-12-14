@@ -337,6 +337,21 @@ export class CustomerCompaniesController {
   }
 
   /** The blank import template — the same columns, with an Instructions sheet. */
+  /** The client screen's "Import products" template — the Assign a product page's fields. */
+  @Get('products/import-template')
+  @Roles('Admin')
+  productTemplate(@Res() res: Response) {
+    sendWorkbook(res, 'client-products-import-template.xlsx', this.customerProducts.productImportTemplate());
+  }
+
+  /** Assigns products to this one client from a sheet. Answers with a per-row account. */
+  @Post(':id/products/import')
+  @Roles('Admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  importProducts(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.customerProducts.importProductsSheet(id, req.user.clientId, req.user.id, file);
+  }
+
   @Get('import-template')
   @Roles('Admin')
   clientTemplate(@Res() res: Response) {

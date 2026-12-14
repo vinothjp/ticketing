@@ -26,6 +26,7 @@ import { useAuth } from '../../context/AuthContext';
 import CoverageMeter, { wholeHrs } from '@/components/CoverageMeter';
 import { cn } from '@/lib/utils';
 import { useDateFormat } from '@/lib/dateFormat';
+import ImportExportBar from '@/components/ImportExportBar';
 
 interface Pool { allocated: number | null; used: number; left: number | null }
 interface Cov { end: string | null; label: string; pct: number; active: boolean }
@@ -79,6 +80,18 @@ export default function ClientDetailPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  // Import products: the Assign a product page's fields, for this client only.
+  const productImport = (
+    <ImportExportBar
+      noun="products"
+      templateName="client-products-import-template.xlsx"
+      templateUrl="/api/customer-companies/products/import-template"
+      importUrl={`/api/customer-companies/${companyId}/products/import`}
+      onImported={() => {
+        for (const key of ['client-products', 'client-contract', 'client']) qc.invalidateQueries({ queryKey: [key, companyId] });
+      }}
+    />
+  );
 
   const { data: client } = useQuery<Client>({ queryKey: ['client', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}`)).data });
   const { data: products = [] } = useQuery<Purchased[]>({ queryKey: ['client-products', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}/purchased-products`)).data });
@@ -297,7 +310,7 @@ export default function ClientDetailPage() {
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-base font-semibold text-foreground">Products covered</h2>
-              {isAdmin && <Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button>}
+              {isAdmin && <div className="flex flex-wrap items-center gap-2">{productImport}<Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button></div>}
             </div>
             {products.length === 0 ? (
               <p className="text-sm text-muted-foreground">No products yet — use “Assign a product”.</p>
@@ -460,7 +473,7 @@ export default function ClientDetailPage() {
       <section className="mb-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-foreground">Products</h2>
-          {isAdmin && <Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button>}
+          {isAdmin && <div className="flex flex-wrap items-center gap-2">{productImport}<Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button></div>}
         </div>
         {products.length === 0 ? <p className="text-sm text-muted-foreground">No products yet — use “Assign a product”.</p> : (
           <div className="grid gap-3 md:grid-cols-2">

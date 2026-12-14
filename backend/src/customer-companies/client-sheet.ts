@@ -4,10 +4,13 @@ import { CLIENT_TYPE_LABELS, type ClientType } from './client-type';
 /** One client as the export writes it — the row `list()` already builds. */
 export interface ClientSheetRow {
   name: string;
+  companyCode?: string | null;
   code?: string | null;
   contactPerson?: string | null;
   contactEmail?: string | null;
   contactNumber?: string | null;
+  region?: string | null;
+  accountManagerName?: string | null;
   maxContacts: number;
   status: string;
   clientType?: string | null;
@@ -27,9 +30,9 @@ export const CLIENT_STATUS_LABELS: Record<string, string> = {
  * The client list's columns — the export, the template and the import's header
  * matching, from one list.
  *
- * The match key is `Code`, falling back to `Client name`: a code is optional
- * (an admin types it), while the name always exists and is already unique per
- * tenant, which is what `create` enforces.
+ * The only match key is `Company code` (typed, unique per tenant). Client names
+ * and Short names may repeat across clients, so neither decides which client a
+ * row updates; a row with a blank or new company code adds a client.
  *
  * The contract deliberately is not here. Its scope decides which support-hours
  * pool governs a client — switching it blanks the terms being entered and
@@ -42,12 +45,17 @@ export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
   {
     header: 'Client name', aliases: ['name', 'company', 'company name'], width: 28,
     value: (r) => r.name,
-    note: 'Required. Unique within your organization, and the fallback match key for a row with no code.',
+    note: 'Required. Names may repeat — the company code decides which client a row updates.',
   },
   {
-    header: 'Code', aliases: ['client code', 'company code'], width: 14,
+    header: 'Company code', width: 16,
+    value: (r) => r.companyCode ?? '',
+    note: 'Optional, any letters or digits, unique within your organization. The match key: a company code already in use updates that client; a blank or new one adds a client.',
+  },
+  {
+    header: 'Code', aliases: ['short name', 'client code'], width: 14,
     value: (r) => r.code ?? '',
-    note: 'The match key. A code already in use updates that client; anything else adds one.',
+    note: 'The client\'s Short name. Optional, and may repeat across clients — it never decides which client a row updates.',
   },
   {
     header: 'Contact person', aliases: ['contact'], width: 22,
@@ -63,6 +71,16 @@ export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
     header: 'Contact number', aliases: ['phone', 'contact phone'], width: 18,
     value: (r) => r.contactNumber ?? '',
     note: 'Free text.',
+  },
+  {
+    header: 'Region', width: 18,
+    value: (r) => r.region ?? '',
+    note: 'Free text, e.g. Coimbatore. Blank keeps the current region.',
+  },
+  {
+    header: 'Account manager', width: 22,
+    value: (r) => r.accountManagerName ?? '',
+    note: 'An active staff member\'s full name, employee ID or username; "none" clears it. Blank keeps the current one. One that can\'t be matched (unknown, inactive or a shared name) is left blank and listed — the rest of the row still saves.',
   },
   {
     header: 'Max contacts', aliases: ['contact limit'], width: 14,
@@ -95,7 +113,7 @@ export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
 
 export const CLIENT_IMPORT_NOTES = [
   'Fill one row per client. The first row must stay as the headers.',
-  'A row whose Code (or, failing that, Client name) already exists updates that client instead of adding one.',
+  'A row whose Company code already exists updates that client; a row with a blank or new Company code adds a client.',
   'On an update, a blank cell leaves the stored value alone — clear a field on the client screen instead.',
   'Client type (AMC, Implementation, Integration or Job Work) is set when a client is added; blank adds it as AMC. To change an existing client\'s type, use its own screen.',
   'Contract terms, the purchase order and consultants are set on the client\'s own screen, not here — switching a client\'s contract scope moves which support-hours pool governs them.',

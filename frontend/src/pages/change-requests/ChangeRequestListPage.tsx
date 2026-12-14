@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Plus, Search, ChevronLeft, ChevronRight, Download,
   Hash, AlignLeft, User, Milestone, Building2 } from 'lucide-react';
@@ -10,6 +10,7 @@ import api from '../../lib/api';
 import { blobErrorMessage, downloadFilePost } from '../../lib/download';
 import { monthKey, monthLabel, monthRange } from '../tickets/ticketHelpers';
 import { useAuth } from '../../context/AuthContext';
+import ImportExportBar from '@/components/ImportExportBar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -120,6 +121,7 @@ export default function ChangeRequestListPage() {
   const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const isAdmin = !!user?.roles.includes('Admin');
+  const qc = useQueryClient();
 
   // Export what the list is showing (client request): its search, stage, month
   // and tile, in its order — the server reads the rows through the list's own
@@ -182,10 +184,22 @@ export default function ChangeRequestListPage() {
         <span className="text-sm text-muted-foreground">
           {filtered.length} change request{filtered.length === 1 ? '' : 's'}
         </span>
-        <Button variant="outline" className="ml-auto" onClick={() => exportSheet.mutate()}
-          disabled={filtered.length === 0 || exportSheet.isPending}>
-          <Download className="size-4" /> {exportSheet.isPending ? 'Exporting…' : 'Export'}
-        </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {/* Admin only: the template is the New Change Request form's fields. */}
+          {isAdmin && (
+            <ImportExportBar
+              noun="change requests"
+              templateName="change-request-import-template.xlsx"
+              templateUrl="/api/change-requests/import-template"
+              importUrl="/api/change-requests/import"
+              onImported={() => qc.invalidateQueries({ queryKey: ['change-requests'] })}
+            />
+          )}
+          <Button variant="outline" onClick={() => exportSheet.mutate()}
+            disabled={filtered.length === 0 || exportSheet.isPending}>
+            <Download className="size-4" /> {exportSheet.isPending ? 'Exporting…' : 'Export'}
+          </Button>
+        </div>
       </div>
 
       {isLoading ? (

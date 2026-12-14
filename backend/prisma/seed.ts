@@ -560,11 +560,12 @@ async function main() {
   ];
   const companyIds: Record<string, string> = {};
   for (const cs of companySpecs) {
-    const company = await prisma.customerCompany.upsert({
-      where: { clientId_name: { clientId: client.id, name: cs.name } },
-      update: { code: cs.code },
-      create: { clientId: client.id, name: cs.name, code: cs.code, maxContacts: 5 },
-    });
+    // Client names are no longer unique (only the company code is), so this
+    // finds the seeded client by name rather than upserting on a name key.
+    const found = await prisma.customerCompany.findFirst({ where: { clientId: client.id, name: cs.name } });
+    const company = found
+      ? await prisma.customerCompany.update({ where: { id: found.id }, data: { code: cs.code } })
+      : await prisma.customerCompany.create({ data: { clientId: client.id, name: cs.name, code: cs.code, maxContacts: 5 } });
     companyIds[cs.name] = company.id;
     for (const ct of cs.contacts) {
       const existing = await prisma.user.findUnique({ where: { email: ct.email } });

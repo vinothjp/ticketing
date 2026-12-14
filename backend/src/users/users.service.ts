@@ -219,11 +219,16 @@ export class UsersService {
    * to username.
    *
    * Every row goes through the ordinary `create` / `update`, so the licence seat
-   * limit, the unique employee ID, the username/email conflict check and the
-   * Manager-role rule all apply exactly as they do on the form — an import is a
-   * fast way to type, not a second way in. Rows run **serially**: the seat limit
-   * and the uniqueness checks count what earlier rows have already written, which
-   * a `Promise.all` would race past.
+   * limit, the unique employee ID and the username/email conflict check apply
+   * exactly as they do on the form. Rows run **serially**: the seat limit and the
+   * uniqueness checks count what earlier rows have already written, which a
+   * `Promise.all` would race past.
+   *
+   * Roles come with it (client request — a migration can't stop to assign roles
+   * by hand on the live site): a new employee gets **Viewer**, and a staff member
+   * named in someone's Manager cell gets **Manager** in place of Viewer (Manager
+   * carries every Viewer right; other roles, e.g. Admin, are kept). So the usual
+   * run is two imports — the people, then the sheet with the Manager column.
    */
   async importEmployees(clientId: string, actorId: string, file?: Express.Multer.File): Promise<ImportResult> {
     const records = readSheet(file);
@@ -243,18 +248,33 @@ export class UsersService {
       status: column('Status'),
     };
 
-    // The manager candidates, once — a manager is a staff user carrying the
-    // Manager role, and a sheet may name them by code, full name or login.
-    const managers = await this.prisma.user.findMany({
-      where: { clientId, customerCompanyId: null, userRoles: { some: { role: { name: 'Manager' } } } },
-      select: { id: true, employeeId: true, name: true, username: true },
-    });
-    const managerBy = new Map<string, string>();
-    for (const m of managers) {
-      for (const key of [m.employeeId, m.name, m.username]) {
-        if (key) managerBy.set(key.trim().toLowerCase(), m.id);
+    // The two roles the import hands out (see above).
+    const [viewerRole, managerRole] = await Promise.all(
+      ['Viewer', 'Manager'].map((name) => this.prisma.role.findFirst({ where: { clientId, name }, select: { id: true } })),
+    );
+    if (!viewerRole || !managerRole) throw new BadRequestException('The Viewer and Manager roles must both exist');
+
+    // The staff member a Manager cell names — by employee ID, full name or
+    // username, ignoring case — looked up per row, so someone an earlier row of
+    // this sheet created is found too. Between people of one name, the one
+    // active person wins; otherwise the name is ambiguous.
+    const findManager = async (text: string) => {
+      const exact = { equals: text, mode: 'insensitive' as const };
+      const hits = await this.prisma.user.findMany({
+        where: { clientId, customerCompanyId: null, OR: [{ employeeId: exact }, { name: exact }, { username: exact }] },
+        select: { id: true, isActive: true, userRoles: { select: { roleId: true } } },
+      });
+      const active = hits.filter((u) => u.isActive);
+      const pick = hits.length === 1 ? hits : active.length === 1 ? active : [];
+      if (!pick.length) {
+        throw new BadRequestException(
+          hits.length
+            ? `Manager: more than one staff user is named "${text}" — use their employee ID`
+            : `Manager: no staff user matches "${text}"`,
+        );
       }
-    }
+      return pick[0];
+    };
 
     for (const [i, record] of records.entries()) {
       const line = i + 2; // the header is row 1, so a sheet row is its index + 2
@@ -299,13 +319,16 @@ export class UsersService {
           if (['none', 'no manager', '-'].includes(managerCell.toLowerCase())) {
             fields.managerId = null;
           } else {
-            const managerId = managerBy.get(managerCell.toLowerCase());
-            if (!managerId) {
-              throw new BadRequestException(
-                `Manager: no staff user with the Manager role matches "${managerCell}"`,
+            const manager = await findManager(managerCell);
+            if (matched && manager.id === matched.id) throw new BadRequestException('A user cannot be their own manager');
+            // Named as someone's manager: Manager in place of Viewer, other roles kept.
+            const roleIds = manager.userRoles.map((r) => r.roleId);
+            if (!roleIds.includes(managerRole.id)) {
+              await this.assignRoles(
+                manager.id, [...roleIds.filter((id) => id !== viewerRole.id), managerRole.id], clientId, actorId,
               );
             }
-            fields.managerId = managerId;
+            fields.managerId = manager.id;
           }
         }
 
@@ -340,8 +363,9 @@ export class UsersService {
           // isActive is not a create field — a new employee starts active, so a
           // row asking for Inactive is deactivated straight after.
           const { isActive, ...creatable } = fields;
+          // A new employee starts as Viewer (an agent) — the import's one default role.
           const created = await this.create(
-            { ...creatable, username, email, password, employeeId: employeeId || undefined } as CreateUserDto,
+            { ...creatable, username, email, password, employeeId: employeeId || undefined, roleIds: [viewerRole.id] } as CreateUserDto,
             clientId,
             actorId,
           );

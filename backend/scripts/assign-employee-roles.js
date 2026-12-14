@@ -3,7 +3,8 @@
  * step between import pass 1 (employees) and pass 2 (Manager column), which
  * otherwise is done by hand on the Users screen:
  *
- *   1. everyone named in the file's Manager column gets Viewer + Manager
+ *   1. everyone named in the file's Manager column gets Manager in place of
+ *      Viewer (Manager carries every Viewer right; other roles are kept)
  *      (matched by full name; a name two active people share is skipped);
  *   2. every other employee in the file who has no role yet gets Viewer.
  *
@@ -80,7 +81,7 @@ async function main() {
     if (hits.length > 1) { out.ambiguous.push(`${name} (${hits.map((u) => u.employeeId || u.username).join(', ')})`); continue; }
     const u = hits[0];
     if (roleNames(u).includes('Manager')) { out.managersAlready.push(name); continue; }
-    try { await give(u, [...new Set([...roleIds(u), viewer, manager])]); out.managersGiven.push(name); }
+    try { await give(u, [...new Set([...roleIds(u).filter((id) => id !== viewer), manager])]); out.managersGiven.push(name); }
     catch (e) { out.failed.push(String(e.message)); }
   }
 
@@ -90,7 +91,7 @@ async function main() {
     try { await give(u, [viewer]); out.viewerGiven += 1; } catch (e) { out.failed.push(String(e.message)); }
   }
 
-  console.log(`Managers given Viewer + Manager: ${out.managersGiven.length}`);
+  console.log(`Managers given Manager:          ${out.managersGiven.length}`);
   console.log(`Managers who already had it:     ${out.managersAlready.length}`);
   console.log(`Managers not found:              ${out.notFound.length}${out.notFound.length ? ' — ' + out.notFound.join('; ') : ''}`);
   console.log(`Managers ambiguous (skipped):    ${out.ambiguous.length}${out.ambiguous.length ? ' — ' + out.ambiguous.join('; ') : ''}`);

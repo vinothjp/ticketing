@@ -66,7 +66,7 @@ export const EMPLOYEE_COLUMNS: SheetColumn<EmployeeSheetRow>[] = [
   {
     header: 'Manager', aliases: ['reports to', 'manager name'], width: 22,
     value: (r) => r.manager?.name || r.manager?.username || '',
-    note: 'The manager\'s employee ID, name or username. They must be a staff user carrying the Manager role. Use "none" to clear a manager.',
+    note: 'The manager\'s employee ID, name or username — any staff user; one who isn\'t a Manager yet is given the Manager role (in place of Viewer). Use "none" to clear a manager.',
   },
   {
     header: 'Status', aliases: ['active'], width: 12,

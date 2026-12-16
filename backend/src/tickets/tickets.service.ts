@@ -20,6 +20,7 @@ import { SETTLED_TASK_STATUSES, TICKET_READY_TASK_STATUSES } from '../tasks/task
 import { productOffForClient } from '../customer-companies/module-switch';
 import { exportSheet as buildSheet, tenantDateFormat, importTemplate, readSheet, rowReader, asText, asEnum, errorText, type ImportResult } from '../lib/spreadsheet';
 import { TICKET_IMPORT_COLUMNS, TICKET_IMPORT_NOTES } from './ticket-import-sheet';
+import { importStatusLabel, importTicketDate } from './ticket-import-values';
 import { clientMatcher, picklistMatcher } from '../lib/import-lookups';
 import { staffMatcher } from '../lib/staff-lookup';
 import { TICKET_COLUMNS, type TicketSheetRow } from './ticket-sheet';
@@ -94,6 +95,20 @@ function isEmpty(value: unknown) {
 
 /** The authenticated user viewing/acting on tickets. Admins see all; others only their assigned tickets. */
 export type TicketViewer = { id: string; roles: string[]; customerCompanyId?: string | null };
+
+/**
+ * What a spreadsheet import carries over from the old system (`importSheet`):
+ * its ticket number, its date (the SLA clock runs from it) and its status.
+ */
+export type ImportedTicketFacts = {
+  ticketNumber?: string;
+  createdAt?: Date;
+  ticketStatus?: string;
+  /** The status is "Awaiting End-user Response", which pauses the SLA clock. */
+  pausesSla?: boolean;
+  /** Tell nobody: no email and no bell (the import of an old backlog). */
+  silent?: boolean;
+};
 /** The coordinates a worklog's hours are charged against: the ticket's customer + product. */
 type WorklogTicket = { id: string; customerCompanyId: string | null; productId: string | null; chargeByEstimate: boolean };
 /** An agent on either side of a reassignment. */
@@ -181,7 +196,7 @@ export class TicketsService {
     private emailTemplates: EmailTemplatesService,
   ) {}
 
-  async create(dto: CreateTicketDto, clientId: string, actorId: string, viewer?: TicketViewer) {
+  async create(dto: CreateTicketDto, clientId: string, actorId: string, viewer?: TicketViewer, imported?: ImportedTicketFacts) {
     // A customer ticket becomes active immediately and is auto-routed to a
     // consultant — unless its template needs approval (below). A customer can
     // only raise a ticket under their own company and can't self-assign
@@ -261,6 +276,9 @@ export class TicketsService {
       (await this.hasCustomerAdmin(clientId, viewer.customerCompanyId));
     // Held: no assignee, no routing and no deadline until the last approval.
     const needsApproval = needsProviderApproval || needsCustomerApproval;
+    if (imported?.ticketStatus && needsApproval) {
+      throw new BadRequestException(`A ticket on ${template.name} waits for approval, so it can't be imported with a status`);
+    }
     if (needsApproval) dto = { ...dto, technicianUserIds: [] };
 
     // With technical assistance categories on, a ticket is never given to a
@@ -317,7 +335,7 @@ export class TicketsService {
       where: { clientId, listKey: 'ticketStatus', isActive: true },
       orderBy: { sortOrder: 'asc' },
     });
-    const ticketStatus = defaultStatusOption?.value ?? 'New';
+    const ticketStatus = imported?.ticketStatus ?? defaultStatusOption?.value ?? 'New';
 
     // A Change template's ticket is registered in Change Management in the same
     // transaction (client request). The client's contract must cover CRs —
@@ -348,16 +366,17 @@ export class TicketsService {
       });
       if (sla) {
         slaHours = sla.resolutionHours;
-        slaDue = new Date(Date.now() + sla.resolutionHours * 3600 * 1000);
+        // An imported ticket's clock runs from its own date (`imported.createdAt`).
+        slaDue = new Date((imported?.createdAt?.getTime() ?? Date.now()) + sla.resolutionHours * 3600 * 1000);
       }
     }
 
     const ticket = await this.prisma.$transaction(async (tx) => {
-      const client = await tx.client.update({
+      // An imported ticket keeps its old system's number and takes none of ours.
+      const ticketNumber = imported?.ticketNumber ?? `TCK-${String((await tx.client.update({
         where: { id: clientId },
         data: { ticketSequence: { increment: 1 } },
-      });
-      const ticketNumber = `TCK-${String(client.ticketSequence).padStart(6, '0')}`;
+      })).ticketSequence).padStart(6, '0')}`;
 
       const created = await tx.ticket.create({
         data: {
@@ -368,7 +387,12 @@ export class TicketsService {
           // Seeded on creation so a brand-new ticket already reports how long it
           // has stood in its opening status, rather than nothing until someone
           // touches it.
-          statusChangedAt: new Date(),
+          statusChangedAt: imported?.createdAt ?? new Date(),
+          ...(imported?.createdAt && { createdAt: imported.createdAt }),
+          // An imported backlog already past its due date is marked escalated, so
+          // the hourly sweep doesn't mail an escalation for every old ticket.
+          ...(imported && slaDue && !needsApproval && slaDue < new Date() && { slaEscalatedFor: slaDue }),
+          ...(imported?.pausesSla && slaDue && !needsApproval && { slaPausedAt: new Date() }),
           approvalStatus: needsCustomerApproval ? 'PENDING_CUSTOMER' : needsApproval ? 'PENDING' : 'NONE',
           productId: dto.productId,
           moduleId: dto.moduleId,
@@ -431,7 +455,8 @@ export class TicketsService {
       ticketId: ticket.id,
       actorUserId: actorId,
       type: 'CREATED',
-      summary: 'Ticket created',
+      summary: imported ? 'Ticket imported' : 'Ticket created',
+      at: imported?.createdAt,
     });
     if (ticket.crNumber) {
       await this.activity.log({
@@ -458,14 +483,16 @@ export class TicketsService {
       await this.bellHeldReceipt(clientId, ticket, viewer.id, needsCustomerApproval);
     }
 
-    if (needsCustomerApproval) {
+    // An imported ticket is announced to nobody — the old system already told
+    // everyone about it, so its email and bells would all be noise.
+    if (needsCustomerApproval && !imported?.silent) {
       await this.notifyCustomerApprovalRequested(clientId, ticket, template.name, actorId, needsProviderApproval);
-    } else if (needsApproval) {
+    } else if (needsApproval && !imported?.silent) {
       await this.notifyApprovalRequested(clientId, ticket, template.name, actorId);
     }
 
     // Live now: a client's ticket is routed, then Created and the assignment go out.
-    if (!needsApproval) {
+    if (!needsApproval && !imported?.silent) {
       await this.goLive(clientId, ticket, actorId, {
         routes: isCustomerTicket,
         variant: 'raised',
@@ -1467,6 +1494,14 @@ export class TicketsService {
       subCategory: await picklistMatcher(this.prisma, clientId, 'subCategory'),
       department: await picklistMatcher(this.prisma, clientId, 'department'),
     };
+    // Carried over from the old system: its date is read on the organization's clock.
+    const org = await this.prisma.client.findUnique({ where: { id: clientId }, select: { timeZone: true } });
+    const timeZone = org?.timeZone || 'Asia/Kolkata';
+    const statuses = await this.prisma.picklistOption.findMany({
+      where: { clientId, listKey: 'ticketStatus', isActive: true },
+      orderBy: { sortOrder: 'asc' },
+      select: { value: true, label: true },
+    });
 
     for (const [i, record] of records.entries()) {
       const line = i + 2;
@@ -1475,6 +1510,31 @@ export class TicketsService {
         const read = rowReader(record);
         const cell = (h: string) => asText(read(col(h)));
         const lower = (s: string) => s.trim().toLowerCase();
+
+        const ticketNumber = cell('Ticket number') || undefined;
+        if (ticketNumber) {
+          // TCK- numbers are handed out by this system's own sequence; one
+          // imported ahead of it would collide with a later ticket.
+          if (/^tck-/i.test(ticketNumber)) throw new BadRequestException(`Ticket number ${ticketNumber}: numbers starting TCK- are kept for this system's own tickets`);
+          const taken = await this.prisma.ticket.findFirst({
+            where: { clientId, ticketNumber: { equals: ticketNumber, mode: 'insensitive' } },
+            select: { id: true },
+          });
+          if (taken) throw new BadRequestException(`Ticket number ${ticketNumber} already exists`);
+        }
+        const ticketDate = importTicketDate(read(col('Ticket date')), timeZone) ?? undefined;
+        const statusText = cell('Status');
+        let status: { value: string; label: string } | undefined;
+        if (statusText) {
+          const want = importStatusLabel(statusText);
+          status = statuses.find((o) => lower(o.label) === want || lower(o.value) === want);
+          if (!status) throw new BadRequestException(`Status: "${statusText}" is not one of ${statuses.map((o) => o.label).join(', ')}`);
+          // Finishing a ticket needs its tasks, time and resolution notes —
+          // none of which a sheet row carries — so it isn't done by import.
+          if (FINISHING_STATUS_LABELS.includes(lower(status.label))) {
+            throw new BadRequestException(`Status: ${status.label} tickets can't be imported`);
+          }
+        }
 
         const templateText = cell('Template');
         const template = templateText ? templates.find((t) => lower(t.name) === lower(templateText)) : templates[0];
@@ -1525,7 +1585,13 @@ export class TicketsService {
           requestorEmail: cell('Requester email') || undefined,
           requestorContact: cell('Requester contact') || undefined,
           technicianUserIds: agentId ? [agentId] : undefined,
-        } as CreateTicketDto, clientId, viewer.id, viewer);
+        } as CreateTicketDto, clientId, viewer.id, viewer, {
+          silent: true,
+          ticketNumber,
+          createdAt: ticketDate,
+          ticketStatus: status?.value,
+          pausesSla: status ? lower(status.label) === AWAITING_CLIENT_STATUS : false,
+        });
         result.created += 1;
       } catch (e) {
         result.skipped += 1;

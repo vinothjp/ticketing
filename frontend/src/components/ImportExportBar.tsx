@@ -17,6 +17,8 @@ export interface ImportResult {
   updated: number;
   skipped: number;
   errors: { row: number; message: string }[];
+  /** Saved, but worth knowing (a name that matched nothing yet). Only some imports send these. */
+  notes?: { row?: number; message: string }[];
 }
 
 /** One importable sheet of a screen that offers several (the Clients screen). */
@@ -86,6 +88,7 @@ export default function ImportExportBar({
         toast.warning(`${done} row(s) saved, ${res.skipped} skipped`);
       } else {
         toast.success(`${res.created} added, ${res.updated} updated`);
+        if (res.notes?.length) setResult(res);
       }
       target.current?.onImported();
     },
@@ -175,8 +178,8 @@ export default function ImportExportBar({
           <DialogHeader>
             <DialogTitle>Import finished</DialogTitle>
             <DialogDescription>
-              Everything the sheet could save has been saved. The rows below were left untouched —
-              correct them in the sheet and import it again.
+              Everything the sheet could save has been saved.
+              {result?.errors.length ? ' The rows below were left untouched — correct them in the sheet and import it again.' : ''}
             </DialogDescription>
           </DialogHeader>
 
@@ -192,7 +195,9 @@ export default function ImportExportBar({
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+          {!!result?.errors.length && (
+          <div className="rounded-lg border">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
@@ -213,6 +218,33 @@ export default function ImportExportBar({
                 ))}
               </TableBody>
             </Table>
+          </div>
+          )}
+          {/* Saved rows with something worth knowing — not skipped, nothing to fix in the sheet. */}
+          {!!result?.notes?.length && (
+            <div className="rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/50 hover:bg-muted/50">
+                    <TableHead className="w-px border-r text-xs font-semibold text-muted-foreground">
+                      Sheet row
+                    </TableHead>
+                    <TableHead className="text-xs font-semibold text-muted-foreground">
+                      Saved — worth a look
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {result.notes.map((n, i) => (
+                    <TableRow key={`${n.row ?? 'all'}-${i}`}>
+                      <TableCell className="w-px border-r tabular-nums">{n.row ?? '—'}</TableCell>
+                      <TableCell>{n.message}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
           </div>
 
           <DialogFooter>

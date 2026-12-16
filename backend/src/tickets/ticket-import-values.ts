@@ -14,12 +14,8 @@ const STATUS_SYNONYMS: Record<string, string> = {
   'solution provided': 'resolved',
 };
 
-/**
- * A Ticket date cell → that day's midnight on the organization's clock. Read
- * day first (dd-mm-yyyy, dd/mm/yyyy), as an Excel date, or as yyyy-mm-dd.
- * A day still to come is refused.
- */
-export function importTicketDate(v: unknown, timeZone: string): Date | null {
+/** A day cell read day first (dd-mm-yyyy, dd/mm/yyyy), as an Excel date, or as yyyy-mm-dd. */
+function readDay(v: unknown, label: string): [number, number, number] | null {
   const text = asText(v);
   if (!text) return null;
   let y: number, m: number, d: number;
@@ -32,15 +28,37 @@ export function importTicketDate(v: unknown, timeZone: string): Date | null {
   } else if ((hit = text.match(/^(\d{4})-(\d{2})-(\d{2})/))) {
     [y, m, d] = [Number(hit[1]), Number(hit[2]), Number(hit[3])];
   } else {
-    throw new BadRequestException(`Ticket date: "${text}" is not a date — use dd-mm-yyyy`);
+    throw new BadRequestException(`${label}: "${text}" is not a date — use dd-mm-yyyy`);
   }
   const check = new Date(Date.UTC(y, m - 1, d));
   if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
-    throw new BadRequestException(`Ticket date: "${text}" is not a date — use dd-mm-yyyy`);
+    throw new BadRequestException(`${label}: "${text}" is not a date — use dd-mm-yyyy`);
   }
-  const at = zonedMidnight(y, m, d, timeZone);
-  if (at.getTime() > Date.now()) throw new BadRequestException(`Ticket date: ${text} is in the future`);
+  return [y, m, d];
+}
+
+/**
+ * A Ticket date cell → that day's midnight on the organization's clock.
+ * A day still to come is refused.
+ */
+export function importTicketDate(v: unknown, timeZone: string, label = 'Ticket date'): Date | null {
+  const day = readDay(v, label);
+  if (!day) return null;
+  const at = zonedMidnight(...day, timeZone);
+  if (at.getTime() > Date.now()) throw new BadRequestException(`${label}: ${asText(v)} is in the future`);
   return at;
+}
+
+/**
+ * A Committed Date cell → the end of that day on the organization's clock (the
+ * ticket is due *by* it), which becomes the ticket's due date. It may be past
+ * or still to come.
+ */
+export function importDueDate(v: unknown, timeZone: string, label = 'Committed Date'): Date | null {
+  const day = readDay(v, label);
+  if (!day) return null;
+  const [y, m, d] = day;
+  return new Date(zonedMidnight(y, m, d + 1, timeZone).getTime() - 60_000);
 }
 
 /** Midnight of a calendar day in an IANA time zone, as an instant. */

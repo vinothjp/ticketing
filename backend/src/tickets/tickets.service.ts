@@ -18,10 +18,10 @@ import { UpdateTicketDto } from './dto/update-ticket.dto';
 import { CreateWorklogDto, UpdateWorklogDto } from './dto/worklog.dto';
 import { SETTLED_TASK_STATUSES, TICKET_READY_TASK_STATUSES } from '../tasks/task-status';
 import { productOffForClient } from '../customer-companies/module-switch';
-import { exportSheet as buildSheet, tenantDateFormat, importTemplate, readSheet, rowReader, asText, asEnum, errorText, type ImportResult } from '../lib/spreadsheet';
+import { exportSheet as buildSheet, tenantDateFormat, importTemplate, readSheet, rowReader, asText, errorText, type ImportResult } from '../lib/spreadsheet';
 import { TICKET_IMPORT_COLUMNS, TICKET_IMPORT_NOTES } from './ticket-import-sheet';
-import { importStatusLabel, importTicketDate } from './ticket-import-values';
-import { clientMatcher, picklistMatcher } from '../lib/import-lookups';
+import { importDueDate, importStatusLabel, importTicketDate } from './ticket-import-values';
+import { sspClientMatcher } from '../lib/ssp-client-match';
 import { staffMatcher } from '../lib/staff-lookup';
 import { TICKET_COLUMNS, type TicketSheetRow } from './ticket-sheet';
 import {
@@ -92,6 +92,9 @@ function isEmpty(value: unknown) {
     (Array.isArray(value) && value.length === 0)
   );
 }
+
+/** SSP's pending-ticket report runs to a few thousand rows (one per ticket and module). */
+const MAX_TICKET_IMPORT_ROWS = 20_000;
 
 /** The authenticated user viewing/acting on tickets. Admins see all; others only their assigned tickets. */
 export type TicketViewer = { id: string; roles: string[]; customerCompanyId?: string | null };
@@ -371,6 +374,9 @@ export class TicketsService {
       }
     }
 
+    // The due date the ticket gets: one given (an imported Committed Date), else the SLA's.
+    const dueAt = dto.dueDate ? new Date(dto.dueDate) : slaDue;
+
     const ticket = await this.prisma.$transaction(async (tx) => {
       // An imported ticket keeps its old system's number and takes none of ours.
       const ticketNumber = imported?.ticketNumber ?? `TCK-${String((await tx.client.update({
@@ -391,8 +397,8 @@ export class TicketsService {
           ...(imported?.createdAt && { createdAt: imported.createdAt }),
           // An imported backlog already past its due date is marked escalated, so
           // the hourly sweep doesn't mail an escalation for every old ticket.
-          ...(imported && slaDue && !needsApproval && slaDue < new Date() && { slaEscalatedFor: slaDue }),
-          ...(imported?.pausesSla && slaDue && !needsApproval && { slaPausedAt: new Date() }),
+          ...(imported && dueAt && !needsApproval && dueAt < new Date() && { slaEscalatedFor: dueAt }),
+          ...(imported?.pausesSla && dueAt && !needsApproval && { slaPausedAt: new Date() }),
           approvalStatus: needsCustomerApproval ? 'PENDING_CUSTOMER' : needsApproval ? 'PENDING' : 'NONE',
           productId: dto.productId,
           moduleId: dto.moduleId,
@@ -1467,34 +1473,60 @@ export class TicketsService {
   }
 
   /**
-   * Adds tickets from a sheet, one per row, each through `create` as the Admin
-   * who imports it — exactly what the New Ticket form does for staff (template
-   * required fields, the client's products and modules, numbering). Rows run
-   * serially and answer in the per-row account.
+   * Carries SSP's open tickets over from its "Ticket Pending Report" (client
+   * request): one ticket per Ticket No — SSP repeats a ticket once per module —
+   * each added through `create` as the Admin who imports it, on the default
+   * template, keeping SSP's number, date and status, its Committed Date as the
+   * due date, and announced to nobody. The client must match; an employee or a
+   * module that matches nothing is left blank and noted, the ticket still saved
+   * (the consultant list arrives later). Rows run serially and answer in the
+   * per-row account.
    */
   async importSheet(clientId: string, viewer: TicketViewer, file?: Express.Multer.File): Promise<ImportResult> {
-    const records = readSheet(file);
-    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
+    const records = readSheet(file, undefined, MAX_TICKET_IMPORT_ROWS);
+    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [], notes: [] };
     const col = (h: string) => TICKET_IMPORT_COLUMNS.find((c) => c.header === h)!;
+    const lower = (s: string) => s.trim().toLowerCase();
+    const loose = (s: string) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+
+    // Rows of one ticket (one per module) become one: the first row carries it.
+    type Row = {
+      line: number; customer: string; ticketNumber: string; dateCell: unknown; dueCell: unknown;
+      status: string; employee: string; product: string; modules: string[]; description: string;
+    };
+    const tickets = new Map<string, Row>();
+    for (const [i, record] of records.entries()) {
+      if (!Object.values(record).some((v) => asText(v))) continue;
+      const read = rowReader(record);
+      const cell = (h: string) => asText(read(col(h)));
+      const ticketNumber = cell('Ticket No');
+      const module = cell('Module');
+      const key = lower(ticketNumber);
+      const seen = ticketNumber ? tickets.get(key) : undefined;
+      if (seen) {
+        if (module && !seen.modules.some((m) => lower(m) === lower(module))) seen.modules.push(module);
+        continue;
+      }
+      tickets.set(ticketNumber ? key : `#${i}`, {
+        line: i + 2, customer: cell('Customer'), ticketNumber, dateCell: read(col('Ticket Date')),
+        dueCell: read(col('Committed Date')), status: cell('Ticket Status'), employee: cell('Employee'),
+        product: cell('Product'), modules: module ? [module] : [], description: asText(read(col('Ticket Description'))),
+      });
+    }
 
     const templates = await this.prisma.template.findMany({
       where: { clientId, isActive: true },
-      select: { id: true, name: true, isDefault: true },
+      select: { id: true, name: true },
       orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }],
     });
+    const template = templates[0];
     const products = await this.prisma.product.findMany({
       where: { clientId, isActive: true },
       select: { id: true, name: true, code: true, modules: { select: { id: true, name: true } } },
     });
-    const findClient = await clientMatcher(this.prisma, clientId);
+    const findClient = await sspClientMatcher(this.prisma, clientId);
     const findStaff = await staffMatcher(this.prisma, clientId);
-    const lists = {
-      priority: await picklistMatcher(this.prisma, clientId, 'priority'),
-      category: await picklistMatcher(this.prisma, clientId, 'ticketCategory'),
-      subCategory: await picklistMatcher(this.prisma, clientId, 'subCategory'),
-      department: await picklistMatcher(this.prisma, clientId, 'department'),
-    };
-    // Carried over from the old system: its date is read on the organization's clock.
+    // Carried over from the old system: its dates are read on the organization's clock.
     const org = await this.prisma.client.findUnique({ where: { id: clientId }, select: { timeZone: true } });
     const timeZone = org?.timeZone || 'Asia/Kolkata';
     const statuses = await this.prisma.picklistOption.findMany({
@@ -1502,101 +1534,122 @@ export class TicketsService {
       orderBy: { sortOrder: 'asc' },
       select: { value: true, label: true },
     });
+    const unmatchedStaff = new Set<string>();
+    // One note per distinct problem, naming its tickets — not one per ticket.
+    const grouped = new Map<string, { row: number; tickets: string[] }>();
+    const techOn = await techAssistanceEnabled(this.prisma, clientId);
 
-    for (const [i, record] of records.entries()) {
-      const line = i + 2;
+    for (const t of tickets.values()) {
       try {
-        if (!Object.values(record).some((v) => asText(v))) continue;
-        const read = rowReader(record);
-        const cell = (h: string) => asText(read(col(h)));
-        const lower = (s: string) => s.trim().toLowerCase();
+        if (!template) throw new BadRequestException('There is no active ticket template');
+        if (!t.ticketNumber) throw new BadRequestException('Ticket No is required');
+        // TCK- numbers are handed out by this system's own sequence; one
+        // imported ahead of it would collide with a later ticket.
+        if (/^tck-/i.test(t.ticketNumber)) throw new BadRequestException(`Ticket No ${t.ticketNumber}: numbers starting TCK- are kept for this system's own tickets`);
+        const taken = await this.prisma.ticket.findFirst({
+          where: { clientId, ticketNumber: { equals: t.ticketNumber, mode: 'insensitive' } },
+          select: { id: true },
+        });
+        if (taken) throw new BadRequestException(`Ticket No ${t.ticketNumber} already exists`);
 
-        const ticketNumber = cell('Ticket number') || undefined;
-        if (ticketNumber) {
-          // TCK- numbers are handed out by this system's own sequence; one
-          // imported ahead of it would collide with a later ticket.
-          if (/^tck-/i.test(ticketNumber)) throw new BadRequestException(`Ticket number ${ticketNumber}: numbers starting TCK- are kept for this system's own tickets`);
-          const taken = await this.prisma.ticket.findFirst({
-            where: { clientId, ticketNumber: { equals: ticketNumber, mode: 'insensitive' } },
-            select: { id: true },
-          });
-          if (taken) throw new BadRequestException(`Ticket number ${ticketNumber} already exists`);
+        if (!t.customer) throw new BadRequestException('Customer is required');
+        const company = findClient(t.ticketNumber, t.customer);
+        if ('problem' in company) throw new BadRequestException(`Customer: ${company.problem}`);
+
+        const ticketDate = importTicketDate(t.dateCell, timeZone, 'Ticket Date');
+        if (!ticketDate) throw new BadRequestException('Ticket Date is required');
+        const dueDate = importDueDate(t.dueCell, timeZone, 'Committed Date');
+
+        if (!t.status) throw new BadRequestException('Ticket Status is required');
+        const want = importStatusLabel(t.status);
+        const status = statuses.find((o) => lower(o.label) === want || lower(o.value) === want);
+        if (!status) throw new BadRequestException(`Ticket Status: "${t.status}" is not one of ${statuses.map((o) => o.label).join(', ')}`);
+        // Finishing a ticket needs its tasks, time and resolution notes —
+        // none of which a sheet row carries — so it isn't done by import.
+        if (FINISHING_STATUS_LABELS.includes(lower(status.label))) {
+          throw new BadRequestException(`Ticket Status: ${status.label} tickets can't be imported`);
         }
-        const ticketDate = importTicketDate(read(col('Ticket date')), timeZone) ?? undefined;
-        const statusText = cell('Status');
-        let status: { value: string; label: string } | undefined;
-        if (statusText) {
-          const want = importStatusLabel(statusText);
-          status = statuses.find((o) => lower(o.label) === want || lower(o.value) === want);
-          if (!status) throw new BadRequestException(`Status: "${statusText}" is not one of ${statuses.map((o) => o.label).join(', ')}`);
-          // Finishing a ticket needs its tasks, time and resolution notes —
-          // none of which a sheet row carries — so it isn't done by import.
-          if (FINISHING_STATUS_LABELS.includes(lower(status.label))) {
-            throw new BadRequestException(`Status: ${status.label} tickets can't be imported`);
+
+        if (!t.product) throw new BadRequestException('Product is required');
+        // By name or code, loosely; SSP also writes a product as "SAP <code>" (SAP B1).
+        const productHits = products.filter((p) => [loose(p.name), loose(p.code ?? '')].filter(Boolean)
+          .some((k) => k === loose(t.product) || `sap${k}` === loose(t.product)));
+        if (!productHits.length) throw new BadRequestException(`Product "${t.product}" is not an active product — rename it in the sheet to one of ours`);
+        if (productHits.length > 1) throw new BadRequestException(`More than one product matches "${t.product}" — use its code`);
+        const product = productHits[0];
+
+        const notes: string[] = [];
+        // By name, loosely, or by the code our module's name leads with ("SD" → "SD (Sales)").
+        const leading = (name: string) => loose(name.split(/[\s(/-]/)[0] ?? '');
+        const module = t.modules
+          .map((m) => product.modules.find((pm) => loose(pm.name) === loose(m))
+            ?? product.modules.find((pm) => leading(pm.name) === loose(m)))
+          .find(Boolean);
+        if (t.modules.length && !module) {
+          notes.push(`module ${t.modules.map((m) => `"${m}"`).join(', ')} is not a module of ${product.name} — left blank`);
+        } else if (module && t.modules.length > 1) {
+          notes.push(`SSP lists modules ${t.modules.join(', ')} — a ticket holds one, ${module.name} kept`);
+        }
+
+        let agentId: string | undefined;
+        if (t.employee) {
+          const m = findStaff(t.employee);
+          if (m.id) agentId = m.id;
+          else unmatchedStaff.add(t.employee);
+        }
+        // With technical assistance on, a ticket's agent must be one of the
+        // product's functional consultants (`create` refuses anyone else) — an
+        // SSP employee who isn't leaves the ticket unassigned rather than lost.
+        if (agentId && techOn) {
+          const team = await functionalTeam(this.prisma, clientId, {
+            customerCompanyId: company.id, productId: product.id, moduleId: module?.id ?? null,
+          });
+          if (!team.includes(agentId)) {
+            notes.push(`${t.employee} is not a functional consultant of ${company.name} for ${product.name} — left unassigned`);
+            agentId = undefined;
           }
         }
 
-        const templateText = cell('Template');
-        const template = templateText ? templates.find((t) => lower(t.name) === lower(templateText)) : templates[0];
-        if (!template) {
-          throw new BadRequestException(templateText ? `Template "${templateText}" is not an active template` : 'There is no active ticket template');
-        }
-
-        const productText = cell('Product');
-        if (!productText) throw new BadRequestException('Product is required');
-        const productHits = products.filter((p) => lower(p.name) === lower(productText) || lower(p.code ?? '') === lower(productText));
-        if (!productHits.length) throw new BadRequestException(`Product "${productText}" is not an active product`);
-        if (productHits.length > 1) throw new BadRequestException(`More than one product matches "${productText}" — use its code`);
-        const product = productHits[0];
-        const moduleText = cell('Module');
-        const module = moduleText ? product.modules.find((m) => lower(m.name) === lower(moduleText)) : undefined;
-        if (moduleText && !module) throw new BadRequestException(`Module "${moduleText}" is not a module of ${product.name}`);
-
-        const clientText = cell('Client');
-        const company = clientText ? findClient(clientText, 'Client') : null;
-        const pick = (h: string, find: (t: string, l: string) => string) => {
-          const t = cell(h);
-          return t ? find(t, h) : undefined;
-        };
-        const agentText = cell('Assigned agent');
-        let agentId: string | undefined;
-        if (agentText) {
-          const m = findStaff(agentText);
-          if (!m.id) throw new BadRequestException(`Assigned agent "${agentText}": ${m.problem}`);
-          agentId = m.id;
-        }
-        const issueType = asEnum(read(col('Issue type')), ['TECHNICAL', 'FUNCTIONAL', 'OTHERS'],
-          { TECHNICAL: 'Technical', FUNCTIONAL: 'Functional', OTHERS: 'Other' }, 'Issue type');
-
+        const description = t.description;
+        const firstLine = description.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
         await this.create({
           templateId: template.id,
-          customerCompanyId: company?.id,
-          customerName: company?.name,
+          customerCompanyId: company.id,
+          customerName: company.name,
           productId: product.id,
           moduleId: module?.id,
-          consultantType: (issueType ?? undefined) as CreateTicketDto['consultantType'],
-          priority: pick('Priority', lists.priority),
-          subject: cell('Subject') || undefined,
-          description: cell('Description') || undefined,
-          ticketCategory: pick('Category', lists.category),
-          subCategory: pick('Sub category', lists.subCategory),
-          department: pick('Department', lists.department),
-          requestorName: cell('Requester name') || undefined,
-          requestorEmail: cell('Requester email') || undefined,
-          requestorContact: cell('Requester contact') || undefined,
+          subject: firstLine.length > 150 ? `${firstLine.slice(0, 150)}…` : firstLine || undefined,
+          description: description || undefined,
           technicianUserIds: agentId ? [agentId] : undefined,
+          dueDate: dueDate?.toISOString(),
+          expectedResolutionDate: dueDate?.toISOString(),
         } as CreateTicketDto, clientId, viewer.id, viewer, {
           silent: true,
-          ticketNumber,
+          ticketNumber: t.ticketNumber,
           createdAt: ticketDate,
-          ticketStatus: status?.value,
-          pausesSla: status ? lower(status.label) === AWAITING_CLIENT_STATUS : false,
+          ticketStatus: status.value,
+          pausesSla: lower(status.label) === AWAITING_CLIENT_STATUS,
         });
         result.created += 1;
+        for (const n of notes) {
+          const seen = grouped.get(n);
+          if (seen) seen.tickets.push(t.ticketNumber);
+          else grouped.set(n, { row: t.line, tickets: [t.ticketNumber] });
+        }
       } catch (e) {
         result.skipped += 1;
-        result.errors.push({ row: line, message: errorText(e) });
+        result.errors.push({ row: t.line, message: errorText(e) });
       }
+    }
+    for (const [message, { row, tickets: nums }] of grouped) {
+      const list = `${nums.slice(0, 5).join(', ')}${nums.length > 5 ? `, +${nums.length - 5} more` : ''}`;
+      result.notes!.push({ row, message: `${message[0].toUpperCase()}${message.slice(1)} (${nums.length} ticket${nums.length === 1 ? '' : 's'}: ${list}).` });
+    }
+    if (unmatchedStaff.size) {
+      const names = [...unmatchedStaff].sort();
+      result.notes!.push({
+        message: `${names.length} SSP employee name(s) match no active staff user yet — those tickets were saved unassigned: ${names.slice(0, 15).join(', ')}${names.length > 15 ? `, +${names.length - 15} more` : ''}.`,
+      });
     }
     return result;
   }

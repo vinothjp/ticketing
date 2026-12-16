@@ -31,6 +31,8 @@ import ChannelsPage from './pages/ChannelsPage';
 import CreateTicketPage from './pages/tickets/CreateTicketPage';
 import TicketListPage from './pages/tickets/TicketListPage';
 import TicketDetailPage from './pages/tickets/TicketDetailPage';
+import SspTicketListPage from './pages/ssp-tickets/SspTicketListPage';
+import SspTicketDetailPage from './pages/ssp-tickets/SspTicketDetailPage';
 import KnowledgeBasePage from './pages/KnowledgeBasePage';
 import KbArticlePage from './pages/kb/KbArticlePage';
 import KbArticleEditorPage from './pages/kb/KbArticleEditorPage';
@@ -86,6 +88,8 @@ const isStaff = (roles: string[]) =>
   roles.includes('Admin') || roles.includes('Viewer') || roles.includes('Manager');
 // A customer company's own admin — self-service team management.
 const isCustomerAdmin = (roles: string[]) => roles.includes('CustomerAdmin');
+// SSP closed tickets: every staff member, and a client's company admin (their own company's).
+const seesSspTickets = (roles: string[]) => isStaff(roles) || isCustomerAdmin(roles);
 
 export default function App() {
   return (
@@ -136,6 +140,8 @@ export default function App() {
                           <Route path="/tickets/new" element={<CreateTicketPage />} />
                           <Route path="/tickets/:id" element={<TicketDetailPage />} />
                           <Route path="/tickets" element={<TicketListPage />} />
+                          <Route path="/ssp-closed-tickets/:id" element={<RoleGate allow={seesSspTickets} redirectTo="/tickets"><SspTicketDetailPage /></RoleGate>} />
+                          <Route path="/ssp-closed-tickets" element={<RoleGate allow={seesSspTickets} redirectTo="/tickets"><SspTicketListPage /></RoleGate>} />
                           <Route path="/knowledge-base" element={<KnowledgeBasePage />} />
                           <Route path="/my-team" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><CustomerTeamPage /></RoleGate>} />
                           <Route path="/my-products" element={<RoleGate allow={isCustomerAdmin} redirectTo="/tickets"><MyProductsPage /></RoleGate>} />

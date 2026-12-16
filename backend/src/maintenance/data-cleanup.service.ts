@@ -37,9 +37,10 @@ export class DataCleanupService {
   private async counts(clientId: string): Promise<Record<CleanupKey, number>> {
     const p = this.prisma;
     const where = { where: { clientId } };
-    const [tickets, projects, changes, trs, kb, bugs, visits, timesheets, notifications, communications, albums, assets, clients, users] =
+    const [tickets, sspTickets, projects, changes, trs, kb, bugs, visits, timesheets, notifications, communications, albums, assets, clients, users] =
       await Promise.all([
         p.ticket.count(where),
+        p.sspTicket.count(where),
         p.project.count(where),
         p.changeRequest.count(where),
         p.transportRequest.count(where),
@@ -56,6 +57,7 @@ export class DataCleanupService {
       ]);
     return {
       TICKETS: tickets,
+      SSP_TICKETS: sspTickets,
       PROJECTS: projects,
       CHANGE_REQUESTS: changes,
       TR_REVIEW: trs,
@@ -148,6 +150,9 @@ export class DataCleanupService {
         await tx.client.update({ where: { id: clientId }, data: { ticketSequence: 0 } });
         return;
       }
+      case 'SSP_TICKETS':
+        await tx.sspTicket.deleteMany({ where: { clientId } });
+        return;
       case 'PROJECTS':
         push(await tx.projectAttachment.findMany({ where: { project: { clientId } }, select: { filePath: true } }));
         push(await tx.projectDocument.findMany({ where: { project: { clientId } }, select: { filePath: true } }));
@@ -212,6 +217,8 @@ export class DataCleanupService {
         // leaving a client's people looking like internal staff.
         await this.removeUsers(tx, clientId, { clientId, customerCompanyId: { not: null } });
         await tx.supportHoursLedger.deleteMany({ where: { clientId } });
+        // SSP tickets keep the client's name; only the (plain-id) link goes.
+        await tx.sspTicket.updateMany({ where: { clientId, customerCompanyId: { not: null } }, data: { customerCompanyId: null } });
         await tx.customerCompany.deleteMany({ where: { clientId } });
         await tx.client.update({ where: { id: clientId }, data: { companySequence: 0 } });
         return;
@@ -228,6 +235,7 @@ export class DataCleanupService {
     if (!ids.length) return;
     const userId = { in: ids };
     await tx.customerConsultant.deleteMany({ where: { userId } });
+    await tx.sspTicket.updateMany({ where: { employeeUserId: userId }, data: { employeeUserId: null } });
     await tx.customerTechConsultant.deleteMany({ where: { userId } });
     await tx.productTechConsultant.deleteMany({ where: { userId } });
     for (const field of ['technicalLeadB1Id', 'technicalLeadS4PrivateId', 'technicalLeadS4PublicId', 'technicalLeadS4OnPremId', 'developerUserId'] as const) {

@@ -44,6 +44,7 @@ import {
   Eraser,
   Network,
   Truck,
+  Archive,
 } from 'lucide-react';
 import WorkTabs from './WorkTabs';
 import { useWorkTabs } from './useWorkTabs';
@@ -119,6 +120,9 @@ const tenantNavGroups: NavGroup[] = [
         ],
       },
       { to: '/tickets', label: 'Tickets', icon: Ticket },
+      // Tickets closed in the previous system (SSP), read-only (client request).
+      // Tickets closed in this app stay on Tickets.
+      { to: '/ssp-closed-tickets', label: 'SSP Closed Tickets', icon: Archive },
       { to: '/knowledge-base', label: 'Knowledge Base', icon: BookOpen },
       { to: '/projects', label: 'Projects', icon: FolderKanban },
       { to: '/change-requests', label: 'Change Request', icon: GitPullRequestArrow },
@@ -369,7 +373,8 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
             // Customers see Dashboard, Tickets, and the Knowledge Base (self-service) — not Projects.
             // A customer company admin also gets a Team screen to manage their own people.
             if (group.label === 'Workspace' && isCustomer) {
-              const allowed = ['/dashboard', '/tickets', '/knowledge-base'];
+              // A company admin also reads their company's SSP closed tickets; an employee doesn't.
+              const allowed = ['/dashboard', '/tickets', ...(isCustomerAdmin ? ['/ssp-closed-tickets'] : []), '/knowledge-base'];
               // The ITSM dashboards are staff-only, so a customer's Dashboard stays a plain link.
               const items = group.items.filter((i) => allowed.includes(i.to)).map((i): NavItem => ({ ...i, children: undefined }));
               if (isCustomerAdmin) {

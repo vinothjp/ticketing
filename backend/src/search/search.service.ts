@@ -12,7 +12,7 @@ export type SearchViewer = {
 
 /** One hit, already carrying the route the header dropdown navigates to. */
 export type SearchHit = {
-  type: 'ticket' | 'client' | 'product' | 'module' | 'employee' | 'project' | 'kb';
+  type: 'ticket' | 'sspTicket' | 'client' | 'product' | 'module' | 'employee' | 'project' | 'kb';
   id: string;
   title: string;
   subtitle: string | null;
@@ -45,8 +45,9 @@ export class SearchService {
     const like: Prisma.StringFilter = { contains: term, mode: 'insensitive' };
 
     const staff = !isCustomerSide(viewer);
-    const [tickets, companies, products, modules, employees, projects, kbArticles] = await Promise.all([
+    const [tickets, sspTickets, companies, products, modules, employees, projects, kbArticles] = await Promise.all([
       this.tickets(term, like, clientId, viewer),
+      this.sspTickets(like, clientId, viewer),
       staff ? this.companies(like, clientId) : [],
       isAdmin(viewer) ? this.products(like, clientId) : [],
       isAdmin(viewer) ? this.modules(like, clientId) : [],
@@ -54,7 +55,7 @@ export class SearchService {
       staff ? this.projects(like, clientId) : [],
       this.kbArticles(like, clientId, viewer),
     ]);
-    return [...tickets, ...companies, ...products, ...modules, ...employees, ...projects, ...kbArticles];
+    return [...tickets, ...sspTickets, ...companies, ...products, ...modules, ...employees, ...projects, ...kbArticles];
   }
 
   private async tickets(
@@ -109,6 +110,34 @@ export class SearchService {
       subtitle: [t.customerCompany?.name, t.ticketStatus].filter(Boolean).join(' · ') || null,
       to: `/tickets/${t.id}`,
     }));
+  }
+
+  /**
+   * Tickets closed in the previous system (SSP Closed Tickets screen) — the same
+   * reach as that screen: staff all, a company admin their own, an employee none.
+   */
+  private async sspTickets(like: Prisma.StringFilter, clientId: string, viewer: SearchViewer): Promise<SearchHit[]> {
+    if (isCustomerEmployee(viewer)) return [];
+    const rows = await this.prisma.sspTicket.findMany({
+      where: {
+        clientId,
+        ...(isCustomerAdmin(viewer) ? { customerCompanyId: viewer.customerCompanyId ?? '__none__' } : {}),
+        OR: [{ ticketNumber: like }, { description: like }, { customerName: like }],
+      },
+      orderBy: { ticketDate: 'desc' },
+      take: PER_TYPE,
+      select: { id: true, ticketNumber: true, description: true, customerName: true },
+    });
+    return rows.map((t) => {
+      const text = t.description.replace(/\s+/g, ' ').trim();
+      return {
+        type: 'sspTicket' as const,
+        id: t.id,
+        title: `${t.ticketNumber} — ${text.length > 90 ? `${text.slice(0, 90)}…` : text}`,
+        subtitle: `${t.customerName} · Closed in SSP`,
+        to: `/ssp-closed-tickets/${t.id}`,
+      };
+    });
   }
 
   private async companies(like: Prisma.StringFilter, clientId: string): Promise<SearchHit[]> {

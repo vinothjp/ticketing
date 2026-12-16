@@ -2677,3 +2677,39 @@ model BugActivity {
 
   @@index([bugId, createdAt])
 }
+
+/**
+ * A ticket closed in the previous system (SSP), kept read-only on the SSP Closed
+ * Tickets screen (client request). Its own table on purpose: these are history,
+ * never live tickets — nothing that reads `Ticket` (dashboards, SLA, auto-close,
+ * agent load, support hours) may see them, and a ticket closed in this app stays
+ * on the Tickets screen. Loaded only through that screen's import of SSP's
+ * closed-ticket report; one SSP row per module is merged into one ticket.
+ */
+model SspTicket {
+  id                String    @id @default(uuid())
+  clientId          String
+  // SSP's own number — `124-0002-2324`, the first part is SSP's company code.
+  ticketNumber      String
+  ticketDate        DateTime  @db.Date
+  committedDate     DateTime? @db.Date
+  status            String    @default("Closed")
+  // Names exactly as SSP gave them; the ids are matched on every import (plain
+  // ids, no FK) — the client by company code, the employee by name.
+  customerName      String
+  customerCompanyId String?
+  employeeName      String?
+  employeeUserId    String?
+  productName       String?
+  // Every module SSP listed the ticket under, in sheet order.
+  moduleNames       String[]  @default([])
+  description       String    @default("")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  // SSP reused a few numbers for different tickets, so the date is part of the key.
+  @@unique([clientId, ticketNumber, ticketDate])
+  @@index([clientId, ticketDate])
+  @@index([clientId, customerCompanyId])
+  @@index([clientId, employeeUserId])
+}

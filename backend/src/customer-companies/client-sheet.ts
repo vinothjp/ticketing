@@ -116,15 +116,16 @@ export const CLIENT_IMPORT_NOTES = [
   'A row whose Company code already exists updates that client; a row with a blank or new Company code adds a client.',
   'On an update, a blank cell leaves the stored value alone — clear a field on the client screen instead.',
   'Client type (AMC, Implementation, Integration or Job Work) is set when a client is added; blank adds it as AMC. To change an existing client\'s type, use its own screen.',
-  'Contract terms, the purchase order and consultants are set on the client\'s own screen, not here — switching a client\'s contract scope moves which support-hours pool governs them.',
+  'Contract terms and the purchase order are set on the client\'s own screen, not here — switching a client\'s contract scope moves which support-hours pool governs them. Products and consultants have their own imports (Client products, Client consultants).',
   'A client\'s login users are created by their own admin; importing a client never creates logins.',
 ];
 
-// ---- read-back sheets (export only) -------------------------------------------
+// ---- the export's other sheets ------------------------------------------------
 //
-// The client export carries two more sheets after Clients. They are never read
-// back: `readSheet` reads the first sheet only, which is why Clients stays first
-// and keeps the export → import round trip a no-op.
+// The client export carries two more sheets after Clients. The Clients import
+// reads the first sheet only, which is why Clients stays first and keeps that
+// round trip a no-op. Contracts is read-back only; Consultants is also what the
+// Client consultants import reads (by its sheet name), so it can go back too.
 
 /** One contract: a per-product AMC client has one per product, a shared contract one in all. */
 export interface ContractSheetRow {
@@ -170,6 +171,8 @@ export const CONTRACT_COLUMNS: SheetColumn<ContractSheetRow>[] = [
 
 /** One client × product × module, with its consultants per track. */
 export interface ConsultantSheetRow {
+  /** Company code, else the name — what the import matches the client on. */
+  client: string;
   clientName: string;
   product: string;
   module: string;
@@ -178,11 +181,45 @@ export interface ConsultantSheetRow {
   others: string;
 }
 
+/** The Product cell that means the client's Default consultants. */
+export const DEFAULT_CONSULTANTS_PRODUCT = 'All products (default)';
+/** What a module cell reads on a whole-product row and on a default row; both mean "no module". */
+export const NO_MODULE_CELLS = ['all modules', '—', '-'];
+/** The marker the export puts after a cell's primary; the import strips it. */
+export const PRIMARY_MARK = /\s*\(primary\)\s*$/i;
+
+/**
+ * The export's Consultants sheet and the Clients screen's "Client consultants"
+ * import, from one list — so the sheet exported can be edited and posted back
+ * (the import reads a sheet named Consultants when the workbook has one).
+ */
 export const CONSULTANT_COLUMNS: SheetColumn<ConsultantSheetRow>[] = [
-  { header: 'Client name', width: 28, value: (r) => r.clientName },
-  { header: 'Product', width: 24, value: (r) => r.product },
-  { header: 'Module', width: 20, value: (r) => r.module },
-  { header: 'Technical', width: 28, value: (r) => r.technical },
-  { header: 'Functional', width: 28, value: (r) => r.functional },
-  { header: 'Others', width: 28, value: (r) => r.others },
+  {
+    header: 'Client', aliases: ['company code'], width: 14, value: (r) => r.client,
+    note: 'Required. The client\'s Company code (surest) or its exact name.',
+  },
+  { header: 'Client name', width: 28, exportOnly: true, value: (r) => r.clientName },
+  {
+    header: 'Product', width: 24, value: (r) => r.product,
+    note: `Required. The product\'s name or code, already assigned to the client — or "${DEFAULT_CONSULTANTS_PRODUCT}" for the client\'s Default consultants.`,
+  },
+  {
+    header: 'Module', width: 20, value: (r) => r.module,
+    note: 'The module, for a product that assigns consultants per module. Blank (or "All modules") for a whole-product product and for the default row.',
+  },
+  {
+    header: 'Technical', width: 28, value: (r) => r.technical,
+    note: 'Names separated by commas — full name, employee ID or username. The first is the primary.',
+  },
+  { header: 'Functional', width: 28, value: (r) => r.functional, note: 'As Technical.' },
+  { header: 'Others', width: 28, value: (r) => r.others, note: 'As Technical.' },
+];
+
+export const CONSULTANT_IMPORT_NOTES = [
+  'Fill one row per client, product and module. The first row must stay as the headers.',
+  'Run the Client products import first: a product must already be on the client.',
+  'A filled Technical / Functional / Others cell replaces that list with exactly the names given, in that order — the first is the primary (or the one marked "(primary)"). A blank cell leaves the list as it is.',
+  'On a product row only that product\'s own consultants (the Products screen) can be named; on the default row any active staff member.',
+  'A name that can\'t be matched (unknown, inactive, a shared name, or not on the product) is skipped and listed; the rest of the cell still saves. If no name in a cell matches, that cell is left as it was.',
+  'The client export\'s Consultants sheet is in this shape — edit it and import the whole file back.',
 ];

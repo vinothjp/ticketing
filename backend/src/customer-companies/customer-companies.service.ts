@@ -19,7 +19,7 @@ import { productOffForClient } from './module-switch';
 import { assertAssignableManager, managerName, MANAGER_SELECT } from './client-managers';
 import {
   CLIENT_COLUMNS, CLIENT_IMPORT_NOTES, CLIENT_STATUSES, CLIENT_STATUS_LABELS,
-  CONTRACT_COLUMNS, CONSULTANT_COLUMNS, type ContractSheetRow, type ConsultantSheetRow,
+  CONTRACT_COLUMNS, CONSULTANT_COLUMNS, DEFAULT_CONSULTANTS_PRODUCT, type ContractSheetRow, type ConsultantSheetRow,
 } from './client-sheet';
 import {
   exportWorkbook, importTemplate, readSheet, rowReader, asText, asEnum, errorText,
@@ -249,7 +249,7 @@ export class CustomerCompaniesService {
   private async consultantRows(clientId: string): Promise<ConsultantSheetRow[]> {
     const [assignments, companies] = await Promise.all([
       this.prisma.customerConsultant.findMany({ where: { clientId }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
-      this.prisma.customerCompany.findMany({ where: { clientId }, select: { id: true, name: true } }),
+      this.prisma.customerCompany.findMany({ where: { clientId }, select: { id: true, name: true, companyCode: true } }),
     ]);
     if (!assignments.length) return [];
     const ids = (pick: (a: (typeof assignments)[number]) => string | null) =>
@@ -263,6 +263,8 @@ export class CustomerCompaniesService {
     const productName = new Map(products.map((p) => [p.id, p.name]));
     const moduleName = new Map(modules.map((m) => [m.id, m.name]));
     const companyName = new Map(companies.map((c) => [c.id, c.name]));
+    // The import matches on this: the company code, else the name.
+    const companyKey = new Map(companies.map((c) => [c.id, c.companyCode?.trim() || c.name]));
 
     const groups = new Map<string, ConsultantSheetRow & { T: string[]; F: string[]; O: string[] }>();
     for (const a of assignments) {
@@ -270,8 +272,9 @@ export class CustomerCompaniesService {
       let g = groups.get(key);
       if (!g) {
         g = {
+          client: companyKey.get(a.customerCompanyId) ?? '',
           clientName: companyName.get(a.customerCompanyId) ?? '',
-          product: a.productId ? productName.get(a.productId) ?? '(removed product)' : 'All products (default)',
+          product: a.productId ? productName.get(a.productId) ?? '(removed product)' : DEFAULT_CONSULTANTS_PRODUCT,
           module: a.moduleId ? moduleName.get(a.moduleId) ?? '(removed module)' : a.productId ? 'All modules' : '—',
           technical: '', functional: '', others: '', T: [], F: [], O: [],
         };
@@ -280,7 +283,7 @@ export class CustomerCompaniesService {
       const name = `${userName.get(a.userId) ?? 'Unknown user'}${a.isPrimary ? ' (primary)' : ''}`;
       (a.track === 'TECHNICAL' ? g.T : a.track === 'FUNCTIONAL' ? g.F : g.O).push(name);
     }
-    const isDefault = (r: ConsultantSheetRow) => r.product.startsWith('All products');
+    const isDefault = (r: ConsultantSheetRow) => r.product === DEFAULT_CONSULTANTS_PRODUCT;
     return [...groups.values()]
       .map(({ T, F, O, ...r }) => ({ ...r, technical: T.join(', '), functional: F.join(', '), others: O.join(', ') }))
       .sort((a, b) =>

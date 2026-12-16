@@ -2,7 +2,11 @@ import { EmailTemplatesService } from '../email-templates/email-templates.servic
 import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
 import { isS4Hana, DEPLOYMENT_MODELS } from './deployment-model';
 import { CLIENT_PRODUCT_COLUMNS, CLIENT_PRODUCT_IMPORT_NOTES } from './client-product-sheet';
-import { importTemplate, readSheet, rowReader, asText, asDate, asEnum, errorText, type ImportResult } from '../lib/spreadsheet';
+import {
+  CONSULTANT_COLUMNS, CONSULTANT_IMPORT_NOTES, DEFAULT_CONSULTANTS_PRODUCT, NO_MODULE_CELLS, PRIMARY_MARK,
+} from './client-sheet';
+import { clientMatcher } from '../lib/import-lookups';
+import { importTemplate, readSheet, rowReader, asText, asEnum, errorText, type ImportResult } from '../lib/spreadsheet';
 import { staffMatcher } from '../lib/staff-lookup';
 import { CustomerCompanyProduct, CustomerCompany, Prisma } from '@prisma/client';
 import { unlink } from 'fs/promises';
@@ -19,6 +23,7 @@ import { productOffForClient } from './module-switch';
 import { assertAssignableManager, managerName, MANAGER_SELECT } from './client-managers';
 import { isServicesOnly, CLIENT_TYPE_LABELS, type ClientType } from './client-type';
 import { type AgentPicker, type IssueType } from '../tickets/auto-assign';
+import { techAssistanceEnabled } from '../tickets/tech-assistance';
 
 const DAY = 86_400_000;
 /**
@@ -660,10 +665,12 @@ export class CustomerProductsService {
     const product = await this.prisma.product.findFirst({ where: { id: dto.productId, clientId } });
     if (!product) throw new NotFoundException('Product not found');
     // S/4HANA needs its deployment model at assignment (client request) — it
-    // picks the product line's technical lead. Only new assignments are held to
-    // this; client products saved before keep whatever they have.
+    // picks the product line's technical lead. That lead is used only while
+    // Technical Assistance is off (on, each category has its own lead), so the
+    // model is required only then and optional while it is on. Only new
+    // assignments are held to this; client products saved before keep whatever they have.
     const deploymentModel = isS4Hana(product.name) ? dto.deploymentModel ?? null : null;
-    if (isS4Hana(product.name) && !deploymentModel) {
+    if (isS4Hana(product.name) && !deploymentModel && !(await techAssistanceEnabled(this.prisma, clientId))) {
       throw new BadRequestException(`Pick the deployment model for ${product.name}`);
     }
     const deployment = deploymentModel ? { deploymentModel } : {};
@@ -746,33 +753,70 @@ export class CustomerProductsService {
   }
 
 
-  // ---- Client screen: import products --------------------------------------
+  // ---- Clients screen: import client products and client consultants -------
 
-  /** The Assign a product page's fields as a blank sheet, with an Instructions tab. */
+  /** The Client products sheet, blank, with an Instructions tab. */
   productImportTemplate() {
-    return importTemplate('Products', CLIENT_PRODUCT_COLUMNS, CLIENT_PRODUCT_IMPORT_NOTES);
+    return importTemplate('Client products', CLIENT_PRODUCT_COLUMNS, CLIENT_PRODUCT_IMPORT_NOTES);
+  }
+
+  /** The Client consultants sheet, blank — the export's Consultants columns. */
+  consultantImportTemplate() {
+    return importTemplate('Consultants', CONSULTANT_COLUMNS, CONSULTANT_IMPORT_NOTES);
   }
 
   /**
-   * Assigns products to one client from a sheet, one row per product. A new
-   * product goes through `assignProduct`, exactly as the Assign a product page
-   * does; one the client already has keeps its terms (re-assigning would reset
-   * them and the hours used) and only its deployment model and project manager
-   * are updated. Rows run serially, and each answers in the per-row account.
+   * One lookup per import for the two things every row names: the client (by
+   * company code, else exact name — a shared name is refused) and the product
+   * (by name or code). Both refuse rather than guess.
    */
-  async importProductsSheet(companyId: string, clientId: string, actorId: string, file?: Express.Multer.File): Promise<ImportResult> {
-    await this.ownedCompany(companyId, clientId);
+  private async importLookups(clientId: string) {
+    const matchClient = await clientMatcher(this.prisma, clientId);
+    const companies = await this.prisma.customerCompany.findMany({ where: { clientId }, select: { id: true, status: true } });
+    const status = new Map(companies.map((c) => [c.id, c.status]));
+    const products = await this.prisma.product.findMany({
+      where: { clientId },
+      select: { id: true, name: true, code: true, consultantMode: true, techCategories: true },
+    });
+    const byKey = new Map<string, typeof products>();
+    for (const p of products) {
+      for (const key of new Set([p.name, p.code].map((k) => k?.trim().toLowerCase()).filter(Boolean) as string[])) {
+        byKey.set(key, [...(byKey.get(key) ?? []), p]);
+      }
+    }
+    return {
+      /** The row's client, refused when it is inactive. */
+      client: (text: string) => {
+        if (!text) throw new BadRequestException('Client is required');
+        const c = matchClient(text);
+        if (status.get(c.id) !== 'ACTIVE') throw new BadRequestException(`Client "${c.name}" is inactive — make it active first`);
+        return c;
+      },
+      product: (text: string) => {
+        if (!text) throw new BadRequestException('Product is required');
+        const hits = byKey.get(text.trim().toLowerCase()) ?? [];
+        if (!hits.length) throw new BadRequestException(`Product "${text}" is not on the Products screen`);
+        if (hits.length > 1) throw new BadRequestException(`More than one product matches "${text}" — use its code`);
+        return hits[0];
+      },
+    };
+  }
+
+  /**
+   * Assigns products to clients from one sheet, one row per client × product
+   * (client request; it replaced the per-client import). A new product goes
+   * through `assignProduct` with no terms — the defaults the Assign a product
+   * page saves when nothing is typed — takes the product's technical assistance
+   * categories, and switches the client's auto-assignment on. One the client
+   * already has keeps its terms (re-assigning would reset them and the hours
+   * used): only its deployment model and project manager are updated. Rows run
+   * serially, and each answers in the per-row account. Nothing is emailed.
+   */
+  async importProductsSheet(clientId: string, actorId: string, file?: Express.Multer.File): Promise<ImportResult> {
     const records = readSheet(file);
     const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
     const col = (h: string) => CLIENT_PRODUCT_COLUMNS.find((c) => c.header === h)!;
-
-    const products = await this.prisma.product.findMany({ where: { clientId }, select: { id: true, name: true, code: true } });
-    const byName = new Map<string, typeof products>();
-    for (const p of products) {
-      for (const key of new Set([p.name, p.code].map((k) => k?.trim().toLowerCase()).filter(Boolean) as string[])) {
-        byName.set(key, [...(byName.get(key) ?? []), p]);
-      }
-    }
+    const find = await this.importLookups(clientId);
     const matchStaff = await staffMatcher(this.prisma, clientId);
     const MODEL_LABELS: Record<string, string> = { PRIVATE_CLOUD: 'Private Cloud', PUBLIC_CLOUD: 'Public Cloud', ON_PREMISES: 'On-Premises' };
 
@@ -783,13 +827,8 @@ export class CustomerProductsService {
         const read = rowReader(record);
         const cell = (h: string) => asText(read(col(h)));
 
-        const productText = cell('Product');
-        if (!productText) throw new BadRequestException('Product is required');
-        const hits = byName.get(productText.toLowerCase()) ?? [];
-        if (!hits.length) throw new BadRequestException(`Product "${productText}" is not on the Products screen`);
-        if (hits.length > 1) throw new BadRequestException(`More than one product matches "${productText}" — use its code`);
-        const product = hits[0];
-
+        const company = find.client(cell('Client'));
+        const product = find.product(cell('Product'));
         const deploymentModel = (asEnum(read(col('Deployment model')), DEPLOYMENT_MODELS, MODEL_LABELS, 'Deployment model') ?? undefined) as
           (typeof DEPLOYMENT_MODELS)[number] | undefined;
 
@@ -803,7 +842,7 @@ export class CustomerProductsService {
         }
 
         const existing = await this.prisma.customerCompanyProduct.findUnique({
-          where: { customerCompanyId_productId: { customerCompanyId: companyId, productId: product.id } },
+          where: { customerCompanyId_productId: { customerCompanyId: company.id, productId: product.id } },
           select: { id: true },
         });
         if (existing) {
@@ -811,32 +850,158 @@ export class CustomerProductsService {
           if (managerId) await this.setProductManager(existing.id, managerId, clientId);
           result.updated += 1;
         } else {
-          const coverage = asEnum(read(col('Coverage')), ['WARRANTY', 'AMC'], { WARRANTY: 'Warranty', AMC: 'AMC' }, 'Coverage');
-          const num = (h: string, whole: boolean) => {
-            const t = cell(h);
-            if (!t) return undefined;
-            const n = Number(t);
-            if (!Number.isFinite(n) || n < 0 || (whole && !Number.isInteger(n))) {
-              throw new BadRequestException(`${h}: "${t}" is not a ${whole ? 'whole ' : ''}number`);
-            }
-            return n;
-          };
-          const hours = num('Support hours', true);
-          const cp = await this.assignProduct(companyId, {
-            productId: product.id,
-            deploymentModel,
-            coverageType: (coverage ?? 'WARRANTY') as 'WARRANTY' | 'AMC',
-            startDate: asDate(read(col('Start date')), 'Start date') ?? undefined,
-            endDate: asDate(read(col('End date')), 'End date') ?? undefined,
-            supportHoursUnlimited: hours === undefined,
-            supportHours: hours,
-            visits: num('Visits / month', true),
-            contractAmount: coverage === 'AMC' ? num('Contract amount', false) : undefined,
-          }, clientId, actorId);
+          const cp = await this.assignProduct(company.id, { productId: product.id, deploymentModel }, clientId, actorId);
+          // The Assign page starts the categories empty; an imported product
+          // takes the product's own, so its tickets can ask for technical help
+          // (its consultants fall back to the product's until the client gets its own).
+          await this.prisma.customerCompanyProduct.update({
+            where: { id: cp.id }, data: { techCategories: product.techCategories },
+          });
+          await this.prisma.customerCompany.update({ where: { id: company.id }, data: { autoAssignTickets: true } });
           if (managerId) await this.setProductManager(cp.id, managerId, clientId);
           result.created += 1;
         }
         if (note) result.errors.push({ row: line, message: note });
+      } catch (e) {
+        result.skipped += 1;
+        result.errors.push({ row: line, message: errorText(e) });
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Sets clients' consultants from one sheet, one row per client × product ×
+   * module (client request) — the export's Consultants sheet, read by name so
+   * the whole export can be posted back. Each filled track cell replaces that
+   * cell's list with the names given, in order, the first (or the one marked
+   * "(primary)") primary; a blank cell is left alone. A product row may name
+   * only that product's own consultants; the default row any active staff
+   * member. Names that can't be used are skipped and listed; a cell none of
+   * whose names can be used is left as it was. The product's consultant mode
+   * and the client's module switches are held to, as on the client screen.
+   */
+  async importConsultantsSheet(clientId: string, file?: Express.Multer.File): Promise<ImportResult> {
+    const records = readSheet(file, 'Consultants');
+    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
+    const col = (h: string) => CONSULTANT_COLUMNS.find((c) => c.header === h)!;
+    const find = await this.importLookups(clientId);
+    const matchStaff = await staffMatcher(this.prisma, clientId);
+    const TRACKS = [
+      { header: 'Technical', track: 'TECHNICAL' },
+      { header: 'Functional', track: 'FUNCTIONAL' },
+      { header: 'Others', track: null },
+    ] as const;
+
+    // Per product: its modules, and the people the Products screen gives it —
+    // the only ones a client's product row may name (the client screen's picker
+    // offers the same list).
+    const productInfo = new Map<string, Promise<{ modules: { id: string; name: string }[]; agents: Set<string> }>>();
+    const infoFor = (productId: string) => {
+      if (!productInfo.has(productId)) {
+        productInfo.set(productId, (async () => {
+          const [modules, own, perModule] = await Promise.all([
+            this.prisma.productModule.findMany({ where: { productId }, select: { id: true, name: true } }),
+            this.prisma.productConsultant.findMany({ where: { productId }, select: { userId: true } }),
+            this.prisma.moduleConsultant.findMany({ where: { module: { productId } }, select: { userId: true } }),
+          ]);
+          return { modules, agents: new Set([...own, ...perModule].map((c) => c.userId)) };
+        })());
+      }
+      return productInfo.get(productId)!;
+    };
+
+    for (const [i, record] of records.entries()) {
+      const line = i + 2;
+      try {
+        if (!Object.values(record).some((v) => asText(v))) continue;
+        const read = rowReader(record);
+        const cell = (h: string) => asText(read(col(h)));
+
+        const company = find.client(cell('Client'));
+        const productText = cell('Product');
+        const moduleText = cell('Module');
+        const noModule = !moduleText || NO_MODULE_CELLS.includes(moduleText.trim().toLowerCase());
+        const isDefault = productText.trim().toLowerCase() === DEFAULT_CONSULTANTS_PRODUCT.toLowerCase();
+
+        let productId: string | null = null;
+        let moduleId: string | null = null;
+        let agents: Set<string> | null = null; // null = any active staff member
+        if (isDefault) {
+          if (!noModule) throw new BadRequestException('The default consultants row takes no module');
+        } else {
+          const product = find.product(productText);
+          const cp = await this.prisma.customerCompanyProduct.findUnique({
+            where: { customerCompanyId_productId: { customerCompanyId: company.id, productId: product.id } },
+            select: { inactiveModuleIds: true },
+          });
+          if (!cp) throw new BadRequestException(`${company.name} does not have ${product.name} — assign the product first`);
+          const info = await infoFor(product.id);
+          if (product.consultantMode === 'MODULES') {
+            if (noModule) throw new BadRequestException(`${product.name} assigns consultants per module — fill the Module`);
+            const want = moduleText.trim().toLowerCase();
+            const mod = info.modules.filter((m) => m.name.trim().toLowerCase() === want);
+            if (!mod.length) throw new BadRequestException(`Module "${moduleText}" is not a module of ${product.name}`);
+            if (mod.length > 1) throw new BadRequestException(`${product.name} has more than one module named "${moduleText}"`);
+            if (cp.inactiveModuleIds.includes(mod[0].id)) {
+              throw new BadRequestException(`${mod[0].name} is switched off for ${company.name} — switch it on on the client's product screen first`);
+            }
+            moduleId = mod[0].id;
+          } else if (!noModule) {
+            throw new BadRequestException(`${product.name} assigns consultants to the whole product — leave the Module blank`);
+          }
+          productId = product.id;
+          agents = info.agents;
+        }
+
+        const notes: string[] = [];
+        let changed = false;
+        for (const t of TRACKS) {
+          const text = cell(t.header);
+          if (!text) continue;
+          const names = text.split(',').map((n) => n.trim()).filter(Boolean);
+          const ids: string[] = [];
+          let primary: string | null = null;
+          for (const raw of names) {
+            const marked = PRIMARY_MARK.test(raw);
+            const name = raw.replace(PRIMARY_MARK, '').trim();
+            const m = matchStaff(name);
+            if (!m.id) { notes.push(`${t.header}: "${name}" skipped — ${m.problem}`); continue; }
+            if (agents && !agents.has(m.id)) {
+              notes.push(`${t.header}: "${name}" skipped — not one of this product's consultants on the Products screen`);
+              continue;
+            }
+            if (!ids.includes(m.id)) ids.push(m.id);
+            if (marked && !primary) primary = m.id;
+          }
+          if (!ids.length) {
+            notes.push(`${t.header}: no name could be used, so that list was left as it was`);
+            continue;
+          }
+          const ordered = primary ? [primary, ...ids.filter((id) => id !== primary)] : ids;
+          // The cell, exactly as the client screen's grid addresses it. Others
+          // is every track that is neither Technical nor Functional (stored null).
+          const where: Prisma.CustomerConsultantWhereInput = {
+            clientId, customerCompanyId: company.id, productId, moduleId,
+            ...(t.track ? { track: t.track } : { OR: [{ track: null }, { track: { notIn: ['TECHNICAL', 'FUNCTIONAL'] } }] }),
+          };
+          // Routing reads primary first, then the order added: stamp that order.
+          const base = Date.now();
+          await this.prisma.$transaction([
+            this.prisma.customerConsultant.deleteMany({ where }),
+            ...ordered.map((userId, n) => this.prisma.customerConsultant.create({
+              data: {
+                clientId, customerCompanyId: company.id, productId, moduleId, track: t.track,
+                userId, isPrimary: n === 0, createdAt: new Date(base + n),
+              },
+            })),
+          ]);
+          changed = true;
+        }
+        if (changed) result.updated += 1;
+        else result.skipped += 1;
+        for (const message of notes) result.errors.push({ row: line, message });
+        if (!changed && !notes.length) result.errors.push({ row: line, message: 'No consultants named — nothing changed' });
       } catch (e) {
         result.skipped += 1;
         result.errors.push({ row: line, message: errorText(e) });

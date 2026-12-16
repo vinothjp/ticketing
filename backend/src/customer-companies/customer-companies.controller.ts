@@ -336,22 +336,37 @@ export class CustomerCompaniesController {
     sendWorkbook(res, `clients-${stamp()}.xlsx`, await this.service.exportSheet(req.user.clientId));
   }
 
-  /** The blank import template — the same columns, with an Instructions sheet. */
-  /** The client screen's "Import products" template — the Assign a product page's fields. */
+  /** The Clients screen's "Client products" template — client, product, deployment model, project manager. */
   @Get('products/import-template')
   @Roles('Admin')
   productTemplate(@Res() res: Response) {
     sendWorkbook(res, 'client-products-import-template.xlsx', this.customerProducts.productImportTemplate());
   }
 
-  /** Assigns products to this one client from a sheet. Answers with a per-row account. */
-  @Post(':id/products/import')
+  /** Assigns products to clients from one sheet, every client at once. Answers with a per-row account. */
+  @Post('products/import')
   @Roles('Admin')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
-  importProducts(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
-    return this.customerProducts.importProductsSheet(id, req.user.clientId, req.user.id, file);
+  importProducts(@UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.customerProducts.importProductsSheet(req.user.clientId, req.user.id, file);
   }
 
+  /** The Clients screen's "Client consultants" template — the export's Consultants columns. */
+  @Get('consultants/import-template')
+  @Roles('Admin')
+  consultantTemplate(@Res() res: Response) {
+    sendWorkbook(res, 'client-consultants-import-template.xlsx', this.customerProducts.consultantImportTemplate());
+  }
+
+  /** Sets clients' consultants from one sheet (or the export's Consultants sheet). Per-row account. */
+  @Post('consultants/import')
+  @Roles('Admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  importConsultants(@UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.customerProducts.importConsultantsSheet(req.user.clientId, file);
+  }
+
+  /** The blank import template — the same columns, with an Instructions sheet. */
   @Get('import-template')
   @Roles('Admin')
   clientTemplate(@Res() res: Response) {

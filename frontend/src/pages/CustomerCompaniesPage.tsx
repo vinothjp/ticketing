@@ -547,11 +547,33 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
           <>
             <ImportExportBar
               noun="clients"
-              templateName="client-import-template.xlsx"
               exportUrl="/api/customer-companies/export"
-              templateUrl="/api/customer-companies/import-template"
-              importUrl="/api/customer-companies/import"
-              onImported={() => qc.invalidateQueries({ queryKey: ['customer-companies'] })}
+              sheets={[
+                {
+                  label: 'Clients', noun: 'clients',
+                  templateName: 'client-import-template.xlsx',
+                  templateUrl: '/api/customer-companies/import-template',
+                  importUrl: '/api/customer-companies/import',
+                  onImported: () => qc.invalidateQueries({ queryKey: ['customer-companies'] }),
+                },
+                {
+                  // Every client at once (it replaced the import on each client's screen).
+                  label: 'Client products', noun: 'client products',
+                  templateName: 'client-products-import-template.xlsx',
+                  templateUrl: '/api/customer-companies/products/import-template',
+                  importUrl: '/api/customer-companies/products/import',
+                  onImported: () => {
+                    for (const key of ['customer-companies', 'client-products', 'client-contract', 'client']) qc.invalidateQueries({ queryKey: [key] });
+                  },
+                },
+                {
+                  label: 'Client consultants', noun: 'client consultants',
+                  templateName: 'client-consultants-import-template.xlsx',
+                  templateUrl: '/api/customer-companies/consultants/import-template',
+                  importUrl: '/api/customer-companies/consultants/import',
+                  onImported: () => qc.invalidateQueries({ queryKey: ['client-consultants'] }),
+                },
+              ]}
             />
           </>
         )}

@@ -13,10 +13,10 @@ export const CLIENT_PRODUCT_COLUMNS: SheetColumn[] = [
   },
   { header: 'Product', width: 26, note: 'Required. The product\'s name or code, as on the Products screen.' },
   {
-    header: 'Deployment model', width: 18,
-    note: 'S/4HANA only: Private Cloud, Public Cloud or On-Premises. Required while Technical Assistance is off, optional while it is on. Ignored for any other product.',
+    header: 'Deployment model', aliases: ['type'], width: 18,
+    note: 'S/4HANA only: Private Cloud, Public Cloud, On-Premises or ECC. Required while Technical Assistance is off, optional while it is on. Ignored for any other product.',
   },
-  { header: 'Project manager', width: 22, note: 'Optional. An active staff member\'s full name, employee ID or username.' },
+  { header: 'Project manager', width: 22, note: 'Optional. An active staff member\'s full name, employee ID, username or email.' },
 ];
 
 export const CLIENT_PRODUCT_IMPORT_NOTES = [

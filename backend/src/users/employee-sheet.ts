@@ -50,7 +50,7 @@ export const EMPLOYEE_COLUMNS: SheetColumn<EmployeeSheetRow>[] = [
   },
   {
     header: 'Password', width: 18,
-    note: 'Required when adding, at least 8 characters. Always blank in an export; a blank cell on an existing employee leaves their password alone.',
+    note: 'At least 8 characters. Blank on a NEW employee gives them the default password 12345678 (they should change it); blank on an existing employee leaves their password alone. Always blank in an export.',
   },
   {
     header: 'Department', width: 20,
@@ -81,7 +81,7 @@ export const EMPLOYEE_COLUMNS: SheetColumn<EmployeeSheetRow>[] = [
 
 export const EMPLOYEE_IMPORT_NOTES = [
   'Fill one row per person. The first row must stay as the headers.',
-  'An employee is a staff login, so a new row needs a username, an email and a password of at least 8 characters.',
+  'An employee is a staff login, so a new row needs a username and an email. A new employee with a blank Password gets 12345678.',
   'A row whose Employee ID (or, failing that, Username) already exists updates that employee instead of adding one.',
   'On an update, a blank cell leaves the stored value alone — clear a field on the employee screen instead.',
   'Roles are assigned on the Users screen, and assets are allocated on the employee or asset screen; neither is set here.',

@@ -1,17 +1,19 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, Boxes } from 'lucide-react';
 import api from '../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import ProductIcon from '@/components/ProductIcon';
+import ImportExportBar from '@/components/ImportExportBar';
 
 interface Product { id: string; name: string; code: string; description?: string | null; imageUrl?: string | null }
 
 export default function ProductsPage() {
   const navigate = useNavigate();
   const [q, setQ] = useState('');
+  const queryClient = useQueryClient();
 
   const { data: products = [], isLoading } = useQuery<Product[]>({
     queryKey: ['products'],
@@ -34,9 +36,23 @@ export default function ProductsPage() {
         <Button onClick={() => navigate('/admin/products/new')}><Plus className="size-4" /> Add product</Button>
       </div>
 
-      <div className="relative mb-5 max-w-sm">
-        <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products…" className="pl-8" />
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-xs">
+          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products…" className="pl-8" />
+        </div>
+        {/* The products' consultants as a sheet — the pool the Client consultants import picks from. */}
+        <ImportExportBar
+          noun="product consultants"
+          templateName="product-consultants-import-template.xlsx"
+          templateUrl="/api/products/consultants/import-template"
+          importUrl="/api/products/consultants/import"
+          exportUrl="/api/products/consultants/export"
+          onImported={() => {
+            queryClient.invalidateQueries({ queryKey: ['products'] });
+            queryClient.invalidateQueries({ queryKey: ['product'] });
+          }}
+        />
       </div>
 
       {isLoading ? (

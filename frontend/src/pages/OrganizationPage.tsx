@@ -75,6 +75,7 @@ interface MyClientDetail {
   ticketMaxOpenPerAgent?: number | null;
   defaultIssueType?: string | null;
   techAssistanceEnabled?: boolean;
+  welcomeEmailsOnImport?: boolean;
   technicalLeadB1Id?: string | null;
   technicalLeadS4PrivateId?: string | null;
   technicalLeadS4PublicId?: string | null;
@@ -128,6 +129,7 @@ const orgSchema = z.object({
   defaultIssueType: z.enum(['TECHNICAL', 'FUNCTIONAL', 'OTHERS']),
   // Technical Assistance Categories on or off.
   techAssistanceEnabled: z.boolean(),
+  welcomeEmailsOnImport: z.boolean(),
   // Technical leads per product line ('' = none).
   technicalLeadB1Id: z.string(),
   technicalLeadS4PrivateId: z.string(),
@@ -185,7 +187,7 @@ export default function OrganizationPage() {
       ticketReopenWindowDays: '30', ticketAutoCloseDays: '3', ticketMaxReopens: '3',
       dateFormat: DEFAULT_DATE_FORMAT, timeFormat: DEFAULT_TIME_FORMAT, timeZone: DEFAULT_TIME_ZONE, currency: 'USD',
       criticalTicketEmail: '', criticalTicketAlerts: false, helpdeskEmail: '',
-      ticketMaxOpenPerAgent: '10', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false,
+      ticketMaxOpenPerAgent: '10', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false, welcomeEmailsOnImport: false,
       technicalLeadB1Id: '', technicalLeadS4PrivateId: '', technicalLeadS4PublicId: '', technicalLeadS4OnPremId: '',
       developerUserId: '',
     },
@@ -210,6 +212,7 @@ export default function OrganizationPage() {
       ticketMaxOpenPerAgent: client.ticketMaxOpenPerAgent == null ? '' : String(client.ticketMaxOpenPerAgent),
       defaultIssueType: (['TECHNICAL', 'FUNCTIONAL', 'OTHERS'] as const).find((t) => t === client.defaultIssueType) ?? 'TECHNICAL',
       techAssistanceEnabled: !!client.techAssistanceEnabled,
+      welcomeEmailsOnImport: !!client.welcomeEmailsOnImport,
       technicalLeadB1Id: client.technicalLeadB1Id ?? '',
       technicalLeadS4PrivateId: client.technicalLeadS4PrivateId ?? '',
       technicalLeadS4PublicId: client.technicalLeadS4PublicId ?? '',
@@ -570,6 +573,20 @@ export default function OrganizationPage() {
                   )}
                 />
               </div>
+
+              {/* Whether a Clients import welcomes the customer admins it creates (client request). */}
+              <FormField
+                control={form.control}
+                name="welcomeEmailsOnImport"
+                render={({ field }) => (
+                  <FormItem className="flex items-center gap-3 space-y-0">
+                    <FormControl>
+                      <Switch checked={field.value} onCheckedChange={field.onChange} />
+                    </FormControl>
+                    <LabelWithHint hint="On: importing clients emails each new customer admin their welcome email, with a temporary password, straight after the import. Off: nothing is emailed on import — send them from Send welcome emails on the Clients screen, which is there either way. Clients added with New Client are always emailed.">Send welcome emails on client import</LabelWithHint>
+                  </FormItem>
+                )}
+              />
 
               {/* Ticket auto-assignment, for clients that have it switched on. */}
               <div className="grid gap-4 sm:grid-cols-2">

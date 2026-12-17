@@ -115,6 +115,10 @@ model Client {
   // Technical Assistance Categories (client request): off = tickets, assignment
   // and tasks behave as before.
   techAssistanceEnabled      Boolean @default(false)
+  // Organization screen (client request): on, the Clients import sends each
+  // customer admin it creates their welcome email; off (default), they are
+  // welcomed only from the Clients screen's Send welcome emails.
+  welcomeEmailsOnImport      Boolean @default(false)
   // Which Email Configuration events this tenant's rules have been seeded for.
   // Rules are seeded whole on first use; an event added later is seeded once
   // when this is below its version, so an admin who then deletes its rows is
@@ -458,6 +462,10 @@ model User {
   name           String?                                        // full display name (e.g. "John Rivera"); falls back to username
   email          String      @unique
   passwordHash   String
+  // When this customer admin was last sent the welcome email (with a fresh
+  // temporary password). Imported clients' admins are welcomed from the Clients
+  // screen's Send welcome emails, not on import; null = never sent.
+  welcomeSentAt  DateTime?
   isActive       Boolean     @default(true)
   resetToken     String?
   resetTokenExp  DateTime?

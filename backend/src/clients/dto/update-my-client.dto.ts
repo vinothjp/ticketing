@@ -91,6 +91,9 @@ export class UpdateMyClientDto {
   // Technical Assistance Categories on or off (client request).
   @IsOptional() @IsBoolean() techAssistanceEnabled?: boolean;
 
+  // Whether the Clients import sends its new customer admins their welcome email.
+  @IsOptional() @IsBoolean() welcomeEmailsOnImport?: boolean;
+
   // Technical leads per product line (client request): any active internal
   // staff user, checked in ClientsService.update. null clears one.
   @IsOptional() @ValidateIf((_o, v) => v !== null) @IsString() technicalLeadB1Id?: string | null;

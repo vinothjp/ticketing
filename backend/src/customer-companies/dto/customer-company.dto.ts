@@ -36,6 +36,11 @@ export class CreateCompanyDto extends SupportHoursFields {
 }
 
 /** Gives an existing, admin-less client its admin — the same two modes as on create. */
+/** Send welcome emails: the clients to send to — none = every listed client not yet sent one. */
+export class SendWelcomeDto {
+  @IsOptional() @IsArray() @IsString({ each: true }) companyIds?: string[];
+}
+
 export class CustomerAdminDto {
   @IsOptional() @IsString() userId?: string;
   @IsOptional() @IsString() username?: string;

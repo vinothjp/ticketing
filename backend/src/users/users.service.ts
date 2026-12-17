@@ -23,6 +23,13 @@ import {
 import type { ImportResult } from '../lib/spreadsheet';
 
 /**
+ * The password a NEW employee gets from the Employee Master import when their
+ * Password cell is blank (client request). Existing employees are never given
+ * it — a blank cell leaves their password alone.
+ */
+export const DEFAULT_EMPLOYEE_PASSWORD = '12345678';
+
+/**
  * What every user read returns. Internal staff *are* the employees, so the
  * Employee Master fields ride on the user row — and because this is a hand-built
  * projection, a column added to the schema reaches no screen until it is listed
@@ -232,7 +239,9 @@ export class UsersService {
    */
   async importEmployees(clientId: string, actorId: string, file?: Express.Multer.File): Promise<ImportResult> {
     const records = readSheet(file);
-    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
+    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [], notes: [] };
+    // New employees given DEFAULT_EMPLOYEE_PASSWORD because their cell was blank.
+    const defaulted: string[] = [];
 
     const column = (header: string) => EMPLOYEE_COLUMNS.find((c) => c.header === header)!;
     const COLS = {
@@ -357,19 +366,22 @@ export class UsersService {
         } else {
           if (!username) throw new BadRequestException('Username is required to add a new employee');
           if (!email) throw new BadRequestException('Email is required to add a new employee');
-          if (password.length < 8) {
-            throw new BadRequestException('Password is required to add a new employee, at least 8 characters');
+          // A blank password on a NEW employee takes the default (client request);
+          // one typed is used as typed, and must still be 8 characters.
+          if (password && password.length < 8) {
+            throw new BadRequestException('Password must be at least 8 characters');
           }
           // isActive is not a create field — a new employee starts active, so a
           // row asking for Inactive is deactivated straight after.
           const { isActive, ...creatable } = fields;
           // A new employee starts as Viewer (an agent) — the import's one default role.
           const created = await this.create(
-            { ...creatable, username, email, password, employeeId: employeeId || undefined, roleIds: [viewerRole.id] } as CreateUserDto,
+            { ...creatable, username, email, password: password || DEFAULT_EMPLOYEE_PASSWORD, employeeId: employeeId || undefined, roleIds: [viewerRole.id] } as CreateUserDto,
             clientId,
             actorId,
           );
           if (isActive === false) await this.update(created.id, { isActive: false }, clientId, actorId);
+          if (!password) defaulted.push(cell('name') || username);
           result.created += 1;
         }
       } catch (e) {
@@ -378,6 +390,11 @@ export class UsersService {
       }
     }
 
+    if (defaulted.length) {
+      result.notes!.push({
+        message: `${defaulted.length} new employee(s) had no password and were given the default ${DEFAULT_EMPLOYEE_PASSWORD} — ask them to change it (their name → Change Password): ${defaulted.slice(0, 20).join(', ')}${defaulted.length > 20 ? `, +${defaulted.length - 20} more` : ''}.`,
+      });
+    }
     return result;
   }
 

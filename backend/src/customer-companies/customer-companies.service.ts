@@ -1,6 +1,7 @@
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import {
   Injectable,
+  ForbiddenException,
   NotFoundException,
   ConflictException,
   BadRequestException,
@@ -8,13 +9,30 @@ import {
 } from '@nestjs/common';
 import { MailerService } from '../mail/mailer.service';
 import * as bcrypt from 'bcryptjs';
+import { randomInt } from 'crypto';
+
+/**
+ * A temporary password for a login the import creates: 10 characters with a
+ * capital, a small letter, a digit and a symbol, none easily misread (no O/0,
+ * l/1/I) — it is typed from an email.
+ */
+function temporaryPassword(): string {
+  const sets = ['ABCDEFGHJKMNPQRSTUVWXYZ', 'abcdefghjkmnpqrstuvwxyz', '23456789', '@#$%'];
+  const all = sets.join('');
+  const chars = [...sets.map((set) => set[randomInt(set.length)]), ...Array.from({ length: 6 }, () => all[randomInt(all.length)])];
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
 import { unlink } from 'fs/promises';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertUserDeletable } from '../users/user-links';
 import { CLIENT_TYPES, CLIENT_TYPE_LABELS, type ClientType } from './client-type';
 import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto } from './dto/customer-company.dto';
-import { CUSTOMER_ADMIN_ROLE, assertNoCustomerAdmin } from './customer-admin';
+import { CUSTOMER_ADMIN_ROLE, assertNoCustomerAdmin, currentCustomerAdmin } from './customer-admin';
 import { productOffForClient } from './module-switch';
 import { assertAssignableManager, managerName, MANAGER_SELECT } from './client-managers';
 import {
@@ -308,10 +326,14 @@ export class CustomerCompaniesService {
    */
   async importSheet(clientId: string, actorId: string, file?: Express.Multer.File): Promise<ImportResult> {
     const records = readSheet(file);
-    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
+    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [], notes: [] };
+    // Customer admins this import created — welcomed later from the Clients
+    // screen's Send welcome emails, never by the import (client request).
+    const newAdmins: { companyId: string; email: string }[] = [];
 
     const column = (header: string) => CLIENT_COLUMNS.find((c) => c.header === header)!;
     const COLS = {
+      adminEmail: column('Customer admin email'),
       name: column('Client name'),
       companyCode: column('Company code'),
       code: column('Code'),
@@ -329,11 +351,11 @@ export class CustomerCompaniesService {
     // employee ID, full name or username. Only an active one may be assigned.
     const staff = await this.prisma.user.findMany({
       where: { clientId, customerCompanyId: null },
-      select: { id: true, employeeId: true, name: true, username: true, isActive: true },
+      select: { id: true, employeeId: true, name: true, username: true, email: true, isActive: true },
     });
     const staffBy = new Map<string, typeof staff>();
     for (const u of staff) {
-      for (const key of new Set([u.employeeId, u.name, u.username].map((k) => k?.trim().toLowerCase()).filter(Boolean) as string[])) {
+      for (const key of new Set([u.employeeId, u.name, u.username, u.email].map((k) => k?.trim().toLowerCase()).filter(Boolean) as string[])) {
         staffBy.set(key, [...(staffBy.get(key) ?? []), u]);
       }
     }
@@ -361,7 +383,7 @@ export class CustomerCompaniesService {
             const active = hits.filter((u) => u.isActive);
             if (active.length === 1) accountManagerId = active[0].id;
             else managerNote = `Account manager "${managerCell}" left blank — ${
-              !hits.length ? 'no staff user has that name, employee ID or username'
+              !hits.length ? 'no staff user has that name, employee ID, username or email'
                 : active.length > 1 ? 'more than one staff user has that name; use their employee ID'
                 : 'that user is inactive'
             }. The rest of the row was saved.`;
@@ -373,7 +395,7 @@ export class CustomerCompaniesService {
         const byCompanyCode = companyCode
           ? await this.prisma.customerCompany.findFirst({
               where: { clientId, companyCode: { equals: companyCode, mode: 'insensitive' } },
-              select: { id: true, clientType: true },
+              select: { id: true, clientType: true, contactEmail: true },
             })
           : null;
 
@@ -386,12 +408,22 @@ export class CustomerCompaniesService {
         // A blank cell on an update means "leave it alone", so only the columns
         // the sheet actually carries are sent — the DTO's undefined-skips-the-field
         // rule does the rest.
+        // The client's customer admin, by email (client request): username = the
+        // email, full name = the Contact person, a generated temporary password.
+        const adminEmail = cell('adminEmail').toLowerCase();
+        const adminEmailOk = !adminEmail || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail);
+
         const fields: Record<string, unknown> = {};
         if (code) fields.code = code;
         if (companyCode) fields.companyCode = companyCode;
         for (const key of ['contactPerson', 'contactEmail', 'contactNumber', 'region'] as const) {
           const v = cell(key);
           if (v) fields[key] = v;
+        }
+        // A blank Contact email takes the admin's — on an existing client only
+        // when it has none (a blank cell never clears or replaces a stored value).
+        if (!fields.contactEmail && adminEmail && adminEmailOk && !matched?.contactEmail?.trim()) {
+          fields.contactEmail = adminEmail;
         }
 
         const max = cell('maxContacts');
@@ -420,6 +452,7 @@ export class CustomerCompaniesService {
           if (accountManagerId !== undefined) fields.accountManagerId = accountManagerId;
           await this.update(matched.id, fields as UpdateCompanyDto, clientId, actorId);
           result.updated += 1;
+          if (adminEmail) await this.importAdmin(matched.id, adminEmail, adminEmailOk, cell('contactPerson'), clientId, actorId, line, result, newAdmins);
         } else {
           if (!name) throw new BadRequestException('Client name is required to add a new client');
           if (clientType) fields.clientType = clientType;
@@ -427,6 +460,7 @@ export class CustomerCompaniesService {
           // The account manager is not a create field; it goes on straight after.
           if (accountManagerId) await this.update(created.id, { accountManagerId }, clientId, actorId);
           result.created += 1;
+          if (adminEmail) await this.importAdmin(created.id, adminEmail, adminEmailOk, cell('contactPerson'), clientId, actorId, line, result, newAdmins);
         }
         if (managerNote) result.errors.push({ row: line, message: managerNote });
       } catch (e) {
@@ -435,7 +469,70 @@ export class CustomerCompaniesService {
       }
     }
 
+    if (newAdmins.length) {
+      // The Organization screen decides whether an import welcomes them itself.
+      const org = await this.prisma.client.findUnique({ where: { id: clientId }, select: { welcomeEmailsOnImport: true } });
+      if (org?.welcomeEmailsOnImport) {
+        const queued = await this.queueWelcomeSends(clientId, newAdmins.map((a) => a.companyId), actorId);
+        result.notes!.push({ message: `${newAdmins.length} customer admin login(s) created — ${queued} welcome email(s) going out now, about one a second.` });
+      } else {
+        result.notes!.push({
+          message: `${newAdmins.length} customer admin login(s) created. No email has gone out — send their welcome emails from Send welcome emails on the Clients screen (or switch on welcome emails on import on the Organization screen).`,
+        });
+      }
+    }
     return result;
+  }
+
+  /**
+   * One import row's customer admin (client request): a client with none gets
+   * one; a client whose admin has a *different* email has that admin unlinked
+   * and the new one added — the old login is deleted when it was never sent a
+   * welcome and holds nothing (`assertUserDeletable`), else kept, unlinked.
+   * Same checks as the Customer admin card (unique username/email, the
+   * client's contact limit). Nothing is emailed: the welcome goes from the
+   * Clients screen. Whatever stops it is noted — the client is already saved.
+   */
+  private async importAdmin(
+    companyId: string, email: string, emailOk: boolean, fullName: string,
+    clientId: string, actorId: string, line: number,
+    result: ImportResult, newAdmins: { companyId: string; email: string }[],
+  ) {
+    const note = (message: string) => { result.notes!.push({ row: line, message }); };
+    if (!emailOk) return note(`Customer admin email "${email}" is not a valid email address — no customer admin created.`);
+    const existing = await currentCustomerAdmin(this.prisma, companyId);
+    let replaced: string | null = null;
+    if (existing) {
+      const holder = await this.prisma.user.findUnique({ where: { id: existing.id }, select: { email: true, welcomeSentAt: true } });
+      if (holder?.email?.toLowerCase() === email) return; // the same admin again (a re-import)
+      // Checked before the old admin goes, so a refusal leaves the client as it was.
+      const clash = await this.prisma.user.findFirst({ where: { OR: [{ username: email }, { email }] }, select: { id: true } });
+      if (clash) return note(`Customer admin not changed: ${email} is already used by another login.`);
+      const oldName = existing.name?.trim() || existing.username;
+      await this.prisma.user.update({ where: { id: existing.id }, data: { customerCompanyId: null, updatedBy: actorId } });
+      let removed = false;
+      if (!holder?.welcomeSentAt) {
+        try {
+          await assertUserDeletable(this.prisma, existing.id, oldName);
+          await this.prisma.user.delete({ where: { id: existing.id } });
+          removed = true;
+        } catch { /* holds work, or a link blocks it: kept, unlinked */ }
+      }
+      replaced = `${oldName} (${holder?.email ?? 'no email'}) ${removed ? 'removed' : 'unlinked'}`;
+    }
+    try {
+      const company = await this.getOwned(companyId, clientId);
+      const count = await this.prisma.user.count({ where: { customerCompanyId: companyId } });
+      if (count >= company.maxContacts) {
+        throw new BadRequestException(`the client has reached its limit of ${company.maxContacts} contact users`);
+      }
+      const admin = await this.resolveAdminInput({ username: email, email, password: temporaryPassword() }, clientId);
+      await this.attachAdmin(companyId, admin!, clientId, actorId, { name: fullName, deferWelcome: true });
+      newAdmins.push({ companyId, email });
+      if (replaced) note(`Customer admin changed to ${email}; ${replaced}.`);
+    } catch (e) {
+      note(`${replaced ? `Previous admin ${replaced}, but` : 'Client saved, but'} no customer admin was created for ${email}: ${errorText(e)}.`);
+    }
   }
 
   // Replace the set of products a company uses (validates ownership).
@@ -601,7 +698,9 @@ export class CustomerCompaniesService {
     admin: NonNullable<Awaited<ReturnType<CustomerCompaniesService['resolveAdminInput']>>>,
     clientId: string,
     actorId: string,
-  ) {
+    /** `name`: a new login's full name. `deferWelcome`: the caller sends it (the import queues them). */
+    opts: { name?: string | null; deferWelcome?: boolean } = {},
+  ): Promise<string> {
     if ('userId' in admin) {
       const linked = await this.prisma.user.update({
         where: { id: admin.userId },
@@ -612,8 +711,8 @@ export class CustomerCompaniesService {
         },
         select: { id: true },
       });
-      this.sendWelcome(companyId, linked.id, clientId, admin.password, true);
-      return;
+      if (!opts.deferWelcome) this.sendWelcome(companyId, linked.id, clientId, admin.password, true);
+      return linked.id;
     }
     const roleId = await this.customerAdminRoleId(clientId);
     const passwordHash = await bcrypt.hash(admin.password, 12);
@@ -621,6 +720,7 @@ export class CustomerCompaniesService {
       data: {
         username: admin.username,
         email: admin.email,
+        ...(opts.name?.trim() ? { name: opts.name.trim() } : {}),
         passwordHash,
         clientId,
         customerCompanyId: companyId,
@@ -630,7 +730,8 @@ export class CustomerCompaniesService {
       },
       select: { id: true },
     });
-    this.sendWelcome(companyId, created.id, clientId, admin.password, false);
+    if (!opts.deferWelcome) this.sendWelcome(companyId, created.id, clientId, admin.password, false);
+    return created.id;
   }
 
   /**
@@ -641,27 +742,128 @@ export class CustomerCompaniesService {
    * to — held only for this send, never logged.
    */
   private sendWelcome(companyId: string, userId: string, clientId: string, temporaryPassword: string, existingLogin: boolean) {
+    this.deliverWelcome(companyId, userId, clientId, temporaryPassword, existingLogin)
+      .catch((e) => this.logger.error(`Welcome email for client ${companyId} failed: ${e?.message ?? e}`));
+  }
+
+  /**
+   * The welcome email itself, stamping `welcomeSentAt` once it has gone. Throws
+   * when the send fails, so a queue can retry it; false when there was nothing
+   * to send to (no email, no SMTP).
+   */
+  private async deliverWelcome(companyId: string, userId: string, clientId: string, temporaryPassword: string, existingLogin: boolean): Promise<boolean> {
+    const [user, company, provider] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: userId }, select: { username: true, name: true, email: true } }),
+      this.prisma.customerCompany.findUnique({ where: { id: companyId }, select: { name: true } }),
+      this.prisma.client.findUnique({ where: { id: clientId }, select: { name: true } }),
+    ]);
+    if (!user?.email || !company || !provider) return false;
+    if (!(await this.mailer.isConfigured(clientId))) {
+      this.logger.warn(`Welcome email to ${company.name}'s admin skipped: SMTP is not configured`);
+      return false;
+    }
+    const portalUrl = process.env.FRONTEND_URL ?? null;
+    const loginUrl = portalUrl ? `${portalUrl.replace(/\/$/, '')}/login` : null;
+    // The words are the tenant's "Other" email template (client request).
+    const mail = await this.emailTemplates.render(clientId, 'CLIENT_ADMIN_WELCOME', 'CLIENT_ADMIN', {
+      variant: existingLogin ? 'existingLogin' : 'newLogin',
+      vars: { company: company.name, provider: provider.name, loginUrl, username: user.username, email: user.email, password: temporaryPassword },
+      greetName: user.name, fallbackGreeting: 'Customer', linkUrl: loginUrl, orgName: provider.name,
+    });
+    await this.mailer.sendMail({ to: user.email, ...mail }, clientId);
+    await this.prisma.user.update({ where: { id: userId }, data: { welcomeSentAt: new Date() } });
+    return true;
+  }
+
+  /** Clients whose welcome email is being sent right now — a second click skips them. */
+  private readonly welcomeInFlight = new Set<string>();
+
+  /**
+   * The Clients screen's Send welcome emails list (client request): every
+   * client with a customer admin — for an Admin all, for anyone else the
+   * clients they are account manager of.
+   */
+  async welcomeList(clientId: string, viewer: { id: string; roles: string[] }) {
+    const companies = await this.prisma.customerCompany.findMany({
+      where: { clientId, ...(viewer.roles.includes('Admin') ? {} : { accountManagerId: viewer.id }) },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true, name: true, companyCode: true, status: true,
+        users: {
+          where: { userRoles: { some: { role: { name: CUSTOMER_ADMIN_ROLE } } } },
+          select: { id: true, name: true, username: true, email: true, welcomeSentAt: true },
+          take: 1,
+        },
+      },
+    });
+    return companies
+      .filter((c) => c.users.length)
+      .map(({ users: [admin], ...c }) => ({
+        ...c, sending: this.welcomeInFlight.has(c.id),
+        admin: { name: admin.name?.trim() || admin.username, email: admin.email, welcomeSentAt: admin.welcomeSentAt },
+      }));
+  }
+
+  /**
+   * Sends the welcome email to the chosen clients' admins — none chosen = every
+   * listed client not yet sent one. Each send carries a new temporary password,
+   * stored only once the email has gone (the old one can't be put in an email:
+   * only its hash is kept), so a failed send changes nothing. Sent one at a time
+   * in the background, about a second apart, each tried up to three times —
+   * mail providers refuse a burst.
+   */
+  async sendWelcomes(clientId: string, viewer: { id: string; roles: string[] }, companyIds?: string[]) {
+    const list = await this.welcomeList(clientId, viewer);
+    const wanted = companyIds?.length
+      ? list.filter((c) => companyIds.includes(c.id))
+      : list.filter((c) => !c.admin.welcomeSentAt);
+    if (companyIds?.length && wanted.length !== new Set(companyIds).size) {
+      throw new ForbiddenException('Some of those clients are not yours to send to, or have no customer admin');
+    }
+    const queued = await this.queueWelcomeSends(clientId, wanted.filter((c) => c.admin.email).map((c) => c.id), viewer.id);
+    return { queued, skipped: wanted.length - queued };
+  }
+
+  /**
+   * Queues the welcome email for these clients' admins — skipping any already
+   * being sent — and returns how many were queued. Shared by Send welcome
+   * emails and an import with welcome emails switched on.
+   */
+  private async queueWelcomeSends(clientId: string, companyIds: string[], actorId: string): Promise<number> {
+    const companies = await this.prisma.customerCompany.findMany({
+      where: { clientId, id: { in: companyIds } }, select: { id: true, name: true },
+    });
+    const queue = companies.filter((c) => !this.welcomeInFlight.has(c.id));
+    for (const c of queue) this.welcomeInFlight.add(c.id);
+
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     void (async () => {
-      const [user, company, provider] = await Promise.all([
-        this.prisma.user.findUnique({ where: { id: userId }, select: { username: true, name: true, email: true } }),
-        this.prisma.customerCompany.findUnique({ where: { id: companyId }, select: { name: true } }),
-        this.prisma.client.findUnique({ where: { id: clientId }, select: { name: true } }),
-      ]);
-      if (!user?.email || !company || !provider) return;
-      if (!(await this.mailer.isConfigured(clientId))) {
-        this.logger.warn(`Welcome email to ${company.name}'s admin skipped: SMTP is not configured`);
-        return;
+      let sent = 0;
+      for (const c of queue) {
+        try {
+          const admin = await currentCustomerAdmin(this.prisma, c.id);
+          if (!admin) continue;
+          const password = temporaryPassword();
+          for (const [attempt, pause] of [0, 5_000, 15_000].entries()) {
+            if (pause) await wait(pause);
+            try {
+              if (await this.deliverWelcome(c.id, admin.id, clientId, password, false)) {
+                await this.prisma.user.update({ where: { id: admin.id }, data: { passwordHash: await bcrypt.hash(password, 12), updatedBy: actorId } });
+                sent++;
+              }
+              break;
+            } catch (e) {
+              if (attempt === 2) this.logger.error(`Welcome email to ${c.name}'s admin failed after 3 tries: ${(e as Error)?.message ?? e}`);
+            }
+          }
+        } finally {
+          this.welcomeInFlight.delete(c.id);
+        }
+        await wait(1_100);
       }
-      const portalUrl = process.env.FRONTEND_URL ?? null;
-      const loginUrl = portalUrl ? `${portalUrl.replace(/\/$/, '')}/login` : null;
-      // The words are the tenant's "Other" email template (client request).
-      const mail = await this.emailTemplates.render(clientId, 'CLIENT_ADMIN_WELCOME', 'CLIENT_ADMIN', {
-        variant: existingLogin ? 'existingLogin' : 'newLogin',
-        vars: { company: company.name, provider: provider.name, loginUrl, username: user.username, email: user.email, password: temporaryPassword },
-        greetName: user.name, fallbackGreeting: 'Customer', linkUrl: loginUrl, orgName: provider.name,
-      });
-      await this.mailer.sendMail({ to: user.email, ...mail }, clientId);
-    })().catch((e) => this.logger.error(`Welcome email for client ${companyId} failed: ${e?.message ?? e}`));
+      this.logger.log(`Send welcome emails: ${sent} of ${queue.length} sent`);
+    })();
+    return queue.length;
   }
 
   /** The tenant's customer admins not yet linked to any client — the Link picker's options. */

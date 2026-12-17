@@ -6,6 +6,8 @@ export const DEPLOYMENT_MODELS = [
   { value: 'PRIVATE_CLOUD', label: 'Private Cloud' },
   { value: 'PUBLIC_CLOUD', label: 'Public Cloud' },
   { value: 'ON_PREMISES', label: 'On-Premises' },
+  // Added back by client request (2026-12-17).
+  { value: 'ECC', label: 'ECC' },
 ] as const;
 
 /** Display label for a stored value; null when unset or unknown. */
@@ -24,9 +26,8 @@ export default function DeploymentModelChoice({
   value, onChange, disabled, className, required,
 }: { value: string | null; onChange: (v: string) => void; disabled?: boolean; className?: string; required?: boolean }) {
   return (
-    // The label stays on the options' line, like Support hours; the three
-    // options sit beside it on one row, wrapping only when narrow (ECC was
-    // dropped by client request, which left a 2×2 grid with a stranded cell).
+    // The label stays on the options' line, like Support hours; the options
+    // sit beside it on one row, wrapping only when narrow.
     <div className={cn('flex items-start gap-x-5', className)}>
       <span className="shrink-0 whitespace-nowrap text-sm font-medium text-foreground">
         Deployment model{required && <span className="text-destructive"> *</span>}

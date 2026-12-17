@@ -43,7 +43,7 @@ export const CLIENT_STATUS_LABELS: Record<string, string> = {
  */
 export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
   {
-    header: 'Client name', aliases: ['name', 'company', 'company name'], width: 28,
+    header: 'Client name', aliases: ['name', 'company', 'company name', 'customer list'], width: 28,
     value: (r) => r.name,
     note: 'Required. Names may repeat — the company code decides which client a row updates.',
   },
@@ -58,9 +58,9 @@ export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
     note: 'The client\'s Short name. Optional, and may repeat across clients — it never decides which client a row updates.',
   },
   {
-    header: 'Contact person', aliases: ['contact'], width: 22,
+    header: 'Contact person', aliases: ['contact', 'customeradmin name', 'customer admin name'], width: 22,
     value: (r) => r.contactPerson ?? '',
-    note: 'Free text — the client\'s main contact. Their login users are managed by the client\'s own admin, not here.',
+    note: 'Free text — the client\'s main contact. When Customer admin email is filled, this is also that admin\'s full name.',
   },
   {
     header: 'Contact email', aliases: ['email'], width: 26,
@@ -68,9 +68,15 @@ export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
     note: 'Must be a valid email address.',
   },
   {
-    header: 'Contact number', aliases: ['phone', 'contact phone'], width: 18,
+    header: 'Contact number', aliases: ['phone', 'contact phone', 'customeradmin mobilenumber', 'customer admin mobile'], width: 18,
     value: (r) => r.contactNumber ?? '',
     note: 'Free text.',
+  },
+  {
+    // Import only (the export leaves it blank): a client's admin login is created
+    // once, and an export → import round trip must not try again.
+    header: 'Customer admin email', aliases: ['customeradmin email', 'admin email'], width: 28,
+    note: 'Optional. The client\'s customer admin: username and email this address, full name the Contact person, a temporary password generated. A client whose admin has a different email gets this one instead (the old admin is unlinked). The welcome email goes on import only when the Organization screen says so; otherwise send it from Send welcome emails on the Clients screen. A blank Contact email is filled with it.',
   },
   {
     header: 'Region', width: 18,
@@ -78,9 +84,9 @@ export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
     note: 'Free text, e.g. Coimbatore. Blank keeps the current region.',
   },
   {
-    header: 'Account manager', width: 22,
+    header: 'Account manager', aliases: ['responsible', 'responsible person'], width: 22,
     value: (r) => r.accountManagerName ?? '',
-    note: 'An active staff member\'s full name, employee ID or username; "none" clears it. Blank keeps the current one. One that can\'t be matched (unknown, inactive or a shared name) is left blank and listed — the rest of the row still saves.',
+    note: 'An active staff member\'s full name, employee ID, username or email; "none" clears it. Blank keeps the current one. One that can\'t be matched (unknown, inactive or a shared name) is left blank and listed — the rest of the row still saves.',
   },
   {
     header: 'Max contacts', aliases: ['contact limit'], width: 14,
@@ -117,7 +123,7 @@ export const CLIENT_IMPORT_NOTES = [
   'On an update, a blank cell leaves the stored value alone — clear a field on the client screen instead.',
   'Client type (AMC, Implementation, Integration or Job Work) is set when a client is added; blank adds it as AMC. To change an existing client\'s type, use its own screen.',
   'Contract terms and the purchase order are set on the client\'s own screen, not here — switching a client\'s contract scope moves which support-hours pool governs them. Products and consultants have their own imports (Client products, Client consultants).',
-  'A client\'s login users are created by their own admin; importing a client never creates logins.',
+  'Customer admin email creates the client\'s customer admin, or replaces one with a different email. Their welcome email goes out on import only if the Organization screen\'s Send welcome emails on client import is on; otherwise use Send welcome emails on the Clients screen. Every other login is created by that admin.',
 ];
 
 // ---- the export's other sheets ------------------------------------------------
@@ -211,7 +217,12 @@ export const CONSULTANT_COLUMNS: SheetColumn<ConsultantSheetRow>[] = [
     header: 'Technical', width: 28, value: (r) => r.technical,
     note: 'Names separated by commas — full name, employee ID or username. The first is the primary.',
   },
-  { header: 'Functional', width: 28, value: (r) => r.functional, note: 'As Technical.' },
+  {
+    // A sheet that lists consultants without a type (one "Consultants" column)
+    // reads them as Functional (client request).
+    header: 'Functional', aliases: ['consultants', 'consultant', 'consultant name', 'consultant names'], width: 28,
+    value: (r) => r.functional, note: 'As Technical. Names in a column with no type ("Consultants") are read as Functional.',
+  },
   { header: 'Others', width: 28, value: (r) => r.others, note: 'As Technical.' },
 ];
 
@@ -219,7 +230,7 @@ export const CONSULTANT_IMPORT_NOTES = [
   'Fill one row per client, product and module. The first row must stay as the headers.',
   'Run the Client products import first: a product must already be on the client.',
   'A filled Technical / Functional / Others cell replaces that list with exactly the names given, in that order — the first is the primary (or the one marked "(primary)"). A blank cell leaves the list as it is.',
-  'On a product row only that product\'s own consultants (the Products screen) can be named; on the default row any active staff member.',
-  'A name that can\'t be matched (unknown, inactive, a shared name, or not on the product) is skipped and listed; the rest of the cell still saves. If no name in a cell matches, that cell is left as it was.',
+  'Any active staff member can be named. On a product row, someone not yet on that product\'s module / type on the Products screen is added there too.',
+  'A name that can\'t be matched (unknown, inactive or a shared name) is skipped and listed; the rest of the cell still saves. If no name in a cell matches, that cell is left as it was.',
   'The client export\'s Consultants sheet is in this shape — edit it and import the whole file back.',
 ];

@@ -1,6 +1,9 @@
 import {
-  Controller, Get, Post, Patch, Put, Delete, Body, Param, UseGuards, Request,
+  Controller, Get, Post, Patch, Put, Delete, Body, Param, UseGuards, Request, Res, UseInterceptors, UploadedFile,
 } from '@nestjs/common';
+import type { Response } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { sendWorkbook, stamp } from '../lib/spreadsheet';
 import { ProductsService } from './products.service';
 import {
   CreateProductDto, UpdateProductDto, CreateModuleDto, UpdateModuleDto, AddConsultantDto, SetConsultantModeDto,
@@ -23,6 +26,28 @@ export class ProductsController {
   @Get()
   list(@Request() req: AuthedRequest) {
     return this.service.list(req.user.clientId);
+  }
+
+  // ---- consultants as a sheet — declared before ':id', or it swallows them ----
+
+  @Get('consultants/import-template')
+  @Roles('Admin')
+  consultantTemplate(@Res() res: Response) {
+    sendWorkbook(res, 'product-consultants-import-template.xlsx', this.service.consultantTemplate());
+  }
+
+  @Get('consultants/export')
+  @Roles('Admin')
+  async exportConsultants(@Request() req: AuthedRequest, @Res() res: Response) {
+    sendWorkbook(res, `product-consultants-${stamp()}.xlsx`, await this.service.exportConsultants(req.user.clientId));
+  }
+
+  /** Sets the Products screen's consultants from a sheet. Per-row account. */
+  @Post('consultants/import')
+  @Roles('Admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  importConsultants(@UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.service.importConsultants(req.user.clientId, file);
   }
 
   @Get(':id')

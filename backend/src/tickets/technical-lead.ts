@@ -37,6 +37,8 @@ const S4_LINE: Record<string, TechnicalLine> = {
   PRIVATE_CLOUD: 'S4_PRIVATE',
   PUBLIC_CLOUD: 'S4_PUBLIC',
   ON_PREMISES: 'S4_ON_PREM',
+  // ECC has no technical lead of its own on the Organization screen; with
+  // Technical Assistance on (always, per the client) the categories' leads apply.
 };
 const ASSIGN_FIRST = 'Assign a technical lead first';
 

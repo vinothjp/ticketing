@@ -15,6 +15,7 @@ import CompanyLogo from '@/components/CompanyLogo';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '../context/AuthContext';
 import ImportExportBar from '@/components/ImportExportBar';
+import WelcomeEmailsButton from './clients/WelcomeEmailsButton';
 import type { ReactNode } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -577,6 +578,8 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
             />
           </>
         )}
+        {/* Admins see every client; an account manager only their own (hidden when none). */}
+        <WelcomeEmailsButton isAdmin={isAdmin} />
       </div>
 
       {isLoading ? (

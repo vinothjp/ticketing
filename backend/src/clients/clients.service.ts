@@ -170,6 +170,7 @@ export class ClientsService {
       ticketMaxOpenPerAgent?: number | null;
       defaultIssueType?: string;
       techAssistanceEnabled?: boolean;
+      welcomeEmailsOnImport?: boolean;
       technicalLeadB1Id?: string | null;
       technicalLeadS4PrivateId?: string | null;
       technicalLeadS4PublicId?: string | null;

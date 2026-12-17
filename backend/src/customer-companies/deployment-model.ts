@@ -2,7 +2,8 @@
  * How a client runs a product — offered for SAP S/4HANA on the client product
  * screen. Mirrored in frontend `components/DeploymentModelChoice.tsx`.
  */
-export const DEPLOYMENT_MODELS = ['PRIVATE_CLOUD', 'PUBLIC_CLOUD', 'ON_PREMISES'] as const;
+// ECC added back by client request (2026-12-17) for their ECC customers.
+export const DEPLOYMENT_MODELS = ['PRIVATE_CLOUD', 'PUBLIC_CLOUD', 'ON_PREMISES', 'ECC'] as const;
 export type DeploymentModel = (typeof DEPLOYMENT_MODELS)[number];
 
 /**

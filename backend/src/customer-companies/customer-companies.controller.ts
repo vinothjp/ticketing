@@ -9,7 +9,7 @@ import { extname, join } from 'path';
 import { CustomerCompaniesService } from './customer-companies.service';
 import { SupportHoursService } from './support-hours.service';
 import { CustomerProductsService } from './customer-products.service';
-import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto } from './dto/customer-company.dto';
+import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto, SendWelcomeDto } from './dto/customer-company.dto';
 import {
   AssignProductDto, UpdateProductTermsDto, RenewAmcDto, GrantRequestDto, DeclineRequestDto, SetContractDto,
   RenewContractDto, AddCustomerConsultantDto, LogUsageDto, SetPoNumberDto, SetModuleActiveDto, SetProductManagerDto, SetDeploymentModelDto, SetTrApprovalDto,
@@ -364,6 +364,23 @@ export class CustomerCompaniesController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
   importConsultants(@UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
     return this.customerProducts.importConsultantsSheet(req.user.clientId, file);
+  }
+
+  /**
+   * Send welcome emails (client request): the clients whose customer admin may
+   * be sent one — an Admin all, an account manager their own (the service
+   * narrows it) — and the send itself. Declared before `:id`.
+   */
+  @Get('welcome-emails')
+  @Roles('Admin', 'Viewer')
+  welcomeList(@Request() req: AuthedRequest) {
+    return this.service.welcomeList(req.user.clientId, req.user);
+  }
+
+  @Post('welcome-emails')
+  @Roles('Admin', 'Viewer')
+  sendWelcomes(@Body() dto: SendWelcomeDto, @Request() req: AuthedRequest) {
+    return this.service.sendWelcomes(req.user.clientId, req.user, dto.companyIds);
   }
 
   /** The blank import template — the same columns, with an Instructions sheet. */

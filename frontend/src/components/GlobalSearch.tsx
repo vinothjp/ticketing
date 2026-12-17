@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState, useContext } from 'react';
 import { WorkTabsContext } from './workTabsContext';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Search, Ticket, Building2, Boxes, ListTree, Loader2, IdCard, FolderKanban, BookOpen, Menu } from 'lucide-react';
+import { Search, Ticket, Building2, Boxes, ListTree, Loader2, IdCard, FolderKanban, BookOpen, Menu, Archive } from 'lucide-react';
 import api from '../lib/api';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
-type HitType = 'ticket' | 'client' | 'product' | 'module' | 'employee' | 'project' | 'kb' | 'menu';
+type HitType = 'ticket' | 'sspTicket' | 'client' | 'product' | 'module' | 'employee' | 'project' | 'kb' | 'menu';
 interface SearchHit {
   type: HitType;
   id: string;
@@ -19,6 +19,7 @@ interface SearchHit {
 const GROUPS: { type: HitType; label: string; icon: typeof Ticket }[] = [
   { type: 'menu', label: 'Pages', icon: Menu },
   { type: 'ticket', label: 'Tickets', icon: Ticket },
+  { type: 'sspTicket', label: 'SSP closed tickets', icon: Archive },
   { type: 'client', label: 'Clients', icon: Building2 },
   { type: 'employee', label: 'Employees', icon: IdCard },
   { type: 'project', label: 'Projects', icon: FolderKanban },
@@ -30,6 +31,7 @@ const GROUPS: { type: HitType; label: string; icon: typeof Ticket }[] = [
 const NAV_ITEMS: { label: string; to: string }[] = [
   { label: 'Dashboard', to: '/dashboard' },
   { label: 'Tickets', to: '/tickets' },
+  { label: 'SSP Closed Tickets', to: '/ssp-closed-tickets' },
   { label: 'Knowledge Base', to: '/knowledge-base' },
   { label: 'Projects', to: '/projects' },
   { label: 'Change Request', to: '/change-requests' },

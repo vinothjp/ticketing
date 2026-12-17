@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Download, Upload, FileSpreadsheet, CircleAlert, CircleCheck } from 'lucide-react';
+import { Download, Upload, FileSpreadsheet, CircleAlert, CircleCheck, ChevronDown } from 'lucide-react';
 import api from '../lib/api';
 import { downloadFile, blobErrorMessage } from '../lib/download';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
 } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 /** The per-row account every import answers with. Mirrors `lib/spreadsheet.ts`. */
 export interface ImportResult {
@@ -16,6 +17,20 @@ export interface ImportResult {
   updated: number;
   skipped: number;
   errors: { row: number; message: string }[];
+  /** Saved, but worth knowing (a name that matched nothing yet). Only some imports send these. */
+  notes?: { row?: number; message: string }[];
+}
+
+/** One importable sheet of a screen that offers several (the Clients screen). */
+export interface ImportSheet {
+  /** The menu entry — 'Clients', 'Client products'. */
+  label: string;
+  /** What is being imported, for the messages. */
+  noun: string;
+  templateUrl: string;
+  templateName: string;
+  importUrl: string;
+  onImported: () => void;
 }
 
 /**
@@ -26,22 +41,32 @@ export interface ImportResult {
  * rather than a bare toast, and a row the server refused names its sheet line so
  * the admin can go and fix it. The three endpoints are the only difference
  * between the two screens.
+ *
+ * A screen with several importable sheets passes `sheets` instead: the buttons
+ * look the same, and Download template and Import each open a menu of them.
  */
 export default function ImportExportBar({
-  exportUrl, templateUrl, importUrl, noun, templateName, onImported,
+  exportUrl, templateUrl, importUrl, noun, templateName, onImported, sheets,
 }: {
   /** Omit for a screen that offers only the template and the import (the Users screen). */
   exportUrl?: string;
-  templateUrl: string;
-  importUrl: string;
-  /** What is being imported, for the messages — 'employees', 'assets'. */
+  /** The export's filename stem, used if the response does not name one. */
   noun: string;
+  templateUrl?: string;
+  importUrl?: string;
   /** The template's filename, used if the response does not name one. */
-  templateName: string;
-  onImported: () => void;
+  templateName?: string;
+  onImported?: () => void;
+  /** Several sheets: Download template and Import become menus of them. */
+  sheets?: ImportSheet[];
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const single: ImportSheet | null = templateUrl && importUrl
+    ? { label: noun, noun, templateUrl, templateName: templateName ?? `${noun}-template.xlsx`, importUrl, onImported: onImported ?? (() => {}) }
+    : null;
+  // The sheet the file picker was opened for.
+  const target = useRef<ImportSheet | null>(null);
 
   const download = useMutation({
     mutationFn: ({ url, name }: { url: string; name: string }) => downloadFile(url, name),
@@ -52,7 +77,7 @@ export default function ImportExportBar({
     mutationFn: async (file: File) => {
       const fd = new FormData();
       fd.append('file', file);
-      return (await api.post(importUrl, fd)).data as ImportResult;
+      return (await api.post(target.current!.importUrl, fd)).data as ImportResult;
     },
     onSuccess: (res) => {
       // The dialog is the report; the toast is only the headline, so a clean
@@ -63,8 +88,9 @@ export default function ImportExportBar({
         toast.warning(`${done} row(s) saved, ${res.skipped} skipped`);
       } else {
         toast.success(`${res.created} added, ${res.updated} updated`);
+        if (res.notes?.length) setResult(res);
       }
-      onImported();
+      target.current?.onImported();
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Import failed'),
   });
@@ -78,6 +104,10 @@ export default function ImportExportBar({
   };
 
   const busy = download.isPending || upload.isPending;
+  const pickFor = (sheet: ImportSheet) => {
+    target.current = sheet;
+    fileRef.current?.click();
+  };
 
   return (
     <>
@@ -89,17 +119,50 @@ export default function ImportExportBar({
         onChange={pickFile}
       />
 
-      <Button
-        variant="outline"
-        disabled={busy}
-        onClick={() => download.mutate({ url: templateUrl, name: templateName })}
-        title={`A blank sheet with the columns an import of ${noun} accepts`}
-      >
-        <FileSpreadsheet className="size-4" /> Download template
-      </Button>
-      <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
-        <Upload className="size-4" /> {upload.isPending ? 'Importing…' : 'Import'}
-      </Button>
+      {sheets ? (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" disabled={busy}>
+                <FileSpreadsheet className="size-4" /> Download template <ChevronDown className="size-3.5 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {sheets.map((s) => (
+                <DropdownMenuItem key={s.label} onSelect={() => download.mutate({ url: s.templateUrl, name: s.templateName })}>
+                  {s.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" disabled={busy}>
+                <Upload className="size-4" /> {upload.isPending ? 'Importing…' : 'Import'} <ChevronDown className="size-3.5 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {sheets.map((s) => (
+                <DropdownMenuItem key={s.label} onSelect={() => pickFor(s)}>{s.label}</DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      ) : single && (
+        <>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => download.mutate({ url: single.templateUrl, name: single.templateName })}
+            title={`A blank sheet with the columns an import of ${noun} accepts`}
+          >
+            <FileSpreadsheet className="size-4" /> Download template
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={() => pickFor(single)}>
+            <Upload className="size-4" /> {upload.isPending ? 'Importing…' : 'Import'}
+          </Button>
+        </>
+      )}
       {exportUrl && (
         <Button
           variant="outline"
@@ -115,8 +178,8 @@ export default function ImportExportBar({
           <DialogHeader>
             <DialogTitle>Import finished</DialogTitle>
             <DialogDescription>
-              Everything the sheet could save has been saved. The rows below were left untouched —
-              correct them in the sheet and import it again.
+              Everything the sheet could save has been saved.
+              {result?.errors.length ? ' The rows below were left untouched — correct them in the sheet and import it again.' : ''}
             </DialogDescription>
           </DialogHeader>
 
@@ -132,7 +195,9 @@ export default function ImportExportBar({
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+          {!!result?.errors.length && (
+          <div className="rounded-lg border">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
@@ -153,6 +218,33 @@ export default function ImportExportBar({
                 ))}
               </TableBody>
             </Table>
+          </div>
+          )}
+          {/* Saved rows with something worth knowing — not skipped, nothing to fix in the sheet. */}
+          {!!result?.notes?.length && (
+            <div className="rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/50 hover:bg-muted/50">
+                    <TableHead className="w-px border-r text-xs font-semibold text-muted-foreground">
+                      Sheet row
+                    </TableHead>
+                    <TableHead className="text-xs font-semibold text-muted-foreground">
+                      Saved — worth a look
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {result.notes.map((n, i) => (
+                    <TableRow key={`${n.row ?? 'all'}-${i}`}>
+                      <TableCell className="w-px border-r tabular-nums">{n.row ?? '—'}</TableCell>
+                      <TableCell>{n.message}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
           </div>
 
           <DialogFooter>

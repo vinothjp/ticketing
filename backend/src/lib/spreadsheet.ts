@@ -132,17 +132,26 @@ export function rangeStamp(from?: string, to?: string) {
 /**
  * The first sheet of an uploaded workbook, as one record per row. Multer is
  * configured for memory or disk depending on the route, so both are handled.
+ * `prefer` names a sheet to read instead when the workbook has one — so an
+ * export whose importable sheet is not the first (the client export's
+ * Consultants) can be posted straight back.
  */
-export function readSheet(file?: Express.Multer.File): Record<string, unknown>[] {
+export function readSheet(
+  file?: Express.Multer.File,
+  prefer?: string,
+  /** Raised only for a one-off history load (SSP's closed-ticket report). */
+  maxRows = MAX_IMPORT_ROWS,
+): Record<string, unknown>[] {
   if (!file?.buffer && !file?.path) throw new BadRequestException('No file uploaded');
   const wb = file.buffer
     ? XLSX.read(file.buffer, { type: 'buffer', cellDates: true })
     : XLSX.readFile(file.path, { cellDates: true });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const preferred = prefer && wb.SheetNames.find((n) => n.trim().toLowerCase() === prefer.toLowerCase());
+  const sheet = wb.Sheets[preferred || wb.SheetNames[0]];
   if (!sheet) throw new BadRequestException('Spreadsheet has no sheets');
   const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: null });
-  if (rows.length > MAX_IMPORT_ROWS) {
-    throw new BadRequestException(`Too many rows — ${MAX_IMPORT_ROWS} at most per import`);
+  if (rows.length > maxRows) {
+    throw new BadRequestException(`Too many rows — ${maxRows} at most per import`);
   }
   return rows;
 }
@@ -265,6 +274,8 @@ export interface ImportResult {
   updated: number;
   skipped: number;
   errors: { row: number; message: string }[];
+  /** Saved, but worth knowing — a name that matched nothing yet. Optional. */
+  notes?: { row?: number; message: string }[];
 }
 
 /** The message an unknown thrown value carries, for an import's error list. */

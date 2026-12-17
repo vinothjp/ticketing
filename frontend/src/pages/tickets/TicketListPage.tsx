@@ -320,7 +320,7 @@ export default function TicketListPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {/* Admin only: the template is the New Ticket form's fields. */}
+          {/* Admin only: the template is SSP's Ticket Pending Report (open tickets carried over). */}
           {isAdmin && (
             <ImportExportBar
               noun="tickets"

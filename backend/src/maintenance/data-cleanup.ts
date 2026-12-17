@@ -6,6 +6,7 @@
  */
 export const CLEANUP_KEYS = [
   'TICKETS',
+  'SSP_TICKETS',
   'PROJECTS',
   'CHANGE_REQUESTS',
   'TR_REVIEW',
@@ -36,6 +37,12 @@ export const CLEANUP_DEFS: Record<CleanupKey, CleanupDef> = {
     label: 'Tickets',
     detail: 'Every ticket with its tasks, chat, comments, approvals, logged time and files. Ticket numbering restarts and support hours used return to zero.',
     phrase: 'DELETE TICKETS',
+    requires: [],
+  },
+  SSP_TICKETS: {
+    label: 'SSP closed tickets',
+    detail: 'Every ticket imported from SSP\'s closed-ticket report (the SSP Closed Tickets screen). Tickets raised in this app are not touched.',
+    phrase: 'DELETE SSP TICKETS',
     requires: [],
   },
   PROJECTS: {

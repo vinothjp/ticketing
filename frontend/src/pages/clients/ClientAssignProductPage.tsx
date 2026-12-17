@@ -132,7 +132,9 @@ export default function ClientAssignProductPage() {
   const [saving, setSaving] = useState(false);
   const doAssign = async () => {
     if (!assign.productId) return;
-    if (needsDeployment && !deploymentModel) { toast.error(`Pick the deployment model for ${assignProduct?.name}`); return; }
+    // Required only while Technical Assistance is off — it picks the S/4HANA technical lead,
+    // which the categories' own leads replace while it is on (server holds the same rule).
+    if (needsDeployment && !deploymentModel && !techOn) { toast.error(`Pick the deployment model for ${assignProduct?.name}`); return; }
     if (!customerScoped) {
       if (assign.startDate && assign.endDate && assign.endDate <= assign.startDate) { toast.error('End date must be after the start date'); return; }
       if (!assign.supportHoursUnlimited && Number(assign.supportHours) <= 0) { toast.error('Enter support hours greater than 0, or choose Unlimited'); return; }
@@ -220,7 +222,7 @@ export default function ClientAssignProductPage() {
         </div>
 
         {needsDeployment && (
-          <DeploymentModelChoice required value={deploymentModel} onChange={setDeploymentModel} />
+          <DeploymentModelChoice required={!techOn} value={deploymentModel} onChange={setDeploymentModel} />
         )}
 
         {impl ? (

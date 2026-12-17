@@ -9,6 +9,8 @@ export interface ActivityInput {
   type: string;
   summary: string;
   meta?: Record<string, unknown>;
+  /** When it happened, if not now (an imported ticket's own date). */
+  at?: Date;
 }
 
 @Injectable()
@@ -25,6 +27,7 @@ export class ActivityService {
         type: input.type,
         summary: input.summary,
         meta: (input.meta as Prisma.InputJsonValue) ?? Prisma.JsonNull,
+        ...(input.at && { createdAt: input.at }),
       },
     });
   }

@@ -429,7 +429,9 @@ export class AuthService {
     const customerCompany = customerCompanyId
       ? await this.prisma.customerCompany.findFirst({
           where: { id: customerCompanyId, clientId },
-          select: { name: true, logoUrl: true },
+          // `status`: an inactive client's people can't raise tickets or CRs,
+          // and their New buttons grey out on it.
+          select: { name: true, logoUrl: true, status: true },
         })
       : null;
     return { ...client, customerCompany };

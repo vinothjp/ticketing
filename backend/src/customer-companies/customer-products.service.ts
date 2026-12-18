@@ -492,10 +492,11 @@ export class CustomerProductsService {
       poFileUrl: cp.poFileUrl,
       poFileName: cp.poFileName,
       inactiveModuleIds: cp.inactiveModuleIds,
+      switchedOff: cp.switchedOff,
       techCategories: cp.techCategories,
-      // Every module switched off for this client makes the product itself
-      // inactive for them — see module-switch.ts.
-      activeForClient: !productOffForClient((cp.product?.modules ?? []).map((m) => m.id), cp.inactiveModuleIds),
+      // The product switched off, or every module switched off, for this client
+      // makes the product inactive for them — see module-switch.ts.
+      activeForClient: !productOffForClient((cp.product?.modules ?? []).map((m) => m.id), cp.inactiveModuleIds, cp.switchedOff),
       productManagerId: cp.productManagerId,
       deploymentModel: cp.deploymentModel,
       trPrdApproval: cp.trPrdApproval,
@@ -1252,6 +1253,9 @@ export class CustomerProductsService {
    */
   async setModuleActive(cpId: string, moduleId: string, isActive: boolean, clientId: string) {
     let cp = await this.ownedCp(cpId, clientId);
+    // Under the product switch every module reads off; the choices kept beneath
+    // it come back when the product is switched on, and are changed after that.
+    if (cp.switchedOff) throw new BadRequestException('The product is switched off for this client — switch it on first');
     const mod = await this.prisma.productModule.findFirst({ where: { id: moduleId, productId: cp.productId } });
     if (!mod) throw new NotFoundException('Module not found on this product');
     // Compare-and-set: the write lands only if the list is still what was read,
@@ -1271,6 +1275,28 @@ export class CustomerProductsService {
       cp = await this.ownedCp(cpId, clientId);
     }
     throw new ConflictException('The module switches changed while saving — please try again.');
+  }
+
+  /**
+   * Switch the whole product on or off for this client (client request) — the
+   * switch beside its name on the client product screen, for a product with
+   * modules or without. Off: no new tickets or CRs on it, every module reads
+   * off, but `inactiveModuleIds` is left as it was, so switching back on
+   * restores exactly the modules that were on. If those were every module (so
+   * the product would stay inactive), switching on turns them all on instead.
+   * Existing tickets and CRs are untouched.
+   */
+  async setProductActive(cpId: string, isActive: boolean, clientId: string) {
+    const cp = await this.ownedCp(cpId, clientId);
+    const moduleIds = (await this.prisma.productModule.findMany({ where: { productId: cp.productId }, select: { id: true } })).map((m) => m.id);
+    const allModulesOff = productOffForClient(moduleIds, cp.inactiveModuleIds);
+    await this.prisma.customerCompanyProduct.update({
+      where: { id: cpId },
+      data: isActive
+        ? { switchedOff: false, ...(allModulesOff ? { inactiveModuleIds: [] } : {}) }
+        : { switchedOff: true },
+    });
+    return { switchedOff: !isActive };
   }
 
   /** Name (or clear) the one product manager for this client's product. Either scope. */

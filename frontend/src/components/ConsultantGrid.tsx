@@ -17,7 +17,7 @@ export interface GridConsultant { id: string; userId: string; username: string |
 interface StaffUser { id: string; username: string; name?: string | null }
 
 
-export default function ConsultantGrid({ modules, consultants, staff, onAdd, onRemove, onPrimary, emptyRowLabel = 'Whole product', readOnly = false, inactiveModuleIds, onToggleModule, headOf }: {
+export default function ConsultantGrid({ modules, consultants, staff, onAdd, onRemove, onPrimary, emptyRowLabel = 'Whole product', readOnly = false, inactiveModuleIds, onToggleModule, productSwitchedOff = false, headOf }: {
   modules: GridModule[];
   consultants: GridConsultant[];
   staff: StaffUser[];
@@ -40,6 +40,8 @@ export default function ConsultantGrid({ modules, consultants, staff, onAdd, onR
    * consultants stay editable so switching it back on restores its routing.
    */
   inactiveModuleIds?: string[];
+  /** The whole product switched off for this client: every row reads off, module switches locked (their choices are kept underneath). */
+  productSwitchedOff?: boolean;
   onToggleModule?: (moduleId: string, isActive: boolean) => void;
 }) {
   // One row per module when split into modules; otherwise a single catch-all row.
@@ -63,7 +65,7 @@ export default function ConsultantGrid({ modules, consultants, staff, onAdd, onR
         </thead>
         <tbody>
           {rows.map((row) => {
-            const off = !!row.moduleId && !!inactiveModuleIds?.includes(row.moduleId);
+            const off = productSwitchedOff || (!!row.moduleId && !!inactiveModuleIds?.includes(row.moduleId));
             return (
             <tr key={row.key} className={off ? 'bg-muted/30 align-top' : 'align-top'}>
               <td className="border-b px-3 py-2">
@@ -73,9 +75,12 @@ export default function ConsultantGrid({ modules, consultants, staff, onAdd, onR
                     {off && <div className="text-[11px] text-muted-foreground">Inactive for this client</div>}
                   </div>
                   {onToggleModule && row.moduleId && (
-                    <Switch className="mt-0.5" checked={!off} disabled={readOnly}
-                      title={off ? 'Inactive — click to activate for this client' : 'Active — click to deactivate for this client'}
+                    <span className="mt-0.5" title={productSwitchedOff
+                        ? 'The product is switched off for this client — switch it on at the top to change modules'
+                        : off ? 'Inactive — click to activate for this client' : 'Active — click to deactivate for this client'}>
+                    <Switch checked={!off} disabled={readOnly || productSwitchedOff}
                       onCheckedChange={(v) => onToggleModule(row.moduleId!, v)} />
+                    </span>
                   )}
                 </div>
               </td>

@@ -21,6 +21,7 @@ import { getPriorityMeta, getSlaMeta, isOverdueTicket, isSettledStatus, isCreate
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import ImportExportBar from '@/components/ImportExportBar';
+import { INACTIVE_CLIENT_HINT, useClientInactive } from '@/lib/clientStatus';
 
 interface TemplateSummary { id: string; name: string; }
 interface CompanyOption { id: string; name: string; }
@@ -44,6 +45,7 @@ const SETTLED_STATUSES = '__settled__';
 const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 export default function TicketListPage() {
+  const clientInactive = useClientInactive();
   const providerName = useProviderName();
   const { fmtDateTime } = useDateFormat();
   const { user } = useAuth();
@@ -339,9 +341,16 @@ export default function TicketListPage() {
               <Download className="size-4" /> {exportSheet.isPending ? 'Exporting…' : 'Export'}
             </Button>
           )}
-          <Button asChild>
-            <Link to="/tickets/new"><Plus className="size-4" /> New request</Link>
-          </Button>
+          {clientInactive ? (
+            // A disabled button swallows hover, so the hint sits on a wrapper.
+            <span title={INACTIVE_CLIENT_HINT} className="cursor-not-allowed">
+              <Button disabled><Plus className="size-4" /> New request</Button>
+            </span>
+          ) : (
+            <Button asChild>
+              <Link to="/tickets/new"><Plus className="size-4" /> New request</Link>
+            </Button>
+          )}
         </div>
       </div>
 

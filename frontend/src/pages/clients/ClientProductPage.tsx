@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ProductIcon from '@/components/ProductIcon';
+import { Switch } from '@/components/ui/switch';
 import ConsultantGrid from '@/components/ConsultantGrid';
 import ConsultantSaveBar from '@/components/ConsultantSaveBar';
 import TechConsultantsEditor from '@/components/TechConsultantsEditor';
@@ -49,6 +50,8 @@ interface Purchased {
   // Modules switched off for this client (the switch in the consultant grid);
   // with every one off the product itself is inactive for them.
   inactiveModuleIds: string[]; activeForClient: boolean;
+  /** The whole product switched off for this client (the switch beside its name). */
+  switchedOff?: boolean;
   /** Technical assistance categories ticked for this client — only these reach its tickets. */
   techCategories?: string[];
   // The one project manager for this product at this client (stored as productManagerId).
@@ -196,6 +199,7 @@ export default function ClientProductPage() {
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
   const [renewOpen, setRenewOpen] = useState(false);
+  const [confirmOff, setConfirmOff] = useState(false);
   const [renew, setRenew] = useState({ months: 12, amcMonthlyCost: 0 });
   const doRenew = useMutation({
     mutationFn: () => api.post(`/api/customer-companies/purchased-products/${cpId}/renew`, { months: renew.months, amcMonthlyCost: renew.amcMonthlyCost }),
@@ -216,6 +220,11 @@ export default function ClientProductPage() {
   const setModuleActive = (moduleId: string, isActive: boolean) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/modules/${moduleId}`, { isActive }),
       isActive ? 'Module activated for this client' : 'Module deactivated for this client');
+  // The whole product on or off for this client (client request). Off keeps the
+  // module choices underneath, so on restores exactly the modules that were on.
+  const setProductActive = (isActive: boolean) =>
+    run(api.patch(`/api/customer-companies/purchased-products/${cpId}/active`, { isActive }),
+      isActive ? 'Product switched on for this client' : 'Product switched off for this client');
 
   if (!cp) return <p className="text-muted-foreground">Loading…</p>;
   // On a shared customer contract, per-product coverage/terms don't apply — the
@@ -246,11 +255,31 @@ export default function ClientProductPage() {
         <div className="flex-1">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold text-foreground">{cp.productName}</h1>
-            {/* An active contract with every module switched off reads as inactive — one pill, not two. */}
-            <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${statusCls(productOff ? 'INACTIVE' : cp.status)}`}>{productOff ? 'inactive' : cp.status.toLowerCase()}</span>
+            {/* The product's on/off for this client (client request). Its coverage
+                status keeps a pill of its own only once it is no longer active
+                (expired / terminated). */}
+            <label className={`flex shrink-0 items-center gap-2 rounded-full border bg-card px-3 py-1 text-sm ${isAdmin ? 'cursor-pointer' : ''}`}
+              title={!cp.activeForClient
+                ? cp.switchedOff
+                  ? 'Inactive — switch on to let this client raise tickets on it again (the modules that were on come back on)'
+                  : 'Inactive — every module is switched off; switch on to turn them all back on'
+                : 'Active — switch off to stop this client raising new tickets and change requests on it'}>
+              <Switch checked={cp.activeForClient} disabled={!isAdmin}
+                onCheckedChange={(on) => { if (on) setProductActive(true); else setConfirmOff(true); }} />
+              <span className={cp.activeForClient ? 'font-medium text-emerald-700 dark:text-emerald-400' : 'font-medium text-muted-foreground'}>
+                {cp.activeForClient ? 'Active' : 'Inactive'}
+              </span>
+            </label>
+            {cp.status !== 'ACTIVE' && (
+              <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${statusCls(cp.status)}`}>{cp.status.toLowerCase()}</span>
+            )}
             {impl && <span title={`${clientTypeLabel(company?.clientType)} client — no AMC`} className="rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-xs font-semibold text-violet-700 dark:text-violet-300">{clientTypeLabel(company?.clientType)}</span>}
           </div>
-          {productOff && <div className="text-sm text-muted-foreground">Every module is switched off for this client, so they can't raise tickets on this product. Switch a module back on below to make it active again.</div>}
+          {productOff && <div className="text-sm text-muted-foreground">
+            {cp.switchedOff
+              ? "This product is switched off for this client, so they can't raise new tickets or change requests on it."
+              : "Every module is switched off for this client, so they can't raise tickets on this product. Switch a module back on below to make it active again."}
+          </div>}
           {!impl && <div className="text-sm text-muted-foreground">Purchased {fmt(cp.purchaseDate)}</div>}
           <div className="mt-2">
             <ManagerSelect label="Project manager" value={cp.productManagerId} valueName={cp.productManagerName}
@@ -406,7 +435,7 @@ export default function ClientProductPage() {
         {/* Rows follow the product's "Assign consultants" mode: one per module, or a
             single whole-product row (client request — never both). */}
         <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={team.consultants} staff={productAgents} onAdd={team.onAdd} onRemove={team.onRemove} onPrimary={team.onPrimary} readOnly={!isAdmin}
-          inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive}
+          inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive} productSwitchedOff={!!cp.switchedOff}
           // The row's primary Functional consultant takes its tickets — say so on hover.
           headOf={techOn ? (moduleName) => `Functional head of ${[cat?.name, moduleName].filter(Boolean).join(' ')}` : undefined} />
       </section>
@@ -442,6 +471,21 @@ export default function ClientProductPage() {
           />
         </section>
       )}
+
+      <Dialog open={confirmOff} onOpenChange={setConfirmOff}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Switch {cp.productName} off for {company?.name ?? 'this client'}?</DialogTitle></DialogHeader>
+          <div className="space-y-2 text-sm text-muted-foreground">
+            <p>The client <strong className="text-foreground">can't raise new tickets or change requests</strong> on this
+              product, and every one of its modules reads as off. Tickets and change requests already raised carry on.</p>
+            <p>Switching it back on restores exactly the modules that are on now.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmOff(false)}>Cancel</Button>
+            <Button variant="destructive" onClick={() => { setConfirmOff(false); setProductActive(false); }}>Switch off</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={renewOpen} onOpenChange={setRenewOpen}>
         <DialogContent>

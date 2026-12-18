@@ -33,7 +33,8 @@ import { assertUserDeletable } from '../users/user-links';
 import { CLIENT_TYPES, CLIENT_TYPE_LABELS, type ClientType } from './client-type';
 import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto } from './dto/customer-company.dto';
 import { CUSTOMER_ADMIN_ROLE, assertNoCustomerAdmin, currentCustomerAdmin } from './customer-admin';
-import { productOffForClient } from './module-switch';
+import { offModules, productOffForClient } from './module-switch';
+import { assertNoOpenWork } from './client-open-work';
 import { assertAssignableManager, managerName, MANAGER_SELECT } from './client-managers';
 import {
   CLIENT_COLUMNS, CLIENT_IMPORT_NOTES, CLIENT_STATUSES, CLIENT_STATUS_LABELS,
@@ -137,6 +138,7 @@ export class CustomerCompaniesService {
       orderBy: { name: 'asc' },
       include: { _count: { select: { users: true, tickets: true } }, accountManager: MANAGER_SELECT },
     });
+    const people = await this.listConsultantNames(clientId);
     return companies.map((c) => ({
       id: c.id,
       name: c.name,
@@ -147,6 +149,8 @@ export class CustomerCompaniesService {
       contactNumber: c.contactNumber,
       region: c.region,
       accountManagerName: managerName(c.accountManager),
+      functionalConsultants: people.functional.get(c.id) ?? [],
+      technicalConsultants: people.technical.get(c.id) ?? [],
       logoUrl: c.logoUrl,
       status: c.status,
       maxContacts: c.maxContacts,
@@ -162,6 +166,78 @@ export class CustomerCompaniesService {
       ticketCount: c._count.tickets,
       createdAt: c.createdAt,
     }));
+  }
+
+  /**
+   * For the client list's consultant columns, per client, distinct names in
+   * product order (client request: primaries only, comma-joined over products).
+   * Functional: each client product's primary Functional consultant — every
+   * module row's for a per-module product — falling back to the client's
+   * default primary when no product has one. Technical assistance: each client
+   * product's lead per ticked category (the client's own list first, else the
+   * Products screen's), the same lead `categoryTeam` hands a category to.
+   * Inactive people are left out. A fixed handful of queries for the whole list.
+   */
+  private async listConsultantNames(clientId: string) {
+    const [links, functionalRows, clientTech, productTech] = await Promise.all([
+      this.prisma.customerCompanyProduct.findMany({
+        where: { customerCompany: { clientId } },
+        orderBy: { createdAt: 'asc' },
+        select: { customerCompanyId: true, productId: true, techCategories: true, product: { select: { techCategories: true } } },
+      }),
+      this.prisma.customerConsultant.findMany({
+        where: { clientId, track: 'FUNCTIONAL', isPrimary: true },
+        orderBy: { createdAt: 'asc' },
+        select: { customerCompanyId: true, productId: true, userId: true },
+      }),
+      this.prisma.customerTechConsultant.findMany({
+        where: { clientId },
+        orderBy: { sortOrder: 'asc' },
+        select: { customerCompanyId: true, productId: true, category: true, userId: true },
+      }),
+      this.prisma.productTechConsultant.findMany({
+        where: { product: { clientId } },
+        orderBy: { sortOrder: 'asc' },
+        select: { productId: true, category: true, userId: true },
+      }),
+    ]);
+    const ids = new Set([...functionalRows, ...clientTech, ...productTech].map((r) => r.userId));
+    const users = ids.size
+      ? await this.prisma.user.findMany({
+          where: { id: { in: [...ids] }, clientId, isActive: true, customerCompanyId: null },
+          select: { id: true, name: true, username: true },
+        })
+      : [];
+    const nameOf = new Map(users.map((u) => [u.id, u.name?.trim() || u.username]));
+
+    const add = (map: Map<string, string[]>, companyId: string, userId: string | undefined) => {
+      const name = userId ? nameOf.get(userId) : undefined;
+      if (!name) return;
+      const list = map.get(companyId) ?? [];
+      if (!list.includes(name)) list.push(name);
+      map.set(companyId, list);
+    };
+
+    const functional = new Map<string, string[]>();
+    const technical = new Map<string, string[]>();
+    for (const link of links) {
+      for (const r of functionalRows) {
+        if (r.customerCompanyId === link.customerCompanyId && r.productId === link.productId) add(functional, link.customerCompanyId, r.userId);
+      }
+      const ticked = new Set(link.techCategories);
+      for (const category of link.product.techCategories.filter((cat) => ticked.has(cat))) {
+        const lead = [
+          ...clientTech.filter((r) => r.customerCompanyId === link.customerCompanyId && r.productId === link.productId && r.category === category),
+          ...productTech.filter((r) => r.productId === link.productId && r.category === category),
+        ].find((r) => nameOf.has(r.userId));
+        add(technical, link.customerCompanyId, lead?.userId);
+      }
+    }
+    const hasProductPrimary = new Set(functional.keys());
+    for (const r of functionalRows) {
+      if (!r.productId && !hasProductPrimary.has(r.customerCompanyId)) add(functional, r.customerCompanyId, r.userId);
+    }
+    return { functional, technical };
   }
 
   /**
@@ -582,12 +658,21 @@ export class CustomerCompaniesService {
       orderBy: [{ sortOrder: 'asc' }],
       select: { id: true, name: true, code: true, autoAssign: true, consultantMode: true, tracks: true, modules: { select: { id: true, name: true, tracks: true }, orderBy: [{ sortOrder: 'asc' }] } },
     });
-    // Modules switched off for this client on their product screen drop out,
-    // and a product with every module switched off drops out with them.
-    const off = new Map(links.map((l) => [l.productId, l.inactiveModuleIds]));
-    return products
-      .filter((p) => !productOffForClient(p.modules.map((m) => m.id), off.get(p.id) ?? []))
-      .map((p) => ({ ...p, modules: p.modules.filter((m) => !off.get(p.id)?.includes(m.id)) }));
+    // Modules switched off for this client stay listed, flagged `inactive`, and a
+    // product with every module switched off is flagged `inactiveForClient`, so
+    // the form shows them greyed with the reason (client request) —
+    // `TicketsService.create` still refuses both.
+    const link = new Map(links.map((l) => [l.productId, l]));
+    return products.map((p) => {
+      const l = link.get(p.id);
+      const ids = p.modules.map((m) => m.id);
+      const off = offModules(ids, l?.inactiveModuleIds ?? [], !!l?.switchedOff);
+      return {
+        ...p,
+        inactiveForClient: productOffForClient(ids, off, !!l?.switchedOff),
+        modules: p.modules.map((m) => ({ ...m, inactive: off.includes(m.id) })),
+      };
+    });
   }
 
   /**
@@ -929,7 +1014,14 @@ export class CustomerCompaniesService {
   }
 
   async update(id: string, dto: UpdateCompanyDto, clientId: string, actorId: string) {
-    await this.getOwned(id, clientId);
+    const current = await this.getOwned(id, clientId);
+    if (dto.status !== undefined && !['ACTIVE', 'INACTIVE'].includes(dto.status)) {
+      throw new BadRequestException('Status must be ACTIVE or INACTIVE');
+    }
+    // Deactivating waits for the client's open tickets and CRs (client request).
+    if (dto.status === 'INACTIVE' && current.status !== 'INACTIVE') {
+      await assertNoOpenWork(this.prisma, clientId, id, 'deactivate');
+    }
     const { productIds, supportPeriodStart, supportPeriodEnd, accountManagerId, companyCode, ...rest } = dto;
     // Absent leaves it be; empty clears it; a code another client holds is refused.
     const typedCode = companyCode !== undefined ? await this.typedCompanyCode(clientId, companyCode, id) : undefined;
@@ -988,6 +1080,7 @@ export class CustomerCompaniesService {
     if (contacts > 0) {
       throw new BadRequestException('Remove the company’s contact users before deleting it');
     }
+    await assertNoOpenWork(this.prisma, clientId, id, 'delete');
     // Tickets keep their history; the FK is ON DELETE SET NULL.
     await this.prisma.customerCompany.delete({ where: { id } });
     return { message: 'Customer company deleted' };

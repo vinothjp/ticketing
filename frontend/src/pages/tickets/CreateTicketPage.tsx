@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Combobox } from '@/components/ui/combobox';
 import DynamicTicketField, { type MergedTemplateField } from './DynamicTicketField';
 import { useDateFormat } from '@/lib/dateFormat';
+import { INACTIVE_PRODUCT_HINT, inactiveModuleHint } from '@/lib/clientStatus';
 
 interface TemplateSummary {
   id: string;
@@ -34,10 +35,13 @@ interface CompanyOption { id: string; name: string; }
 type Track = 'TECHNICAL' | 'FUNCTIONAL' | 'OTHERS';
 interface SapProduct {
   id: string; name: string; code: string; autoAssign: boolean;
+  /** Every module switched off for this client: listed greyed, not pickable (client request). */
+  inactiveForClient?: boolean;
   /** Whole product (PRODUCT) or per module (MODULES) — whose issue types the form offers. */
   consultantMode?: 'PRODUCT' | 'MODULES';
   tracks?: string[];
-  modules: { id: string; name: string; tracks: string[] }[];
+  /** `inactive`: switched off for this client — listed greyed, not pickable (client request). */
+  modules: { id: string; name: string; tracks: string[]; inactive?: boolean }[];
 }
 /** Issue types in display order; a product or module with none set offers the first two. */
 const ISSUE_TYPES: { value: Track; label: string }[] = [
@@ -175,7 +179,9 @@ export default function CreateTicketPage() {
     // real pick is never empty, so ignore those.
     if (!pid) return;
     const p = sapProducts.find((x) => x.id === pid);
-    const mod = p && p.modules.length === 1 ? p.modules[0] : undefined;
+    // One usable module is picked for them; a switched-off one never counts.
+    const usable = p?.modules.filter((m) => !m.inactive) ?? [];
+    const mod = usable.length === 1 ? usable[0] : undefined;
     setRouting({ productId: pid, moduleId: mod?.id ?? '', consultantType: '' });
     setProductError(null); setModuleError(null); setIssueTypeError(null);
   };
@@ -195,10 +201,15 @@ export default function CreateTicketPage() {
   // them and shown as plain text (client request) — for a customer, for staff
   // who picked the client, and for an internal ticket alike. Waits for the list
   // to settle, so a client switch never picks from the previous client's list.
-  const onlyProduct = !productsFetching && sapProducts.length === 1 ? sapProducts[0] : undefined;
+  // A product inactive for the client is listed greyed but never picked, so it
+  // doesn't count: one usable product is picked for them, and shown as text
+  // only when it is the client's sole product.
+  const usableProducts = sapProducts.filter((p) => !p.inactiveForClient);
+  const autoProduct = !productsFetching && usableProducts.length === 1 ? usableProducts[0] : undefined;
+  const onlyProduct = autoProduct && sapProducts.length === 1 ? autoProduct : undefined;
   useEffect(() => {
-    if (onlyProduct && routing.productId !== onlyProduct.id) chooseProduct(onlyProduct.id);
-  }, [onlyProduct?.id, routing.productId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (autoProduct && routing.productId !== autoProduct.id) chooseProduct(autoProduct.id);
+  }, [autoProduct?.id, routing.productId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Staff who leave the client empty are raising an INTERNAL ticket — the
   // tenant's own, with no customer contract behind it.
   const isInternalTicket = !isCustomerSide && !selectedCompanyId;
@@ -505,14 +516,22 @@ export default function CreateTicketPage() {
                 {onlyProduct ? (
                   <FixedChoice text={onlyProduct.name} />
                 ) : (
-                  <Select value={routing.productId || undefined} onValueChange={chooseProduct} disabled={!hasClient || sapProducts.length === 0}>
-                    <SelectTrigger className="w-full" aria-invalid={!!productError}>
-                      <SelectValue placeholder={productPlaceholder} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {sapProducts.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  // Typeable, 5 rows then scroll (client request); an inactive
+                  // product is listed greyed with the reason on hover.
+                  <Combobox
+                    value={routing.productId}
+                    options={sapProducts.map((p) => (p.inactiveForClient
+                      ? { value: p.id, label: `${p.name} (inactive)`, disabled: true, disabledReason: INACTIVE_PRODUCT_HINT }
+                      : { value: p.id, label: p.name }))}
+                    onChange={(v) => { if (v && v !== routing.productId) chooseProduct(v); }}
+                    placeholder={productPlaceholder}
+                    emptyText="No product matches that"
+                    disabled={!hasClient || sapProducts.length === 0}
+                    maxRows={5}
+                    placement="below"
+                    className="w-full"
+                    inputClassName={productError ? 'border-destructive' : ''}
+                  />
                 )}
                 {productError && <p className="mt-1 text-xs text-destructive">{productError}</p>}
               </div>
@@ -527,12 +546,21 @@ export default function CreateTicketPage() {
               {selProduct && selProduct.modules.length > 1 && (
                 <div>
                   <div className="mb-1 text-sm text-muted-foreground">Module <span className="text-destructive">*</span></div>
-                  <Select value={routing.moduleId || undefined} onValueChange={chooseModule}>
-                    <SelectTrigger className="w-full" aria-invalid={!!moduleError}><SelectValue placeholder="Select module" /></SelectTrigger>
-                    <SelectContent>
-                      {selProduct.modules.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  {/* Typeable, 5 rows then scroll (client request); a module
+                      switched off for this client is listed greyed. */}
+                  <Combobox
+                    value={routing.moduleId}
+                    options={selProduct.modules.map((m) => (m.inactive
+                      ? { value: m.id, label: `${m.name} (inactive)`, disabled: true, disabledReason: inactiveModuleHint(isCustomerSide) }
+                      : { value: m.id, label: m.name }))}
+                    onChange={(v) => { if (v && v !== routing.moduleId) chooseModule(v); }}
+                    placeholder="Select module"
+                    emptyText="No module matches that"
+                    maxRows={5}
+                    placement="below"
+                    className="w-full"
+                    inputClassName={moduleError ? 'border-destructive' : ''}
+                  />
                   {moduleError && <p className="mt-1 text-xs text-destructive">{moduleError}</p>}
                 </div>
               )}

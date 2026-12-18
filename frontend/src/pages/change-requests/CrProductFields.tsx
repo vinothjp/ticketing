@@ -4,6 +4,7 @@ import PicklistSelect from '@/components/PicklistSelect';
 import { DateField } from '@/components/ui/date-field';
 import { CR_LIST_ROWS } from './OptionSelect';
 import type { CrProductOption } from './changeRequestMeta';
+import { INACTIVE_PRODUCT_HINT } from '@/lib/clientStatus';
 
 const Req = () => <span className="text-destructive">*</span>;
 
@@ -32,10 +33,15 @@ export function CrProductFields({
 }) {
   // One product to choose from: it is picked and shown as text, not a
   // dropdown (client request — as the New Ticket form does).
-  const only = ready && products.length === 1 ? products[0] : null;
+  // A product inactive for the client is listed greyed but never picked, so it
+  // doesn't count: one usable product is picked, and shown as text only when it
+  // is the client's sole product.
+  const usable = products.filter((p) => !p.inactiveForClient);
+  const auto = ready && usable.length === 1 ? usable[0] : null;
+  const only = auto && products.length === 1 ? auto : null;
   useEffect(() => {
-    if (only && productId !== only.id) onProduct(only.id);
-  }, [only?.id, productId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (auto && productId !== auto.id) onProduct(auto.id);
+  }, [auto?.id, productId]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <div className="min-w-0 space-y-1.5">
@@ -46,7 +52,9 @@ export function CrProductFields({
           </div>
         ) : <Combobox
           value={productId}
-          options={products.map((p) => ({ value: p.id, label: p.name }))}
+          options={products.map((p) => (p.inactiveForClient
+            ? { value: p.id, label: `${p.name} (inactive)`, disabled: true, disabledReason: INACTIVE_PRODUCT_HINT }
+            : { value: p.id, label: p.name }))}
           onChange={(v) => { if (v && v !== productId) onProduct(v); }}
           placeholder={ready && !products.length ? 'No product available' : 'Select the product'}
           maxRows={CR_LIST_ROWS}

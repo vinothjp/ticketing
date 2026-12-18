@@ -11,6 +11,8 @@ export interface CrProductOption {
   id: string;
   name: string;
   modules: { id: string; name: string }[];
+  /** Every module switched off for this client: listed greyed on the forms, refused on create. */
+  inactiveForClient: boolean;
 }
 
 /**
@@ -29,18 +31,25 @@ export async function crProductsFor(prisma: PrismaService, clientId: string, cus
   if (!perProduct && !company.contractCrApplicable) return [];
   const links = await prisma.customerCompanyProduct.findMany({
     where: { customerCompanyId, status: 'ACTIVE', ...(perProduct ? { amcCrApplicable: true } : {}) },
-    select: { productId: true, inactiveModuleIds: true },
+    select: { productId: true, inactiveModuleIds: true, switchedOff: true },
   });
   if (!links.length) return [];
-  const off = new Map(links.map((l) => [l.productId, l.inactiveModuleIds]));
+  const link = new Map(links.map((l) => [l.productId, l]));
   const products = await prisma.product.findMany({
     where: { clientId, isActive: true, id: { in: links.map((l) => l.productId) } },
     orderBy: [{ sortOrder: 'asc' }],
     select: { id: true, name: true, modules: { select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }] } },
   });
-  return products
-    .filter((p) => !productOffForClient(p.modules.map((m) => m.id), off.get(p.id) ?? []))
-    .map((p) => ({ ...p, modules: p.modules.filter((m) => !off.get(p.id)?.includes(m.id)) }));
+  // A product with every module switched off stays listed, flagged, so the
+  // forms grey it with the reason (client request); `resolveCrProduct` refuses it.
+  return products.map((p) => {
+    const l = link.get(p.id);
+    return {
+      ...p,
+      inactiveForClient: productOffForClient(p.modules.map((m) => m.id), l?.inactiveModuleIds ?? [], !!l?.switchedOff),
+      modules: p.modules.filter((m) => !l?.inactiveModuleIds.includes(m.id)),
+    };
+  });
 }
 
 /**
@@ -52,6 +61,9 @@ export async function resolveCrProduct(
 ) {
   const product = (await crProductsFor(prisma, clientId, customerCompanyId)).find((p) => p.id === productId);
   if (!product) throw new BadRequestException("Pick one of the client's products that has CRs applicable");
+  if (product.inactiveForClient) {
+    throw new BadRequestException(`${product.name} is inactive for this client — every one of its modules is switched off.`);
+  }
   // A CR records no module (client request).
   return { productId: product.id, productName: product.name, moduleId: null, moduleName: null };
 }

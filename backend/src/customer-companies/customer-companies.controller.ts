@@ -225,6 +225,13 @@ export class CustomerCompaniesController {
     return this.customerProducts.setModuleActive(cpId, moduleId, dto.isActive, req.user.clientId);
   }
 
+  // The whole product on or off for this client; reuses the module switch's body.
+  @Patch('purchased-products/:cpId/active')
+  @Roles('Admin')
+  setProductActive(@Param('cpId') cpId: string, @Body() dto: SetModuleActiveDto, @Request() req: AuthedRequest) {
+    return this.customerProducts.setProductActive(cpId, dto.isActive, req.user.clientId);
+  }
+
   @Delete('purchased-products/:cpId')
   @Roles('Admin')
   removePurchasedProduct(@Param('cpId') cpId: string, @Request() req: AuthedRequest) {

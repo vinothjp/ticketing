@@ -738,6 +738,11 @@ model CustomerCompanyProduct {
   // on the client's new tickets. Plain ids: a module deleted from the product
   // just stops matching. Not a term, so a scope switch's reset leaves it alone.
   inactiveModuleIds    String[] @default([])
+  // The whole product switched off for THIS client (the switch beside its name
+  // on the client product screen). Off reads as every module off, while
+  // `inactiveModuleIds` is kept as it was, so switching back on restores
+  // exactly the modules that were on. Not a term either.
+  switchedOff          Boolean  @default(false)
   // How this client runs the product (S/4HANA only, on the client product
   // screen): PRIVATE_CLOUD | PUBLIC_CLOUD | ON_PREMISES. Null = not set.
   // Not a term — saved on pick, kept across scope / client-type switches.

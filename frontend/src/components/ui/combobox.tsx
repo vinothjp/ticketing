@@ -12,6 +12,9 @@ export interface ComboboxOption {
   label: string;
   /** Secondary text — searched like the label, shown muted beside it. */
   hint?: string | null;
+  /** Listed but greyed and not pickable; `disabledReason` is its hover text. */
+  disabled?: boolean;
+  disabledReason?: string;
 }
 
 /**
@@ -141,7 +144,7 @@ export function Combobox({
               return Math.min(Math.max(next, 0), Math.max(matches.length - 1, 0));
             });
           } else if (e.key === 'Enter') {
-            if (open && matches[active]) { e.preventDefault(); pick(matches[active].value); }
+            if (open && matches[active]) { e.preventDefault(); if (!matches[active].disabled) pick(matches[active].value); }
           } else if (e.key === 'Escape') {
             if (open) { e.preventDefault(); close(); }
           }
@@ -183,13 +186,14 @@ export function Combobox({
           ) : matches.map((o, i) => (
             <button
               key={o.value}
-              title={o.hint ? `${o.label} · ${o.hint}` : o.label}
+              title={o.disabled && o.disabledReason ? o.disabledReason : o.hint ? `${o.label} · ${o.hint}` : o.label}
               type="button"
+              aria-disabled={o.disabled || undefined}
               ref={i === active ? activeRef : undefined}
               onMouseEnter={() => setActive(i)}
-              onMouseDown={(e) => { e.preventDefault(); pick(o.value); }}
+              onMouseDown={(e) => { e.preventDefault(); if (!o.disabled) pick(o.value); }}
               className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm ${
-                i === active ? 'bg-accent text-accent-foreground' : ''
+                o.disabled ? 'cursor-not-allowed opacity-50' : i === active ? 'bg-accent text-accent-foreground' : ''
               } ${o.value === value ? 'font-medium' : ''}`}
             >
               {hintInline ? (

@@ -40,6 +40,7 @@ import { closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTic
 
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
+import { assertClientActive } from '../customer-companies/client-open-work';
 import {
   fallbackBell, planDelivery, rolesNamed,
   type Audience, type Delivery, type EventBell, type NotifyPerson, type PersonRole,
@@ -216,6 +217,7 @@ export class TicketsService {
         where: { id: viewer.id },
         select: { username: true, name: true, email: true },
       });
+      await assertClientActive(this.prisma, clientId, viewer.customerCompanyId);
       dto = {
         ...dto,
         customerCompanyId: viewer.customerCompanyId ?? undefined,
@@ -245,8 +247,11 @@ export class TicketsService {
     if (dto.customerCompanyId && dto.productId) {
       const link = await this.prisma.customerCompanyProduct.findFirst({
         where: { customerCompanyId: dto.customerCompanyId, productId: dto.productId, customerCompany: { clientId } },
-        select: { inactiveModuleIds: true, product: { select: { name: true, modules: { select: { id: true } } } } },
+        select: { inactiveModuleIds: true, switchedOff: true, product: { select: { name: true, modules: { select: { id: true } } } } },
       });
+      if (link?.switchedOff) {
+        throw new BadRequestException(`${link.product.name} is switched off for this client.`);
+      }
       if (link && productOffForClient(link.product.modules.map((m) => m.id), link.inactiveModuleIds)) {
         throw new BadRequestException(`${link.product.name} is inactive for this client — every one of its modules is switched off.`);
       }

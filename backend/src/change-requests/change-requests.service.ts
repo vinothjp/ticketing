@@ -15,6 +15,7 @@ import { crAgentCandidates, crProductsFor, resolveCrProduct } from './cr-product
 import { changedCustomerFields, CUSTOMER_SELECT, logCrActivity } from './cr-activity';
 import { dueOutsideWindow, windowText } from './cr-task-window';
 import { assertCrTransportsInPrd } from '../transports/transport-rules';
+import { assertClientActive } from '../customer-companies/client-open-work';
 
 type Actor = { id: string; username?: string; roles?: string[] };
 type CustomerActor = { id: string; clientId: string; customerCompanyId: string };
@@ -282,6 +283,7 @@ export class ChangeRequestsService {
       select: { name: true },
     });
     if (!company) throw new NotFoundException('Company not found');
+    await assertClientActive(this.prisma, actor.clientId, actor.customerCompanyId);
     // "Required by" is the customer's to say when they need it (client request):
     // shown on the Details, gating no stage. Not in the past.
     const { requiredByDate: requiredBy, ...fields } = dto;

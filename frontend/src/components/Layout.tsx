@@ -66,6 +66,7 @@ import MobileLoginDialog from './MobileLoginDialog';
 import MobileAppDialog from './MobileAppDialog';
 import PreferencesMenu from './PreferencesMenu';
 import GlobalSearch from './GlobalSearch';
+import { INACTIVE_CLIENT_HINT, useClientInactive } from '@/lib/clientStatus';
 
 function LiveClock() {
   const [now, setNow] = useState(new Date());
@@ -439,6 +440,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
     enabled: !isSuperAdmin,
   });
   const brand = myClient?.customerCompany ?? myClient;
+  const clientInactive = useClientInactive();
 
   const handleLogout = () => {
     logout();
@@ -544,7 +546,16 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
 
           <GlobalSearch />
 
-          {!isSuperAdmin && (
+          {!isSuperAdmin && clientInactive && (
+            <span
+              title={INACTIVE_CLIENT_HINT}
+              aria-disabled="true"
+              className="flex size-8 shrink-0 cursor-not-allowed items-center justify-center rounded-lg bg-primary text-primary-foreground opacity-50"
+            >
+              <Plus className="size-4" />
+            </span>
+          )}
+          {!isSuperAdmin && !clientInactive && (
             <Link
               to="/tickets/new"
               onClick={opensTab('/tickets/new', true)}

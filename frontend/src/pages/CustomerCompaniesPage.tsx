@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, Pencil, Trash2, Building2, Boxes, Search, Upload, ShieldCheck, Unlink,
   Hash, AtSign, Mail, Phone, FileText, MessageSquare, CircleDot, ChevronLeft, ChevronRight,
-  Layers, UserRound, Users, ArrowRight } from 'lucide-react';
+  Layers, UserRound, Users, ArrowRight, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
@@ -20,6 +20,7 @@ import type { ReactNode } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 
 /**
  * A column heading: its icon, then its label. Muted and small, so the headings
@@ -37,6 +38,13 @@ function HeadLabel({ icon: Icon, children, className = '' }: {
   );
 }
 
+/** Names joined by commas, ellipsized with the full list on hover; an em dash when none. */
+function NameList({ names, width = 'max-w-[11rem]' }: { names?: string[]; width?: string }) {
+  if (!names?.length) return <span className="text-muted-foreground">—</span>;
+  const text = names.join(', ');
+  return <span className={`block ${width} truncate`} title={text}>{text}</span>;
+}
+
 interface Company {
   id: string;
   name: string;
@@ -47,6 +55,11 @@ interface Company {
   contactPerson?: string | null;
   contactNumber?: string | null;
   region?: string | null;
+  accountManagerName?: string | null;
+  /** Primary Functional consultant of each of the client's products, distinct names. */
+  functionalConsultants?: string[];
+  /** Technical assistance lead of each product's ticked categories, distinct names. */
+  technicalConsultants?: string[];
   logoUrl?: string | null;
   status: string;
   maxContacts: number;
@@ -278,6 +291,20 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error deleting company'),
   });
 
+  // Active / Inactive, saved on its own (not with Save changes). Deactivating is
+  // confirmed first; the server refuses while the client has open tickets or CRs.
+  const [confirmInactive, setConfirmInactive] = useState(false);
+  const statusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'ACTIVE' | 'INACTIVE' }) =>
+      api.patch(`/api/customer-companies/${id}`, { status }),
+    onSuccess: (_r, v) => {
+      invalidate();
+      qc.invalidateQueries({ queryKey: ['client', v.id] });
+      toast.success(v.status === 'ACTIVE' ? 'Client is active again' : 'Client made inactive');
+    },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Error changing the status'),
+  });
+
   const onPickLogo = (file?: File) => {
     if (fileRef.current) fileRef.current.value = '';
     if (!file) return;
@@ -348,6 +375,29 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
     </Dialog>
   );
 
+  const inactiveDialog = (
+    <Dialog open={confirmInactive} onOpenChange={setConfirmInactive}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Make {editing?.name ?? 'this client'} inactive?</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-2 text-sm text-muted-foreground">
+          <p>While inactive, the client's people can still sign in and read their tickets and change requests, but
+            they <strong className="text-foreground">can't raise new tickets or change requests</strong>, and the
+            client drops out of the staff New Ticket picker.</p>
+          <p>Nothing is deleted — switch it back on at any time.</p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setConfirmInactive(false)}>Cancel</Button>
+          <Button variant="destructive" disabled={statusMutation.isPending}
+            onClick={() => { setConfirmInactive(false); if (editing) statusMutation.mutate({ id: editing.id, status: 'INACTIVE' }); }}>
+            Make inactive
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+
   // New Client and Edit Client are full pages sharing this one form.
   if (formPage) {
     if (editPage && !editing) {
@@ -388,9 +438,26 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
           <div className="flex min-w-0 items-center gap-4 self-center lg:col-span-2">
             {editing && <CompanyLogo logoUrl={current?.logoUrl} className="size-14 shrink-0 rounded-xl border" />}
             <div className="min-w-0">
-              <h1 className="truncate text-2xl font-bold tracking-tight" title={editing?.name}>
-                {editing ? form.name.trim() || editing.name : 'New Client'}
-              </h1>
+              <div className="flex min-w-0 items-center gap-4">
+                <h1 className="truncate text-2xl font-bold tracking-tight" title={editing?.name}>
+                  {editing ? form.name.trim() || editing.name : 'New Client'}
+                </h1>
+                {editing && (
+                  <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border bg-card px-3 py-1 text-sm"
+                    title={editing.status === 'ACTIVE'
+                      ? 'Active — switch off to stop this client raising tickets and change requests'
+                      : 'Inactive — switch on to let this client raise tickets and change requests again'}>
+                    <Switch checked={editing.status === 'ACTIVE'} disabled={statusMutation.isPending}
+                      onCheckedChange={(on) => {
+                        if (on) statusMutation.mutate({ id: editing.id, status: 'ACTIVE' });
+                        else setConfirmInactive(true);
+                      }} />
+                    <span className={editing.status === 'ACTIVE' ? 'font-medium text-emerald-700 dark:text-emerald-400' : 'font-medium text-muted-foreground'}>
+                      {editing.status === 'ACTIVE' ? 'Active' : 'Inactive'}
+                    </span>
+                  </label>
+                )}
+              </div>
               {editing ? (
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   {editing.companyCode && <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{editing.companyCode}</code>}
@@ -513,6 +580,7 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
 
         <div className="mt-6 flex justify-end border-t pt-4">{actions}</div>
         {confirmDialog}
+        {inactiveDialog}
       </div>
     );
   }
@@ -595,10 +663,13 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
                 <TableHead className="border-r"><HeadLabel icon={Building2}>Client</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={Hash}>Short name</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={Hash}>Company code</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={AtSign}>Contact</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={Mail}>Email</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={Phone}>Phone</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={UserRound}>Account manager</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={Users}>Functional consultant</HeadLabel></TableHead>
+                <TableHead className="border-r"><HeadLabel icon={Wrench}>Technical assistance</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={FileText}>Type</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={MessageSquare} className="justify-end">Tickets</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
@@ -621,12 +692,12 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
                   <TableCell className="border-r font-medium">
                     <span className="flex items-center gap-2">
                       <CompanyLogo logoUrl={c.logoUrl} className="size-7 shrink-0" />
-                      <span className="block max-w-[16rem] truncate text-foreground" title={c.name}>{c.name}</span>
+                      <span className="block max-w-[13rem] truncate text-foreground" title={c.name}>{c.name}</span>
                     </span>
                   </TableCell>
                   <TableCell className="w-px border-r">
-                    {c.code
-                      ? <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{c.code}</code>
+                    {c.companyCode
+                      ? <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-xs">{c.companyCode}</code>
                       : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell className="border-r">
@@ -636,7 +707,7 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
                   </TableCell>
                   <TableCell className="border-r">
                     {c.contactEmail
-                      ? <span className="block max-w-[16rem] truncate" title={c.contactEmail}>{c.contactEmail}</span>
+                      ? <span className="block max-w-[12rem] truncate" title={c.contactEmail}>{c.contactEmail}</span>
                       : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell className="border-r">
@@ -644,6 +715,9 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
                       ? <span className="block max-w-[10rem] truncate" title={c.contactNumber}>{c.contactNumber}</span>
                       : <span className="text-muted-foreground">—</span>}
                   </TableCell>
+                  <TableCell className="border-r"><NameList names={c.accountManagerName ? [c.accountManagerName] : []} width="max-w-[9rem]" /></TableCell>
+                  <TableCell className="border-r"><NameList names={c.functionalConsultants} /></TableCell>
+                  <TableCell className="border-r"><NameList names={c.technicalConsultants} /></TableCell>
                   <TableCell className="w-px border-r">
                     {/* What the client bought and, for AMC, which coverage model it is on. */}
                     <span title={typePill(c).title}

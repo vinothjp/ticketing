@@ -330,4 +330,6 @@ export interface CrProductOption {
   id: string;
   name: string;
   modules: { id: string; name: string }[];
+  /** Every module switched off for this client: listed greyed, not pickable (client request). */
+  inactiveForClient?: boolean;
 }

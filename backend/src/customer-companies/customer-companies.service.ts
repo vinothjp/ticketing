@@ -35,10 +35,11 @@ import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto 
 import { CUSTOMER_ADMIN_ROLE, assertNoCustomerAdmin, currentCustomerAdmin } from './customer-admin';
 import { offModules, productOffForClient } from './module-switch';
 import { assertNoOpenWork } from './client-open-work';
+import { TECH_CATEGORY_LIST } from '../tickets/tech-assistance';
 import { assertAssignableManager, managerName, MANAGER_SELECT } from './client-managers';
 import {
   CLIENT_COLUMNS, CLIENT_IMPORT_NOTES, CLIENT_STATUSES, CLIENT_STATUS_LABELS,
-  CONTRACT_COLUMNS, CONSULTANT_COLUMNS, DEFAULT_CONSULTANTS_PRODUCT, type ContractSheetRow, type ConsultantSheetRow,
+  CONTRACT_COLUMNS, CONSULTANT_COLUMNS, DEFAULT_CONSULTANTS_PRODUCT, techAssistanceColumns, type ContractSheetRow, type ConsultantSheetRow,
 } from './client-sheet';
 import {
   exportWorkbook, importTemplate, readSheet, rowReader, asText, asEnum, errorText,
@@ -282,12 +283,25 @@ export class CustomerCompaniesService {
    * sheet and the screen can never disagree about what a client's row says.
    */
   async exportSheet(clientId: string) {
-    const clients = await this.list(clientId);
+    const [clients, admins, consultants] = await Promise.all([
+      this.list(clientId),
+      // Each client's customer admin (at most one), for the Customer admin email column.
+      this.prisma.user.findMany({
+        where: { clientId, customerCompanyId: { not: null }, userRoles: { some: { role: { name: CUSTOMER_ADMIN_ROLE } } } },
+        select: { customerCompanyId: true, email: true },
+      }),
+      this.consultantRows(clientId),
+    ]);
+    const adminEmail = new Map(admins.map((a) => [a.customerCompanyId!, a.email]));
     return exportWorkbook([
       // First, because it is the sheet the importer reads back.
-      { name: 'Clients', columns: CLIENT_COLUMNS, rows: clients },
+      { name: 'Clients', columns: CLIENT_COLUMNS, rows: clients.map((c) => ({ ...c, customerAdminEmail: adminEmail.get(c.id) ?? null })) },
       { name: 'Contracts', columns: CONTRACT_COLUMNS, rows: await this.contractRows(clientId) },
-      { name: 'Consultants', columns: CONSULTANT_COLUMNS, rows: await this.consultantRows(clientId) },
+      {
+        name: 'Consultants',
+        columns: [...CONSULTANT_COLUMNS, ...techAssistanceColumns(consultants.categories)],
+        rows: consultants.rows,
+      },
     ], await tenantDateFormat(this.prisma, clientId));
   }
 
@@ -340,17 +354,32 @@ export class CustomerCompaniesService {
    * each product/module override, one row per client × product × module, names
    * per track with the primary marked. `track` null is the grid's Others column.
    */
-  private async consultantRows(clientId: string): Promise<ConsultantSheetRow[]> {
-    const [assignments, companies] = await Promise.all([
+  private async consultantRows(clientId: string): Promise<{ rows: ConsultantSheetRow[]; categories: { value: string; label: string }[] }> {
+    const [assignments, companies, links, clientTech, productTech, categoryOptions] = await Promise.all([
       this.prisma.customerConsultant.findMany({ where: { clientId }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
       this.prisma.customerCompany.findMany({ where: { clientId }, select: { id: true, name: true, companyCode: true } }),
+      // Technical assistance (client request, export only): each client
+      // product's ticked categories that the product itself still carries.
+      this.prisma.customerCompanyProduct.findMany({
+        where: { customerCompany: { clientId }, techCategories: { isEmpty: false } },
+        select: { customerCompanyId: true, productId: true, techCategories: true, product: { select: { techCategories: true } } },
+      }),
+      this.prisma.customerTechConsultant.findMany({ where: { clientId }, orderBy: { sortOrder: 'asc' } }),
+      this.prisma.productTechConsultant.findMany({ where: { product: { clientId } }, orderBy: { sortOrder: 'asc' } }),
+      this.prisma.picklistOption.findMany({
+        where: { clientId, listKey: TECH_CATEGORY_LIST }, orderBy: { sortOrder: 'asc' }, select: { value: true, label: true },
+      }),
     ]);
-    if (!assignments.length) return [];
+    const ticked = links
+      .map((l) => ({ ...l, categories: l.techCategories.filter((c) => l.product.techCategories.includes(c)) }))
+      .filter((l) => l.categories.length);
+    if (!assignments.length && !ticked.length) return { rows: [], categories: [] };
     const ids = (pick: (a: (typeof assignments)[number]) => string | null) =>
       [...new Set(assignments.map(pick).filter((x): x is string => !!x))];
+    const techUserIds = [...clientTech, ...productTech].map((t) => t.userId);
     const [users, products, modules] = await Promise.all([
-      this.prisma.user.findMany({ where: { id: { in: ids((a) => a.userId) } }, select: { id: true, name: true, username: true } }),
-      this.prisma.product.findMany({ where: { id: { in: ids((a) => a.productId) } }, select: { id: true, name: true } }),
+      this.prisma.user.findMany({ where: { id: { in: [...ids((a) => a.userId), ...techUserIds] } }, select: { id: true, name: true, username: true } }),
+      this.prisma.product.findMany({ where: { id: { in: [...ids((a) => a.productId), ...ticked.map((l) => l.productId)] } }, select: { id: true, name: true } }),
       this.prisma.productModule.findMany({ where: { id: { in: ids((a) => a.moduleId) } }, select: { id: true, name: true } }),
     ]);
     const userName = new Map(users.map((u) => [u.id, u.name || u.username]));
@@ -378,13 +407,56 @@ export class CustomerCompaniesService {
       (a.track === 'TECHNICAL' ? g.T : a.track === 'FUNCTIONAL' ? g.F : g.O).push(name);
     }
     const isDefault = (r: ConsultantSheetRow) => r.product === DEFAULT_CONSULTANTS_PRODUCT;
-    return [...groups.values()]
-      .map(({ T, F, O, ...r }) => ({ ...r, technical: T.join(', '), functional: F.join(', '), others: O.join(', ') }))
+    const rows: (ConsultantSheetRow & { companyId?: string; productId?: string | null })[] = [...groups.entries()]
+      .map(([key, { T, F, O, ...r }]) => {
+        const [companyId, productId] = key.split('|');
+        return { ...r, technical: T.join(', '), functional: F.join(', '), others: O.join(', '), companyId, productId: productId || null };
+      })
       .sort((a, b) =>
         a.clientName.localeCompare(b.clientName)
         || Number(isDefault(b)) - Number(isDefault(a))
         || a.product.localeCompare(b.product)
         || a.module.localeCompare(b.module));
+
+    // Technical assistance goes on each client product's first row; a client
+    // product with categories but no consultant rows gets a row of its own
+    // (the consultants import skips a row naming no consultants). A cell lists
+    // the client's own consultants for the category, lead first; with none of
+    // its own the category uses the product's list, and says so; with nobody
+    // anywhere the cell stays blank, and a client product with nothing to
+    // show gets no row.
+    const named = (list: { userId: string }[]) =>
+      list.map((t, i) => `${userName.get(t.userId) ?? 'Unknown user'}${i === 0 ? ' (lead)' : ''}`).join(', ');
+    const used = new Set<string>();
+    for (const l of ticked) {
+      const ta: Record<string, string> = {};
+      for (const cat of l.categories) {
+        const own = clientTech.filter((t) => t.customerCompanyId === l.customerCompanyId && t.productId === l.productId && t.category === cat);
+        const base = productTech.filter((t) => t.productId === l.productId && t.category === cat);
+        const cell = own.length ? named(own) : base.length ? `${named(base)} — product's list` : '';
+        if (!cell) continue;
+        ta[cat] = cell;
+        used.add(cat);
+      }
+      if (!Object.keys(ta).length) continue;
+      const first = rows.find((r) => r.companyId === l.customerCompanyId && r.productId === l.productId);
+      if (first) { first.ta = ta; continue; }
+      rows.push({
+        client: companyKey.get(l.customerCompanyId) ?? '', clientName: companyName.get(l.customerCompanyId) ?? '',
+        product: productName.get(l.productId) ?? '(removed product)', module: 'All modules',
+        technical: '', functional: '', others: '', ta, companyId: l.customerCompanyId, productId: l.productId,
+      });
+    }
+    rows.sort((a, b) =>
+      a.clientName.localeCompare(b.clientName)
+      || Number(isDefault(b)) - Number(isDefault(a))
+      || a.product.localeCompare(b.product)
+      || a.module.localeCompare(b.module));
+    const labels = new Map(categoryOptions.map((o) => [o.value, o.label]));
+    const categories = [...used]
+      .sort((a, b) => categoryOptions.findIndex((o) => o.value === a) - categoryOptions.findIndex((o) => o.value === b))
+      .map((value) => ({ value, label: labels.get(value) ?? value }));
+    return { rows: rows.map(({ companyId: _c, productId: _p, ...r }) => r), categories };
   }
 
   /** The blank template: the same columns, minus the ones an import cannot set. */

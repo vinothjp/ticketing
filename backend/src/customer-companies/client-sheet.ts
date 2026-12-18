@@ -11,6 +11,8 @@ export interface ClientSheetRow {
   contactNumber?: string | null;
   region?: string | null;
   accountManagerName?: string | null;
+  /** The client's current customer admin's email — export only fills it. */
+  customerAdminEmail?: string | null;
   maxContacts: number;
   status: string;
   clientType?: string | null;
@@ -73,9 +75,10 @@ export const CLIENT_COLUMNS: SheetColumn<ClientSheetRow>[] = [
     note: 'Free text.',
   },
   {
-    // Import only (the export leaves it blank): a client's admin login is created
-    // once, and an export → import round trip must not try again.
+    // The export writes the current admin's email; posting it back is a no-op,
+    // since the import leaves a client whose admin already has this email alone.
     header: 'Customer admin email', aliases: ['customeradmin email', 'admin email'], width: 28,
+    value: (r) => r.customerAdminEmail ?? '',
     note: 'Optional. The client\'s customer admin: username and email this address, full name the Contact person, a temporary password generated. A client whose admin has a different email gets this one instead (the old admin is unlinked). The welcome email goes on import only when the Organization screen says so; otherwise send it from Send welcome emails on the Clients screen. A blank Contact email is filled with it.',
   },
   {
@@ -185,7 +188,16 @@ export interface ConsultantSheetRow {
   technical: string;
   functional: string;
   others: string;
+  /**
+   * Export only: technical assistance per category (value → cell), on the first
+   * row of each client product — it is set per product, not per module.
+   */
+  ta?: Record<string, string>;
 }
+
+/** The export's technical-assistance columns, one per category (export only — the import ignores them). */
+export const techAssistanceColumns = (categories: { value: string; label: string }[]): SheetColumn<ConsultantSheetRow>[] =>
+  categories.map((c) => ({ header: `TA: ${c.label}`, width: 26, exportOnly: true, value: (r) => r.ta?.[c.value] ?? '' }));
 
 /** The Product cell that means the client's Default consultants. */
 export const DEFAULT_CONSULTANTS_PRODUCT = 'All products (default)';

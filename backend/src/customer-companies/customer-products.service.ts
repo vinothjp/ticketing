@@ -911,6 +911,9 @@ export class CustomerProductsService {
         if (!Object.values(record).some((v) => asText(v))) continue;
         const read = rowReader(record);
         const cell = (h: string) => asText(read(col(h)));
+        // A row naming no consultants sets nothing (a blank cell leaves its list
+        // alone) — e.g. the export's row carrying only technical assistance.
+        if (!cell('Technical') && !cell('Functional') && !cell('Others')) continue;
 
         const company = find.client(cell('Client'));
         const productText = cell('Product');

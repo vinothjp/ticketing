@@ -21,6 +21,8 @@ export interface SspTicketQuery {
   customer?: string;
   product?: string;
   employee?: string;
+  /** Closed or Rejected — the two finished statuses SSP's tickets come in with. */
+  status?: string;
   sort?: string;
   page?: string;
   pageSize?: string;
@@ -31,6 +33,12 @@ const MAX_SSP_ROWS = 100_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const isoOf = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+/**
+ * The finished statuses this screen holds (client request: Rejected joined
+ * Closed). Stored as written here, whatever the sheet's case.
+ */
+export const SSP_STATUSES = ['Closed', 'Rejected'] as const;
+const sspStatus = (text: string) => SSP_STATUSES.find((s) => s.toLowerCase() === text.trim().toLowerCase()) ?? null;
 
 const LIST_SELECT = {
   id: true, ticketNumber: true, ticketDate: true, committedDate: true, status: true,
@@ -76,6 +84,8 @@ export class SspTicketsService {
     if (query.customer) and.push({ customerName: query.customer });
     if (query.product) and.push({ productName: query.product });
     if (query.employee) and.push({ employeeName: query.employee });
+    const status = query.status ? sspStatus(query.status) : null;
+    if (status) and.push({ status });
     return { AND: and };
   }
 
@@ -158,7 +168,7 @@ export class SspTicketsService {
 
     type Parsed = {
       row: number; customerName: string; ticketNumber: string; ticketDate: string; committedDate: string | null;
-      employeeName: string | null; productName: string | null; moduleNames: string[]; description: string;
+      status: string; employeeName: string | null; productName: string | null; moduleNames: string[]; description: string;
     };
     const tickets = new Map<string, Parsed>();
 
@@ -170,11 +180,12 @@ export class SspTicketsService {
       try {
         const ticketNumber = text(cNumber);
         const customerName = text(cCustomer).trim();
-        const status = text(cStatus);
+        const statusText = text(cStatus);
         if (!ticketNumber) throw new BadRequestException('Ticket No is required');
         if (!customerName) throw new BadRequestException('Customer is required');
-        if (status.toLowerCase() !== 'closed') {
-          throw new BadRequestException(`Only closed tickets belong here — status is "${status || 'blank'}"`);
+        const status = sspStatus(statusText);
+        if (!status) {
+          throw new BadRequestException(`Only closed or rejected tickets belong here — status is "${statusText || 'blank'}"`);
         }
         const ticketDate = asDate(read(cDate), 'Ticket Date');
         if (!ticketDate) throw new BadRequestException('Ticket Date is required');
@@ -188,7 +199,7 @@ export class SspTicketsService {
           return;
         }
         tickets.set(key, {
-          row, customerName, ticketNumber, ticketDate, committedDate,
+          row, customerName, ticketNumber, ticketDate, committedDate, status,
           employeeName: text(cEmployee).trim() || null,
           productName: text(cProduct).trim() || null,
           moduleNames: modules,
@@ -235,7 +246,7 @@ export class SspTicketsService {
         moduleNames: t.moduleNames,
         description: t.description,
         committedDate: t.committedDate ? day(t.committedDate) : null,
-        status: 'Closed',
+        status: t.status,
       };
       const old = have.get(key);
       if (!old) {

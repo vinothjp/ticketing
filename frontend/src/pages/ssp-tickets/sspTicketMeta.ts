@@ -31,3 +31,8 @@ export function useSspDate() {
   };
   return { fmtDay, fmtDateTime };
 }
+
+/** Closed reads slate, Rejected red — the same tones the Tickets screen uses. */
+export const sspStatusPill = (status: string) => status.toLowerCase() === 'rejected'
+  ? 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
+  : 'border-slate-400/40 bg-slate-500/10 text-slate-700 dark:text-slate-300';

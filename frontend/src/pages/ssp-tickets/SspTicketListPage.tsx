@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import ImportExportBar from '@/components/ImportExportBar';
 import { monthLabel, monthRange } from '../tickets/ticketHelpers';
-import { useSspDate, type SspTicket } from './sspTicketMeta';
+import { useSspDate, type SspTicket, sspStatusPill } from './sspTicketMeta';
 
 type ViewKey = 'all' | 'mine';
 type SortKey = 'newest' | 'oldest';
@@ -47,6 +47,7 @@ export default function SspTicketListPage() {
   const [customer, setCustomer] = useState('all');
   const [product, setProduct] = useState('all');
   const [employee, setEmployee] = useState('all');
+  const [status, setStatus] = useState('all');
   const [sort, setSort] = useState<SortKey>('newest');
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
@@ -85,8 +86,9 @@ export default function SspTicketListPage() {
     if (customer !== 'all') p.customer = customer;
     if (product !== 'all') p.product = product;
     if (employee !== 'all') p.employee = employee;
+    if (status !== 'all') p.status = status;
     return p;
-  }, [view, sort, q, dateFrom, dateTo, badRange, customer, product, employee]);
+  }, [view, sort, q, dateFrom, dateTo, badRange, customer, product, employee, status]);
   // Any filter change starts again at page one.
   const paramsKey = JSON.stringify(params);
   useEffect(() => setPage(1), [paramsKey, pageSize]);
@@ -123,7 +125,7 @@ export default function SspTicketListPage() {
         <div>
           <h1 className="text-2xl font-bold text-foreground">SSP closed tickets</h1>
           <p className="text-sm text-muted-foreground">
-            Tickets closed in the previous system · {total.toLocaleString()} of {(facets?.total ?? 0).toLocaleString()}
+            Tickets closed or rejected in the previous system · {total.toLocaleString()} of {(facets?.total ?? 0).toLocaleString()}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -229,10 +231,13 @@ export default function SspTicketListPage() {
           </SelectContent>
         </Select>
         <SearchableSelect value={employee} onChange={setEmployee} options={facets?.employees ?? []} allLabel="All employees" className="min-w-36 flex-1" />
-        <Select value="Closed" onValueChange={() => undefined}>
-          <SelectTrigger className="min-w-36 flex-1" title="Only closed tickets were carried over from SSP"><SelectValue /></SelectTrigger>
+        {/* Closed and Rejected — the finished statuses carried over from SSP. */}
+        <Select value={status} onValueChange={(v) => { if (v) setStatus(v); }}>
+          <SelectTrigger className="min-w-36 flex-1"><SelectValue placeholder="All statuses" /></SelectTrigger>
           <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
             <SelectItem value="Closed">Closed</SelectItem>
+            <SelectItem value="Rejected">Rejected</SelectItem>
           </SelectContent>
         </Select>
         <div className="min-w-44 flex-1">
@@ -294,7 +299,7 @@ export default function SspTicketListPage() {
                     {sep}
                     <span className="inline-flex items-center gap-1.5">
                       Status :
-                      <span className="rounded-full border border-slate-400/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                      <span className={cn('rounded-full border px-2 py-0.5 text-[11px] font-medium', sspStatusPill(t.status))}>
                         {t.status}
                       </span>
                     </span>

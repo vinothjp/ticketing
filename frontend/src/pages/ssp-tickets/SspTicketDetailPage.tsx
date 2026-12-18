@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, CircleCheck, Download, Plus, Archive } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, CircleCheck, Download, Plus, Archive, XCircle } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTabTitle } from '@/components/workTabsContext';
-import { useSspDate, type SspTicket } from './sspTicketMeta';
+import { sspStatusPill, useSspDate, type SspTicket } from './sspTicketMeta';
 
 /**
  * One ticket closed in the previous system (SSP), laid out as a ticket's own
@@ -42,6 +42,7 @@ export default function SspTicketDetailPage() {
   }
 
   const title = ticket.description.replace(/\s+/g, ' ').trim() || `SSP ticket ${ticket.ticketNumber}`;
+  const rejected = ticket.status.toLowerCase() === 'rejected';
   const notCarried = (what: string) => (
     <p className="py-6 text-center text-sm text-muted-foreground">
       No {what} — SSP's closed-ticket report carries only the ticket's details.
@@ -58,7 +59,7 @@ export default function SspTicketDetailPage() {
           <div className="flex min-w-0 flex-1 items-center gap-x-3">
             <span className="shrink-0 text-sm text-muted-foreground">#{ticket.ticketNumber}</span>
             <h1 className="min-w-0 truncate text-xl font-bold text-foreground" title={title}>{title}</h1>
-            <span className="shrink-0 rounded-full border border-slate-400/40 bg-slate-500/10 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${sspStatusPill(ticket.status)}`}>
               {ticket.status}
             </span>
           </div>
@@ -68,11 +69,11 @@ export default function SspTicketDetailPage() {
         </div>
       </div>
 
-      {/* The one green bar, as on a closed ticket. */}
-      <div className="mb-5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
-          <CheckCircle2 className="size-4 shrink-0" />
-          <span>This ticket was closed in the previous system (SSP).</span>
+      {/* The one bar, as on a finished ticket: green when closed, red when rejected. */}
+      <div className={`mb-5 rounded-lg border px-4 py-3 ${rejected ? 'border-red-500/30 bg-red-500/10' : 'border-emerald-500/30 bg-emerald-500/10'}`}>
+        <div className={`flex min-w-0 items-center gap-2 text-sm font-medium ${rejected ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+          {rejected ? <XCircle className="size-4 shrink-0" /> : <CheckCircle2 className="size-4 shrink-0" />}
+          <span>This ticket was {rejected ? 'rejected' : 'closed'} in the previous system (SSP).</span>
         </div>
         <div className="mt-1 pl-6 text-xs text-muted-foreground">
           {[`Raised ${fmtDay(ticket.ticketDate)}`, ticket.committedDate && `Committed ${fmtDay(ticket.committedDate)}`, 'Read-only history']
@@ -136,9 +137,9 @@ export default function SspTicketDetailPage() {
               {/* What is known, newest first — SSP's report has no close date. */}
               <ol className="space-y-4">
                 {ticket.createdAt && (
-                  <HistoryItem icon={Download} summary="Imported from SSP's closed-ticket report" meta={`System · ${fmtDateTime(ticket.createdAt)}`} />
+                  <HistoryItem icon={Download} summary={`Imported from SSP's ${rejected ? 'rejected' : 'closed'}-ticket report`} meta={`System · ${fmtDateTime(ticket.createdAt)}`} />
                 )}
-                <HistoryItem icon={CircleCheck} summary="Closed in SSP" meta="Close date not in SSP's report" />
+                <HistoryItem icon={rejected ? XCircle : CircleCheck} summary={rejected ? 'Rejected in SSP' : 'Closed in SSP'} meta={`${rejected ? 'Rejection' : 'Close'} date not in SSP's report`} />
                 <HistoryItem
                   icon={Plus}
                   summary={`Raised in SSP${ticket.employeeName ? ` · handled by ${ticket.employeeName}` : ''}`}

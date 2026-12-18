@@ -1074,8 +1074,38 @@ export class CustomerCompaniesService {
     }
   }
 
+  /**
+   * A client with open tickets cannot be deleted (client request). "Open" is any
+   * ticket whose status label is not Resolved, Closed, Rejected or Duplicate —
+   * the same settled set the ticket screens use. Labels are read from the
+   * tenant's `ticketStatus` list, since the stored value may differ from them.
+   */
+  private async assertNoOpenTickets(companyId: string, clientId: string) {
+    const settled = new Set(['resolved', 'closed', 'rejected', 'duplicate']);
+    const options = await this.prisma.picklistOption.findMany({
+      where: { clientId, listKey: 'ticketStatus' },
+      select: { value: true, label: true },
+    });
+    const labelOf = new Map(options.map((o) => [o.value, o.label]));
+    const isSettled = (status: string) => settled.has((labelOf.get(status) ?? status).trim().toLowerCase());
+
+    const tickets = await this.prisma.ticket.findMany({
+      where: { clientId, customerCompanyId: companyId },
+      select: { ticketNumber: true, ticketStatus: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const open = tickets.filter((t) => !isSettled(t.ticketStatus));
+    if (open.length === 0) return;
+    const shown = open.slice(0, 5).map((t) => t.ticketNumber).join(', ');
+    const more = open.length > 5 ? `, … +${open.length - 5} more` : '';
+    throw new ConflictException(
+      `This client has ${open.length} open ticket${open.length === 1 ? '' : 's'} (${shown}${more}). Resolve or close them before deleting the client.`,
+    );
+  }
+
   async remove(id: string, clientId: string) {
     await this.getOwned(id, clientId);
+    await this.assertNoOpenTickets(id, clientId);
     const contacts = await this.prisma.user.count({ where: { customerCompanyId: id } });
     if (contacts > 0) {
       throw new BadRequestException('Remove the company’s contact users before deleting it');

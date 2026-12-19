@@ -9,7 +9,22 @@ import { ATTENDANCE_COLUMNS, type AttendanceSheetRow } from './attendance-sheet'
 import type { CheckInDto, CheckOutDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
 
 export type AttendanceActor = { id: string; clientId: string; roles: string[] };
-export type AttendanceFilters = { scope?: string; from?: string; to?: string; userId?: string; locationType?: string };
+export type AttendanceFilters = { scope?: string; from?: string; to?: string; userId?: string; locationType?: string; durationBand?: string };
+
+/**
+ * Hours worked in a day, in four colour bands (client request): under 2h red,
+ * 2–4h yellow, 4–6h light green, 6h and over green. Mirrored in the screen's
+ * `attendanceMeta.ts`. The band reaches the employee on their own days even
+ * though the duration itself does not.
+ */
+const DURATION_BANDS = [
+  { key: 'RED', min: 0, max: 120 },
+  { key: 'YELLOW', min: 120, max: 240 },
+  { key: 'LIGHT_GREEN', min: 240, max: 360 },
+  { key: 'GREEN', min: 360, max: null },
+] as const;
+export const durationBand = (minutes: number | null) =>
+  minutes == null ? null : DURATION_BANDS.find((b) => minutes >= b.min && (b.max == null || minutes < b.max))?.key ?? null;
 
 const isAdmin = (a: AttendanceActor) => a.roles.includes('Admin');
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -105,6 +120,7 @@ export class AttendanceService {
     return {
       ...r,
       durationMinutes: own ? null : r.durationMinutes,
+      durationBand: durationBand(r.durationMinutes),
       status: this.status(r, today),
       ...(people ? { employeeName: p ? p.name?.trim() || p.username : null, employeeId: p?.employeeId ?? null } : {}),
     };
@@ -306,6 +322,9 @@ export class AttendanceService {
     if (f.from && DAY.test(f.from)) where.attendanceDate = { ...(where.attendanceDate as object), gte: f.from };
     if (f.to && DAY.test(f.to)) where.attendanceDate = { ...(where.attendanceDate as object), lte: f.to };
     if (f.locationType === 'OFFICE' || f.locationType === 'CUSTOMER_VISIT') where.locationType = f.locationType;
+    // The duration filter is the Admins' alone (client request).
+    const band = isAdmin(actor) ? DURATION_BANDS.find((b) => b.key === f.durationBand) : undefined;
+    if (band) where.durationMinutes = { gte: band.min, ...(band.max != null ? { lt: band.max } : {}) };
     return where;
   }
 

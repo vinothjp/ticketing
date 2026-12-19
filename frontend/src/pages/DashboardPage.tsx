@@ -153,6 +153,9 @@ function DateBox({ value, onChange, label, min, max }: { value: string; onChange
   );
 }
 
+/** The white filter box of `Dropdown` (itsmParts), for the typeable filters beside it. */
+const FILTER_INPUT = 'h-11! rounded-xl! border-[#dfe5f2]! bg-white! px-4! pr-9! font-medium text-[#0a1033] shadow-[0_1px_4px_rgba(20,40,110,0.05)]! hover:border-[#c8d2ea]!';
+
 export default function DashboardPage() {
   const providerName = useProviderName();
   const { user } = useAuth();
@@ -168,6 +171,7 @@ export default function DashboardPage() {
   const [rangeTo, setRangeTo] = useState('');
   const [agentId, setAgentId] = useState('all');
   const [customerId, setCustomerId] = useState('all');
+  const [productId, setProductId] = useState('all');
 
   const monthOptions = useMemo(() => {
     const opts: { value: string; label: string }[] = [];
@@ -208,6 +212,24 @@ export default function DashboardPage() {
       ...[...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })),
     ];
   }, [tickets]);
+
+  // Products to filter by (client request): staff get the whole catalogue, a
+  // customer (who can't read it) the products their tickets are on.
+  const { data: catalog = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ['products'],
+    queryFn: async () => (await api.get('/api/products')).data,
+    enabled: !isCustomer,
+  });
+  const productOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const p of catalog) seen.set(p.id, p.name);
+    for (const t of tickets) if (t.productId && t.productName) seen.set(t.productId, t.productName);
+    return [
+      { value: 'all', label: 'All products' },
+      ...[...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })),
+    ];
+  }, [tickets, catalog]);
+  const productLabel = productOptions.find((o) => o.value === productId)?.label;
 
   // Agent list for the admin-only agent filter.
   const { data: agents = [] } = useQuery<UserOption[]>({
@@ -252,7 +274,7 @@ export default function DashboardPage() {
   // Change Requests by stage (client request): staff read the list they can
   // open (Admins all), a customer admin their company's own.
   const showCr = !isCustomer || isCustomerAdmin;
-  const { data: crs = [] } = useQuery<{ id: string; stage?: string | null; createdAt: string; functionalAgentUserId?: string | null; customerCompanyId?: string | null }[]>({
+  const { data: crs = [] } = useQuery<{ id: string; stage?: string | null; createdAt: string; functionalAgentUserId?: string | null; customerCompanyId?: string | null; productId?: string | null; productName?: string | null }[]>({
     queryKey: isCustomer ? ['my-change-requests'] : ['change-requests', 'all'],
     queryFn: async () => (await api.get(isCustomer ? '/api/my-change-requests' : '/api/change-requests')).data,
     enabled: showCr,
@@ -266,12 +288,14 @@ export default function DashboardPage() {
       if (!inPeriod(c.createdAt)) continue;
       if (isAdmin && agentId !== 'all' && c.functionalAgentUserId !== agentId) continue;
       if (customerId !== 'all' && c.customerCompanyId !== customerId) continue;
+      // The customer's CR list carries the product's name only.
+      if (productId !== 'all' && (c.productId ? c.productId !== productId : c.productName !== productLabel)) continue;
       const st = shownStage(c.stage ?? 'Submission', crHideCab);
       counts[st] = (counts[st] ?? 0) + 1;
     }
     return counts;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crs, period, agentId, customerId, isAdmin, crHideCab]);
+  }, [crs, period, agentId, customerId, productId, productLabel, isAdmin, crHideCab]);
   const { fmtDate } = useDateFormat();
   const [showAllQueue, setShowAllQueue] = useState(false);
   const [showAllTasks, setShowAllTasks] = useState(false);
@@ -281,12 +305,13 @@ export default function DashboardPage() {
   const scoped = useMemo(() => {
     let list = tickets.filter((t) => inPeriod(t.createdAt));
     if (customerId !== 'all') list = list.filter((t) => t.customerCompany?.id === customerId);
+    if (productId !== 'all') list = list.filter((t) => t.productId === productId);
     if (isAdmin && agentId !== 'all') {
       list = list.filter((t) => t.technicians.some((tt) => tt.user.id === agentId) || t.secondaryConsultantIds?.includes(agentId));
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tickets, period, customerId, agentId, isAdmin]);
+  }, [tickets, period, customerId, productId, agentId, isAdmin]);
 
   // Open tasks for the selected period (by task created date), matching the ticket scope.
   const scopedTasks = useMemo(
@@ -396,7 +421,9 @@ export default function DashboardPage() {
             <h1 className="text-[28px] font-bold tracking-tight" style={{ color: '#000c4e' }}>Dashboard</h1>
             <p className="mt-1 text-base" style={{ color: '#2a3460' }}>Your tickets, tasks, change requests and projects at a glance</p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          {/* Every filter on one row (client request), sharing the width evenly;
+              they wrap only on a narrow screen. */}
+          <div className="flex w-full flex-wrap items-center gap-3 lg:flex-nowrap">
             {isAdmin && (
               // Typeable, 5 rows then scroll (client request) — a tenant's agent
               // list runs long, and an employee id is what people search by.
@@ -407,23 +434,36 @@ export default function DashboardPage() {
                 placeholder="All agents"
                 emptyText="No agent matches that"
                 maxRows={5}
-                className="h-11 w-60 rounded-xl"
+                className="h-11 min-w-0 flex-1 basis-44"
+                inputClassName={FILTER_INPUT}
               />
             )}
             {!isCustomer && (
-              <Dropdown value={customerId} options={customerOptions} onChange={setCustomerId} className="min-w-[11rem]" />
+              <Dropdown value={customerId} options={customerOptions} onChange={setCustomerId} className="min-w-0 flex-1 basis-44" />
             )}
-            <Dropdown value={mode} options={PERIOD_OPTIONS} onChange={setMode} icon={<RangeIcon />} className="min-w-[10rem]" />
+            <Dropdown value={mode} options={PERIOD_OPTIONS} onChange={setMode} icon={<RangeIcon />} className="min-w-0 flex-1 basis-40" />
             {mode === 'month' && (
-              <Dropdown value={month} options={monthOptions} onChange={setMonth} className="min-w-[11rem]" />
+              <Dropdown value={month} options={monthOptions} onChange={setMonth} className="min-w-0 flex-1 basis-44" />
             )}
             {mode === 'range' && (
-              <div className="flex items-center gap-2 text-sm" style={{ color: MUTED }}>
+              <div className="flex shrink-0 items-center gap-2 text-sm" style={{ color: MUTED }}>
                 <DateBox label="From date" value={rangeFrom} onChange={setRangeFrom} max={rangeTo || undefined} />
                 to
                 <DateBox label="To date" value={rangeTo} onChange={setRangeTo} min={rangeFrom || undefined} />
               </div>
             )}
+            {/* Product (client request): typeable, 5 rows then scroll. Narrows the
+                ticket and change request figures, like the customer filter. */}
+            <Combobox
+              value={productId}
+              options={productOptions}
+              onChange={(v) => { if (v) setProductId(v); }}
+              placeholder="All products"
+              emptyText="No product matches that"
+              maxRows={5}
+              className="h-11 min-w-0 flex-1 basis-44"
+                inputClassName={FILTER_INPUT}
+            />
           </div>
         </div>
 

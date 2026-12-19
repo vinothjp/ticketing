@@ -336,6 +336,14 @@ export const OTHER_EVENTS: Record<string, OtherEventDef> = {
           '- Review and approve the tickets your team raises before they reach us',
           '- See your products, support hours and coverage in one place',
         ].join('\n'),
+      }, {
+        // The client help guides go with every welcome email as attachments
+        // (client request; `customer-companies/client-help-guides.ts`).
+        title: 'Help guides (attached to this email)',
+        body: [
+          '- Tickets – Client Guide: raising a ticket and following it through to resolution',
+          '- Change Requests – Client Guide: raising a change request and giving your approvals on it',
+        ].join('\n'),
       }],
       outro: 'Please change your password after you first sign in: click your name at the top right and choose Change Password.\n' +
         'Your username must be typed exactly as shown above, capitals included, or you may sign in with your email address instead. ' +

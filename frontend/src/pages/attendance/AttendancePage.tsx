@@ -21,7 +21,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import CameraCapture from './CameraCapture';
 import {
-  LOCATION_LABEL, coordsText, dayDate, durationText, mapUrl, readPosition, statusTone,
+  LOCATION_LABEL, coordsText, dayDate, durationText, mapUrl, readPosition, statusTone, DURATION_BANDS, durationBandMeta,
   type AttendanceRow, type MyAttendance, type Position,
 } from './attendanceMeta';
 
@@ -74,7 +74,7 @@ export default function AttendancePage() {
           )}
         </TabsList>
         <TabsContent value="mine" className="mt-4"><AttendanceTable scope="mine" /></TabsContent>
-        {hasTeam && <TabsContent value="team" className="mt-4"><AttendanceTable scope="team" members={team} /></TabsContent>}
+        {hasTeam && <TabsContent value="team" className="mt-4"><AttendanceTable scope="team" members={team} isAdmin={isAdmin} /></TabsContent>}
         {isAdmin && <TabsContent value="missed" className="mt-4"><MissedApprovals rows={pending} /></TabsContent>}
       </Tabs>
     </div>
@@ -309,7 +309,22 @@ function MissedCard({ row }: { row: AttendanceRow }) {
 
 // ---- lists -------------------------------------------------------------------------
 
-function AttendanceTable({ scope, members = [] }: { scope: 'mine' | 'team'; members?: { id: string; name: string; employeeId?: string | null }[] }) {
+/**
+ * A day's duration coloured by hours worked (client request). Where the figure
+ * is withheld — the employee's own days — the band alone shows.
+ */
+function DurationPill({ minutes, band }: { minutes?: number | null; band?: string | null }) {
+  const meta = durationBandMeta(band);
+  if (!meta) return <span className="text-muted-foreground">—</span>;
+  const text = minutes != null ? durationText(minutes) : meta.label;
+  return (
+    <span className={`inline-block max-w-full truncate whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums ${meta.cls}`} title={meta.label}>
+      {text}
+    </span>
+  );
+}
+
+function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'mine' | 'team'; members?: { id: string; name: string; employeeId?: string | null }[]; isAdmin?: boolean }) {
   const { fmtDate, fmtDateTime, timePattern } = useDateFormat();
   const fmtTime = (v: string) => formatWithPattern(v, timePattern);
   const team = scope === 'team';
@@ -317,9 +332,13 @@ function AttendanceTable({ scope, members = [] }: { scope: 'mine' | 'team'; memb
   const [to, setTo] = useState('');
   const [userId, setUserId] = useState('');
   const [locationType, setLocationType] = useState('');
+  // Hours-worked band filter — the Admins' alone (client request).
+  const [durationBand, setDurationBand] = useState('');
+  const bandFilter = team && isAdmin;
   const params = useMemo(() => ({
     scope, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(userId ? { userId } : {}), ...(locationType ? { locationType } : {}),
-  }), [scope, from, to, userId, locationType]);
+    ...(bandFilter && durationBand ? { durationBand } : {}),
+  }), [scope, from, to, userId, locationType, bandFilter, durationBand]);
   const { data: rows = [], isLoading } = useQuery<AttendanceRow[]>({
     queryKey: ['attendance', 'list', params],
     queryFn: async () => (await api.get('/api/attendance', { params })).data,
@@ -335,7 +354,13 @@ function AttendanceTable({ scope, members = [] }: { scope: 'mine' | 'team'; memb
       <div className="flex flex-wrap items-center gap-2">
         {team && (
           <Combobox value={userId} options={[{ value: '', label: 'All employees' }, ...members.map((m) => ({ value: m.id, label: m.employeeId ? `${m.name} · ${m.employeeId}` : m.name }))]}
-            onChange={(v) => setUserId(v)} placeholder="All employees" maxRows={6} className="w-full max-w-xs" />
+            onChange={(v) => setUserId(v)} placeholder="All employees" maxRows={6} className="w-56" />
+        )}
+        {bandFilter && (
+          <select value={durationBand} onChange={(e) => setDurationBand(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm" title="Hours worked">
+            <option value="">All durations</option>
+            {DURATION_BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+          </select>
         )}
         <select value={locationType} onChange={(e) => setLocationType(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
           <option value="">All locations</option><option value="OFFICE">Office</option><option value="CUSTOMER_VISIT">Customer visit</option>
@@ -357,16 +382,17 @@ function AttendanceTable({ scope, members = [] }: { scope: 'mine' | 'team'; memb
               <TableHead className="w-[15%] border-r"><HeadLabel icon={Building2}>Location</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={LogIn}>Check-in</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={LogOut}>Check-out</HeadLabel></TableHead>
-              {/* Total duration — never on the employee's own days (client request). */}
-              {team && <TableHead className="w-[9%] border-r"><HeadLabel icon={Timer}>Duration</HeadLabel></TableHead>}
+              {/* Total duration — the figure is never on the employee's own days, only
+                  its colour band (client request). */}
+              <TableHead className="w-[10%] border-r"><HeadLabel icon={Timer}>{team ? 'Duration' : 'Hours'}</HeadLabel></TableHead>
               <TableHead className="w-[17%]"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 7 : 5} className="text-center text-muted-foreground">Loading…</TableCell></TableRow>
+              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 7 : 6} className="text-center text-muted-foreground">Loading…</TableCell></TableRow>
             ) : rows.length === 0 ? (
-              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 7 : 5} className="text-center text-muted-foreground">No attendance for these filters.</TableCell></TableRow>
+              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 7 : 6} className="text-center text-muted-foreground">No attendance for these filters.</TableCell></TableRow>
             ) : rows.map((r) => (
               <TableRow key={r.id}>
                 {team && (
@@ -386,7 +412,7 @@ function AttendanceTable({ scope, members = [] }: { scope: 'mine' | 'team'; memb
                     ? <Cell at={r.checkOutAt} photo={r.checkOutPhoto} lat={r.checkOutLat} lng={r.checkOutLng} fmt={fmtDateTime} time={fmtTime} sameDay={fmtDate(r.checkOutAt) === fmtDate(dayDate(r.attendanceDate))} />
                     : <span className="text-muted-foreground">—</span>}
                 </TableCell>
-                {team && <TableCell className="border-r whitespace-nowrap tabular-nums">{durationText(r.durationMinutes)}</TableCell>}
+                <TableCell className="overflow-hidden border-r"><DurationPill minutes={r.durationMinutes} band={r.durationBand} /></TableCell>
                 <TableCell className="overflow-hidden">
                   <span className={`inline-block max-w-full truncate rounded px-1.5 py-0.5 text-xs font-bold ${statusTone(r.status)}`} title={r.status}>{r.status}</span>
                   {r.missedReason && <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={r.missedReason}>{r.missedReason}</span>}

@@ -1,4 +1,5 @@
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
+import { clientHelpGuides } from './client-help-guides';
 import {
   Injectable,
   ForbiddenException,
@@ -144,7 +145,6 @@ export class CustomerCompaniesService {
         products: { select: { product: { select: { id: true, name: true } } } },
       },
     });
-    const people = await this.listConsultantNames(clientId);
     return companies.map((c) => ({
       id: c.id,
       name: c.name,
@@ -157,8 +157,6 @@ export class CustomerCompaniesService {
       accountManagerName: managerName(c.accountManager),
       accountManagerId: c.accountManagerId,
       products: c.products.map((p) => p.product).sort((a, b) => a.name.localeCompare(b.name)),
-      functionalConsultants: people.functional.get(c.id) ?? [],
-      technicalConsultants: people.technical.get(c.id) ?? [],
       logoUrl: c.logoUrl,
       status: c.status,
       maxContacts: c.maxContacts,
@@ -174,78 +172,6 @@ export class CustomerCompaniesService {
       ticketCount: c._count.tickets,
       createdAt: c.createdAt,
     }));
-  }
-
-  /**
-   * For the client list's consultant columns, per client, distinct names in
-   * product order (client request: primaries only, comma-joined over products).
-   * Functional: each client product's primary Functional consultant — every
-   * module row's for a per-module product — falling back to the client's
-   * default primary when no product has one. Technical assistance: each client
-   * product's lead per ticked category (the client's own list first, else the
-   * Products screen's), the same lead `categoryTeam` hands a category to.
-   * Inactive people are left out. A fixed handful of queries for the whole list.
-   */
-  private async listConsultantNames(clientId: string) {
-    const [links, functionalRows, clientTech, productTech] = await Promise.all([
-      this.prisma.customerCompanyProduct.findMany({
-        where: { customerCompany: { clientId } },
-        orderBy: { createdAt: 'asc' },
-        select: { customerCompanyId: true, productId: true, techCategories: true, product: { select: { techCategories: true } } },
-      }),
-      this.prisma.customerConsultant.findMany({
-        where: { clientId, track: 'FUNCTIONAL', isPrimary: true },
-        orderBy: { createdAt: 'asc' },
-        select: { customerCompanyId: true, productId: true, userId: true },
-      }),
-      this.prisma.customerTechConsultant.findMany({
-        where: { clientId },
-        orderBy: { sortOrder: 'asc' },
-        select: { customerCompanyId: true, productId: true, category: true, userId: true },
-      }),
-      this.prisma.productTechConsultant.findMany({
-        where: { product: { clientId } },
-        orderBy: { sortOrder: 'asc' },
-        select: { productId: true, category: true, userId: true },
-      }),
-    ]);
-    const ids = new Set([...functionalRows, ...clientTech, ...productTech].map((r) => r.userId));
-    const users = ids.size
-      ? await this.prisma.user.findMany({
-          where: { id: { in: [...ids] }, clientId, isActive: true, customerCompanyId: null },
-          select: { id: true, name: true, username: true },
-        })
-      : [];
-    const nameOf = new Map(users.map((u) => [u.id, u.name?.trim() || u.username]));
-
-    const add = (map: Map<string, string[]>, companyId: string, userId: string | undefined) => {
-      const name = userId ? nameOf.get(userId) : undefined;
-      if (!name) return;
-      const list = map.get(companyId) ?? [];
-      if (!list.includes(name)) list.push(name);
-      map.set(companyId, list);
-    };
-
-    const functional = new Map<string, string[]>();
-    const technical = new Map<string, string[]>();
-    for (const link of links) {
-      for (const r of functionalRows) {
-        if (r.customerCompanyId === link.customerCompanyId && r.productId === link.productId) add(functional, link.customerCompanyId, r.userId);
-      }
-      const ticked = new Set(link.techCategories);
-      for (const category of link.product.techCategories.filter((cat) => ticked.has(cat))) {
-        const lead = [
-          ...clientTech.filter((r) => r.customerCompanyId === link.customerCompanyId && r.productId === link.productId && r.category === category),
-          ...productTech.filter((r) => r.productId === link.productId && r.category === category),
-        ].find((r) => nameOf.has(r.userId));
-        add(technical, link.customerCompanyId, lead?.userId);
-      }
-    }
-    const hasProductPrimary = new Set(functional.keys());
-    for (const r of functionalRows) {
-      if (!r.productId && !hasProductPrimary.has(r.customerCompanyId)) add(functional, r.customerCompanyId, r.userId);
-    }
-    return { functional, technical };
   }
 
   /**
@@ -934,7 +860,8 @@ export class CustomerCompaniesService {
       vars: { company: company.name, provider: provider.name, loginUrl, username: user.username, email: user.email, password: temporaryPassword },
       greetName: user.name, fallbackGreeting: 'Customer', linkUrl: loginUrl, orgName: provider.name,
     });
-    await this.mailer.sendMail({ to: user.email, ...mail }, clientId);
+    // The client help guides ride along as attachments (client request).
+    await this.mailer.sendMail({ to: user.email, ...mail, attachments: clientHelpGuides() }, clientId);
     await this.prisma.user.update({ where: { id: userId }, data: { welcomeSentAt: new Date() } });
     return true;
   }

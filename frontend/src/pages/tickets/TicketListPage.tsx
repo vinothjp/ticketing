@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, ChevronDown, Download, X, ArrowRight, ArrowUpDown, CalendarDays } from 'lucide-react';
+import { Plus, ChevronDown, Download, X, ArrowRight, ArrowUpDown, CalendarDays, Hourglass } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { taskStatusLabel } from './detail/taskMeta';
@@ -43,6 +43,19 @@ type SortKey = 'newest' | 'oldest' | 'priority' | 'due';
 const OPEN_STATUSES = '__open__';
 const SETTLED_STATUSES = '__settled__';
 const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+/** Aging report buckets (client request): whole days since the ticket was raised. */
+const AGE_BUCKETS = [
+  { key: '0-7', label: '0-7 days', max: 7 },
+  { key: '8-15', label: '8-15 days', max: 15 },
+  { key: '16-30', label: '16-30 days', max: 30 },
+  { key: '31-100', label: '31-100 days', max: 100 },
+  { key: '100+', label: '>100 days', max: Infinity },
+] as const;
+function ageBucket(createdAt: string, now: number): string {
+  const days = Math.max(0, Math.floor((now - new Date(createdAt).getTime()) / 86_400_000));
+  return AGE_BUCKETS.find((b) => days <= b.max)!.key;
+}
 
 export default function TicketListPage() {
   const clientInactive = useClientInactive();
@@ -96,6 +109,8 @@ export default function TicketListPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>(searchParams.get('category') ?? 'all');
   const [statusFilter, setStatusFilter] = useState<string>(searchParams.get('status') ?? 'all');
   const [companyFilter, setCompanyFilter] = useState<string>('all');
+  // Aging report (client request): how long since the ticket was raised.
+  const [ageFilter, setAgeFilter] = useState<string>('all');
   // Queue default: incoming order — newest first, so the latest arrivals lead.
   const [sort, setSort] = useState<SortKey>('newest');
   // Local state like the other filters, not a URL param: the template dropdown
@@ -234,7 +249,7 @@ export default function TicketListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
   }), [byType, user?.id, myTasks.length, isAdmin, isCustomerAdmin, isCustomer]);
 
-  const filtered = useMemo(() => {
+  const beforeAge = useMemo(() => {
     let list = byType;
     if (view === 'mine') list = list.filter((t) => t.technicians.some((tt) => tt.user.id === user?.id) || t.secondaryConsultantIds?.includes(user?.id ?? ''));
     if (view === 'today') list = list.filter(isCreatedTodayTicket);
@@ -252,6 +267,23 @@ export default function TicketListPage() {
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
   }, [byType, view, priorityFilter, categoryFilter, statusFilter, companyFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
+
+  // Aging report (client request): each bucket's count is over the list as every
+  // other filter leaves it, so picking a bucket shows exactly that many rows.
+  // Ages are read against when the screen was opened.
+  const [now] = useState(() => Date.now());
+  const ageCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const t of beforeAge) {
+      const b = ageBucket(t.createdAt, now);
+      counts[b] = (counts[b] ?? 0) + 1;
+    }
+    return counts;
+  }, [beforeAge, now]);
+  const filtered = useMemo(() => {
+    if (ageFilter === 'all') return beforeAge;
+    return beforeAge.filter((t) => ageBucket(t.createdAt, now) === ageFilter);
+  }, [beforeAge, ageFilter, now]);
 
   const sorted = useMemo(() => {
     const list = [...filtered];
@@ -421,6 +453,24 @@ export default function TicketListPage() {
             )}>{v.count}</span>
           </button>
         ))}
+        {/* Aging report (client request): age = days from creation until now, with
+            each bucket's ticket count. Tickets only, like the filters below. */}
+        {view !== 'tasks' && (
+          <Select value={ageFilter} onValueChange={(v) => { if (v) setAgeFilter(v); }}>
+            <SelectTrigger className="ml-auto w-48" title="Aging report — days since the ticket was raised">
+              <span className="flex items-center gap-2">
+                <Hourglass className="size-4 text-muted-foreground" />
+                <SelectValue placeholder="All ages" />
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All ages ({beforeAge.length})</SelectItem>
+              {AGE_BUCKETS.map((b) => (
+                <SelectItem key={b.key} value={b.key}>{b.label} ({ageCounts[b.key] ?? 0})</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
 
       {/* Filters + sort (tickets only) — equal widths, wrapping rather than

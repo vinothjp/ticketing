@@ -52,6 +52,9 @@ COPY backend/prisma.config.js ./prisma.config.js
 COPY backend/prisma/migrations/manual ./prisma/migrations/manual/
 COPY --from=builder /app/dist/seed.js ./dist/seed.js
 
+# Client help guides, attached to the client admin's welcome email
+COPY backend/assets ./assets/
+
 COPY deploy/backend-entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

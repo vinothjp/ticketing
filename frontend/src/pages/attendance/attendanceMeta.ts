@@ -16,6 +16,8 @@ export interface AttendanceRow {
   checkOutLng?: number | null;
   /** Withheld (null) on the employee's own rows — client request. */
   durationMinutes?: number | null;
+  /** The day's hours as a colour band — sent on the employee's own rows too. */
+  durationBand?: DurationBand | null;
   missedReason?: string | null;
   missedLeftAt?: string | null;
   missedStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
@@ -36,6 +38,20 @@ export const LOCATION_LABEL: Record<string, string> = { OFFICE: 'Office', CUSTOM
 
 /** "8h 05m". */
 export const durationText = (m?: number | null) => (m == null ? '—' : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`);
+
+/**
+ * Hours worked, in four colour bands (client request) — mirrors `durationBand`
+ * in `attendance.service.ts`: under 2h red, 2–4h yellow, 4–6h light green,
+ * 6h and over green.
+ */
+export type DurationBand = 'RED' | 'YELLOW' | 'LIGHT_GREEN' | 'GREEN';
+export const DURATION_BANDS: { key: DurationBand; label: string; cls: string }[] = [
+  { key: 'RED', label: 'Under 2h', cls: 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300' },
+  { key: 'YELLOW', label: '2h – 4h', cls: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-300' },
+  { key: 'LIGHT_GREEN', label: '4h – 6h', cls: 'bg-lime-100 text-lime-800 dark:bg-lime-950/40 dark:text-lime-300' },
+  { key: 'GREEN', label: '6h and over', cls: 'bg-emerald-200 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200' },
+];
+export const durationBandMeta = (band?: string | null) => DURATION_BANDS.find((b) => b.key === band) ?? null;
 
 /** A day key ("YYYY-MM-DD") as a local date, for the tenant's date format. */
 export const dayDate = (key: string) => new Date(`${key}T00:00:00`);

@@ -1475,8 +1475,15 @@ export class TicketsService {
     const onTeam = (t: (typeof tickets)[number]) =>
       ['NONE', 'APPROVED'].includes(t.approvalStatus)
       && (t.technicians.some((x) => mine.has(x.user.id)) || taskTickets.has(t.id));
+    // Product names, for the dashboard's Product filter (`productId` is a plain id).
+    const productIds = [...new Set(tickets.map((t) => t.productId).filter((id): id is string => !!id))];
+    const productNames = new Map(productIds.length
+      ? (await this.prisma.product.findMany({ where: { id: { in: productIds }, clientId }, select: { id: true, name: true } }))
+          .map((p) => [p.id, p.name] as const)
+      : []);
     return tickets.map((t) => ({
       ...t,
+      productName: t.productId ? productNames.get(t.productId) ?? null : null,
       teamTicket: onTeam(t),
       teamManaged: onTeam(t) && t.technicians.every((x) => mine.has(x.user.id) || x.user.id === viewer.id),
       secondaryConsultantIds: isCustomerSide(viewer) ? [] : secondary.get(t.id) ?? [],

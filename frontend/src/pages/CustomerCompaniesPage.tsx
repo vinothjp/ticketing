@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, Pencil, Trash2, Building2, Boxes, Search, Upload, ShieldCheck, Unlink,
-  Hash, AtSign, Mail, Phone, FileText, MessageSquare, CircleDot, ChevronLeft, ChevronRight,
-  Layers, UserRound, Users, ArrowRight, Wrench } from 'lucide-react';
+  FileText, MessageSquare, CircleDot, ChevronLeft, ChevronRight,
+  Layers, UserRound, Users, ArrowRight } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
@@ -17,7 +17,7 @@ import { useAuth } from '../context/AuthContext';
 import ImportExportBar from '@/components/ImportExportBar';
 import { Combobox } from '@/components/ui/combobox';
 import WelcomeEmailsButton from './clients/WelcomeEmailsButton';
-import type { ReactNode } from 'react';
+import type { ReactNode, PointerEvent as ReactPointerEvent } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -39,11 +39,79 @@ function HeadLabel({ icon: Icon, children, className = '' }: {
   );
 }
 
-/** Names joined by commas, ellipsized with the full list on hover; an em dash when none. */
-function NameList({ names, width = 'max-w-[11rem]' }: { names?: string[]; width?: string }) {
-  if (!names?.length) return <span className="text-muted-foreground">—</span>;
-  const text = names.join(', ');
-  return <span className={`block ${width} truncate`} title={text}>{text}</span>;
+/**
+ * The client list's columns and their starting widths (px). Every data column
+ * can be widened or narrowed by dragging its right border (client request);
+ * Actions takes whatever is left. Widths are kept per browser.
+ */
+const COLUMNS = ['client', 'type', 'tickets', 'status'] as const;
+type ColumnKey = (typeof COLUMNS)[number];
+/**
+ * The starting widths, as shares of the table (client's chosen layout): a
+ * column takes a px width only once it has been dragged.
+ */
+const DEFAULT_SHARES: Record<ColumnKey, string> = { client: '49.5%', type: '16.8%', tickets: '9.4%', status: '10.3%' };
+const MIN_WIDTH = 80;
+const ACTIONS_WIDTH = 130;
+const WIDTHS_KEY = 'clients-list-column-widths';
+
+function useColumnWidths() {
+  const [widths, setWidths] = useState<Partial<Record<ColumnKey, number>>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? '{}') as Partial<Record<ColumnKey, unknown>>;
+      const out: Partial<Record<ColumnKey, number>> = {};
+      for (const k of COLUMNS) if (typeof saved[k] === 'number' && saved[k] >= MIN_WIDTH) out[k] = saved[k] as number;
+      return out;
+    } catch { return {}; }
+  });
+  useEffect(() => { localStorage.setItem(WIDTHS_KEY, JSON.stringify(widths)); }, [widths]);
+
+  /** Drag from a heading's right border: the column follows the pointer. */
+  const startResize = (key: ColumnKey) => (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    // A column still on its default share starts from the width it is drawn at.
+    const startWidth = widths[key] ?? (e.currentTarget.parentElement?.getBoundingClientRect().width ?? MIN_WIDTH);
+    const move = (ev: PointerEvent) => {
+      const next = Math.max(MIN_WIDTH, Math.round(startWidth + ev.clientX - startX));
+      setWidths((w) => (w[key] === next ? w : { ...w, [key]: next }));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  /** Double-click a border to put that column back to its starting width. */
+  const resetWidth = (key: ColumnKey) => setWidths((w) => { const next = { ...w }; delete next[key]; return next; });
+  /** The heading's width: the dragged px, else the default share. */
+  const widthOf = (key: ColumnKey) => widths[key] ?? DEFAULT_SHARES[key];
+  /** Past the screen only once dragged wider than it. */
+  const minTableWidth = COLUMNS.reduce((n, k) => n + (widths[k] ?? MIN_WIDTH), ACTIONS_WIDTH);
+  return { widthOf, minTableWidth, startResize, resetWidth };
+}
+
+/** The grab strip over a heading's right border. */
+function ResizeHandle({ onPointerDown, onReset }: {
+  onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void; onReset: () => void;
+}) {
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      title="Drag to resize · double-click to reset"
+      onPointerDown={onPointerDown}
+      onDoubleClick={onReset}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize select-none hover:bg-primary/30 active:bg-primary/50"
+    />
+  );
 }
 
 interface Company {
@@ -60,10 +128,6 @@ interface Company {
   accountManagerId?: string | null;
   /** The client's products — the list's Product filter reads them. */
   products?: { id: string; name: string }[];
-  /** Primary Functional consultant of each of the client's products, distinct names. */
-  functionalConsultants?: string[];
-  /** Technical assistance lead of each product's ticked categories, distinct names. */
-  technicalConsultants?: string[];
   logoUrl?: string | null;
   status: string;
   maxContacts: number;
@@ -171,6 +235,7 @@ function Field({ label, required, hint, children, className = '' }: {
 export default function CustomerCompaniesPage({ createPage = false, editPage = false }: { createPage?: boolean; editPage?: boolean }) {
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
+  const { widthOf, minTableWidth, startResize, resetWidth } = useColumnWidths();
   const qc = useQueryClient();
   const { companyId: editId } = useParams<{ companyId?: string }>();
   const formPage = createPage || editPage;
@@ -721,21 +786,24 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
         </div>
       ) : (
         <div className="overflow-hidden rounded-lg border">
-          <Table>
+          {/* Fixed layout, so a dragged width is the width; Actions takes the rest,
+              and the table scrolls sideways only once the columns are dragged
+              wider than the screen. */}
+          <Table className="table-fixed" style={{ minWidth: minTableWidth }}>
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
-                <TableHead className="border-r"><HeadLabel icon={Building2}>Client</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={Hash}>Company code</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={AtSign}>Contact</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={Mail}>Email</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={Phone}>Phone</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={UserRound}>Account manager</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={Users}>Functional consultant</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={Wrench}>Technical assistance</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={FileText}>Type</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={MessageSquare} className="justify-end">Tickets</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
-                <TableHead className="text-right text-xs font-semibold text-muted-foreground">Actions</TableHead>
+                {([
+                  ['client', Building2, 'Client', ''],
+                  ['type', FileText, 'Type', ''],
+                  ['tickets', MessageSquare, 'Tickets', 'justify-end'],
+                  ['status', CircleDot, 'Status', ''],
+                ] as const).map(([key, icon, label, align]) => (
+                  <TableHead key={key} className="relative overflow-hidden border-r" style={{ width: widthOf(key) }}>
+                    <HeadLabel icon={icon} className={`min-w-0 ${align}`}><span className="truncate">{label}</span></HeadLabel>
+                    <ResizeHandle onPointerDown={startResize(key)} onReset={() => resetWidth(key)} />
+                  </TableHead>
+                ))}
+                <TableHead className="text-right text-xs font-semibold text-muted-foreground" style={{ minWidth: ACTIONS_WIDTH }}>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -751,44 +819,21 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
                 >
                   {/* The wide text columns cap their own width and ellipsize, so a long
                       name or address can't push the table into a horizontal scroll. */}
-                  <TableCell className="border-r font-medium">
-                    <span className="flex items-center gap-2">
+                  <TableCell className="overflow-hidden border-r font-medium">
+                    <span className="flex min-w-0 items-center gap-2">
                       <CompanyLogo logoUrl={c.logoUrl} className="size-7 shrink-0" />
-                      <span className="block max-w-[13rem] truncate text-foreground" title={c.name}>{c.name}</span>
+                      <span className="block min-w-0 truncate text-foreground" title={c.name}>{c.name}</span>
                     </span>
                   </TableCell>
-                  <TableCell className="w-px border-r">
-                    {c.companyCode
-                      ? <code className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-xs">{c.companyCode}</code>
-                      : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="border-r">
-                    {c.contactPerson
-                      ? <span className="block max-w-[11rem] truncate" title={c.contactPerson}>{c.contactPerson}</span>
-                      : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="border-r">
-                    {c.contactEmail
-                      ? <span className="block max-w-[12rem] truncate" title={c.contactEmail}>{c.contactEmail}</span>
-                      : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="border-r">
-                    {c.contactNumber
-                      ? <span className="block max-w-[10rem] truncate" title={c.contactNumber}>{c.contactNumber}</span>
-                      : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="border-r"><NameList names={c.accountManagerName ? [c.accountManagerName] : []} width="max-w-[9rem]" /></TableCell>
-                  <TableCell className="border-r"><NameList names={c.functionalConsultants} /></TableCell>
-                  <TableCell className="border-r"><NameList names={c.technicalConsultants} /></TableCell>
-                  <TableCell className="w-px border-r">
+                  <TableCell className="overflow-hidden border-r">
                     {/* What the client bought and, for AMC, which coverage model it is on. */}
                     <span title={typePill(c).title}
-                      className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold ${typePill(c).cls}`}>
+                      className={`inline-block max-w-full truncate whitespace-nowrap align-middle rounded-full border px-2 py-0.5 text-xs font-semibold ${typePill(c).cls}`}>
                       {typePill(c).label}
                     </span>
                   </TableCell>
-                  <TableCell className="w-px border-r text-right tabular-nums text-muted-foreground">{c.ticketCount}</TableCell>
-                  <TableCell className="w-px border-r">
+                  <TableCell className="overflow-hidden border-r text-right tabular-nums text-muted-foreground">{c.ticketCount}</TableCell>
+                  <TableCell className="overflow-hidden border-r">
                     {/* The same bold uppercase pill the task grid uses, so a column
                         of statuses reads at a glance across both screens. */}
                     <span className={`rounded px-1.5 py-0.5 text-xs font-bold uppercase ${

@@ -49,6 +49,7 @@ export function routingIssueType(picked: string | null | undefined, orgDefault: 
 export const FREE_STATUS_LABELS = [
   'on hold',
   'awaiting vendor update',
+  'currently not feasible - awaiting from sap',
   'awaiting end-user response',
   'approval pending',
   'resolved',

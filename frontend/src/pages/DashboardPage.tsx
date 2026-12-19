@@ -101,6 +101,7 @@ const STATUS_TONE: Record<string, Tone> = {
   'in progress': TONES.blue,
   'on hold': TONES.amber,
   'awaiting vendor update': TONES.amber,
+  'currently not feasible - awaiting from sap': TONES.amber,
   'awaiting end-user response': TONES.amber,
   resolved: TONES.green,
   closed: TONES.green,

@@ -12,7 +12,7 @@ export const TICKET_IMPORT_COLUMNS: SheetColumn[] = [
   { header: 'Ticket No', aliases: ['Ticket number'], width: 16, note: 'Required. SSP\'s ticket number, kept as the ticket\'s number here. Numbers starting TCK- are kept for this system\'s own tickets.' },
   { header: 'Ticket Date', aliases: ['Ticket date'], width: 14, note: 'Required. The day it was raised (dd-mm-yyyy). Not in the future.' },
   { header: 'Committed Date', width: 16, note: 'Optional. Becomes the ticket\'s due date (end of that day).' },
-  { header: 'Ticket Status', aliases: ['Status'], width: 16, note: 'Required. A ticket status, e.g. Assigned, In Progress, On Hold (SSP\'s WIP, Hold and ReOpen are read too). Resolved and Closed can\'t be imported.' },
+  { header: 'Ticket Status', aliases: ['Status'], width: 16, note: 'Required. A ticket status, e.g. Assigned, In Progress, On Hold (SSP\'s WIP, Hold and ReOpen are read too). Resolved (SSP\'s Solution Provided) comes in resolved from the day of import; Closed, Rejected and Duplicate can\'t be imported.' },
   { header: 'Employee', aliases: ['Assigned agent'], width: 26, note: 'Optional. The assigned agent — an active staff member\'s full name, employee ID or username. One that matches nobody is left unassigned (noted).' },
   { header: 'Product', width: 18, note: 'Required. The product\'s name or code (case, spaces and punctuation ignored).' },
   { header: 'Module', width: 26, note: 'Optional. A module of that product. One that matches none is left blank (noted). SSP repeats a ticket once per module; a ticket here holds the first that matches.' },

@@ -260,7 +260,7 @@ export function getSlaMeta(t: Pick<TicketSummary, 'dueDate' | 'slaHours' | 'tick
   // status, not `closedDate` — a ticket moved back out of Closed needs its countdown back.
   if (isSettledStatus(t.ticketStatus)) return { label: '—', className: SLA_BADGE_CLASS.none, title: 'SLA clock stopped' };
   if (!t.dueDate) return { label: '—', className: SLA_BADGE_CLASS.none, title: 'No due date set' };
-  if (t.slaPausedAt) return { label: 'Paused', className: SLA_BADGE_CLASS.none, title: 'SLA paused — waiting on the client' };
+  if (t.slaPausedAt) return { label: 'Paused', className: SLA_BADGE_CLASS.none, title: 'SLA paused — waiting on the client or on SAP' };
 
   const diffMs = new Date(t.dueDate).getTime() - Date.now();
   const abs = Math.abs(diffMs);

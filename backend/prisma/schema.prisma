@@ -1040,6 +1040,9 @@ model Ticket {
   // which a priority change adds back when it re-derives dueDate.
   slaPausedAt           DateTime?
   slaPausedSeconds      Int       @default(0)
+  // What SAP owes while the ticket is "Currently Not Feasible - Awaiting from
+  // SAP" (client request): required on the move into it, shown on the ticket.
+  awaitingSapNote       String?
   // Estimated hours (client request): set once by an Admin, the ticket's agent or
   // its functional lead, never changed after — not on a reopen either. It is what
   // the client's support-hours pool is charged for the ticket (at `estimatedAt`),

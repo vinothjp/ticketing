@@ -82,6 +82,14 @@ const REOPENED_STATUS = 'Reopened';
 const AWAITING_CLIENT_STATUS = 'awaiting end-user response';
 /** Waiting on someone else: pauses escalation too. */
 const ON_HOLD_STATUS = 'on hold';
+/**
+ * Waiting on SAP (client request): like On Hold — not the agent's load, never
+ * escalated, nothing moves it on but the agent — and the SLA clock pauses, as
+ * for the client. The move into it needs a note of what SAP owes (`sapNote`).
+ */
+const AWAITING_SAP_STATUS = 'currently not feasible - awaiting from sap';
+/** The statuses that stop the SLA clock while a ticket stands in them. */
+const SLA_PAUSING_STATUSES = [AWAITING_CLIENT_STATUS, AWAITING_SAP_STATUS];
 /** Being worked on: tells the client so (template 7); where a client's response returns it. */
 const IN_PROGRESS_STATUS = 'in progress';
 
@@ -108,10 +116,18 @@ export type ImportedTicketFacts = {
   ticketNumber?: string;
   createdAt?: Date;
   ticketStatus?: string;
-  /** The status is "Awaiting End-user Response", which pauses the SLA clock. */
+  /** The status pauses the SLA clock (Awaiting End-user Response / Awaiting from SAP). */
   pausesSla?: boolean;
+  /** The note of what SAP owes, for a ticket imported as Awaiting from SAP. */
+  sapNote?: string;
   /** Tell nobody: no email and no bell (the import of an old backlog). */
   silent?: boolean;
+  /**
+   * SSP's "Solution Provided" (client request): the ticket comes in Resolved
+   * from the moment of import, with these resolution notes, so the client's
+   * acknowledge / reopen window — and the auto-close after it — starts then.
+   */
+  resolution?: string;
 };
 /** The coordinates a worklog's hours are charged against: the ticket's customer + product. */
 type WorklogTicket = { id: string; customerCompanyId: string | null; productId: string | null; chargeByEstimate: boolean };
@@ -398,8 +414,10 @@ export class TicketsService {
           // Seeded on creation so a brand-new ticket already reports how long it
           // has stood in its opening status, rather than nothing until someone
           // touches it.
-          statusChangedAt: imported?.createdAt ?? new Date(),
+          statusChangedAt: imported?.resolution ? new Date() : imported?.createdAt ?? new Date(),
           ...(imported?.createdAt && { createdAt: imported.createdAt }),
+          ...(imported?.resolution && { resolvedAt: new Date(), resolution: imported.resolution }),
+          ...(imported?.sapNote && { awaitingSapNote: imported.sapNote }),
           // An imported backlog already past its due date is marked escalated, so
           // the hourly sweep doesn't mail an escalation for every old ticket.
           ...(imported && dueAt && !needsApproval && dueAt < new Date() && { slaEscalatedFor: dueAt }),
@@ -469,6 +487,14 @@ export class TicketsService {
       summary: imported ? 'Ticket imported' : 'Ticket created',
       at: imported?.createdAt,
     });
+    if (imported?.resolution) {
+      await this.activity.log({
+        ticketId: ticket.id,
+        actorUserId: actorId,
+        type: 'RESOLVED',
+        summary: 'Imported as Resolved — the solution was provided in SSP',
+      });
+    }
     if (ticket.crNumber) {
       await this.activity.log({
         ticketId: ticket.id,
@@ -1570,8 +1596,11 @@ export class TicketsService {
         const status = statuses.find((o) => lower(o.label) === want || lower(o.value) === want);
         if (!status) throw new BadRequestException(`Ticket Status: "${t.status}" is not one of ${statuses.map((o) => o.label).join(', ')}`);
         // Finishing a ticket needs its tasks, time and resolution notes —
-        // none of which a sheet row carries — so it isn't done by import.
-        if (FINISHING_STATUS_LABELS.includes(lower(status.label))) {
+        // none of which a sheet row carries — so it isn't done by import. The
+        // one exception is Resolved (SSP's "Solution Provided", client request):
+        // it comes in resolved from now, with a note saying where the solution was.
+        const resolvedByImport = lower(status.label) === 'resolved';
+        if (FINISHING_STATUS_LABELS.includes(lower(status.label)) && !resolvedByImport) {
           throw new BadRequestException(`Ticket Status: ${status.label} tickets can't be imported`);
         }
 
@@ -1633,7 +1662,9 @@ export class TicketsService {
           ticketNumber: t.ticketNumber,
           createdAt: ticketDate,
           ticketStatus: status.value,
-          pausesSla: lower(status.label) === AWAITING_CLIENT_STATUS,
+          pausesSla: SLA_PAUSING_STATUSES.includes(lower(status.label)),
+          ...(lower(status.label) === AWAITING_SAP_STATUS && { sapNote: `Imported from SSP — ${t.status}` }),
+          ...(resolvedByImport && { resolution: 'Solution provided in SSP (the previous system) — imported as Resolved.' }),
         });
         result.created += 1;
         for (const n of notes) {
@@ -2189,6 +2220,9 @@ export class TicketsService {
       if (label === AWAITING_CLIENT_STATUS && ticket.customerCompanyId && !dto.requestedInformation?.trim()) {
         throw new BadRequestException('Say what information you need from the client — it is emailed to them');
       }
+      if (label === AWAITING_SAP_STATUS && !dto.sapNote?.trim()) {
+        throw new BadRequestException('Say what is pending with SAP — the SAP reference and what it owes');
+      }
       statusChangedAt = new Date();
       [fromLabel, toLabel] = await Promise.all([
         this.statusDisplay(clientId, ticket.ticketStatus),
@@ -2263,12 +2297,12 @@ export class TicketsService {
         );
       }
     }
-    // The SLA clock pauses while the ticket waits on the client and resumes —
-    // due date pushed back by the wait — when it moves on.
+    // The SLA clock pauses while the ticket waits on the client or on SAP and
+    // resumes — due date pushed back by the wait — when it moves on.
     let slaPause: Prisma.TicketUpdateInput = {};
-    if (movedTo === AWAITING_CLIENT_STATUS && !ticket.slaPausedAt && (slaDue ?? ticket.dueDate)) {
+    if (movedTo && SLA_PAUSING_STATUSES.includes(movedTo) && !ticket.slaPausedAt && (slaDue ?? ticket.dueDate)) {
       slaPause = { slaPausedAt: new Date() };
-    } else if (movedTo && movedTo !== AWAITING_CLIENT_STATUS && ticket.slaPausedAt) {
+    } else if (movedTo && !SLA_PAUSING_STATUSES.includes(movedTo) && ticket.slaPausedAt) {
       slaPause = this.slaResume({ ...ticket, dueDate: slaDue ?? ticket.dueDate });
     }
 
@@ -2276,6 +2310,7 @@ export class TicketsService {
       where: { id },
       data: {
         ticketStatus: dto.ticketStatus,
+        ...(movedTo === AWAITING_SAP_STATUS && { awaitingSapNote: dto.sapNote!.trim() }),
         priority: dto.priority,
         ticketCategory: dto.ticketCategory,
         subCategory: dto.subCategory,
@@ -2312,6 +2347,7 @@ export class TicketsService {
         type: 'STATUS_CHANGED',
         summary: `Status changed from ${fromLabel} to ${toLabel}`
           + (movedTo === 'rejected' ? ` — ${dto.rejectionReason!.trim()}` : '')
+          + (movedTo === AWAITING_SAP_STATUS ? ` — pending with SAP: ${dto.sapNote!.trim()}` : '')
           + (duplicateOf ? ` — duplicate of ${duplicateOf.ticketNumber}` : ''),
         meta: { from: ticket.ticketStatus, to: dto.ticketStatus },
       });
@@ -2561,7 +2597,7 @@ export class TicketsService {
         if (t.slaEscalatedFor && t.slaEscalatedFor.getTime() === due.getTime()) continue;
         if (t.reopenedAt && due <= t.reopenedAt) continue;
         const label = await this.statusLabel(clientId, t.ticketStatus);
-        if (label === AWAITING_CLIENT_STATUS || label === ON_HOLD_STATUS) continue;
+        if (label === AWAITING_CLIENT_STATUS || label === ON_HOLD_STATUS || label === AWAITING_SAP_STATUS) continue;
         if (t.priority) {
           const policy = await this.prisma.slaPolicy.findFirst({
             where: { clientId, priority: t.priority, isActive: true },

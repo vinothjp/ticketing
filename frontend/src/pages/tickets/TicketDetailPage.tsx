@@ -63,8 +63,10 @@ interface TicketDetail {
   notifyEmails: string[];
   dueDate?: string | null;
   expectedResolutionDate?: string | null;
-  /** Set while the SLA clock is paused (the ticket waits on the client). */
+  /** Set while the SLA clock is paused (the ticket waits on the client or on SAP). */
   slaPausedAt?: string | null;
+  /** What SAP owes, noted on the move to "Currently Not Feasible - Awaiting from SAP". */
+  awaitingSapNote?: string | null;
   slaHours?: number | null;
   firstResponseAt?: string | null;
   closedDate?: string | null;
@@ -334,6 +336,9 @@ export default function TicketDetailPage() {
   // Why a Resolved ticket is being taken back to work, or why it is rejected —
   // asked under the Status dropdown, sent with Save (client request).
   const [statusReason, setStatusReason] = useState('');
+  // What is pending with SAP, asked under Status on a move to "Currently Not
+  // Feasible - Awaiting from SAP" — sent with Save, required by the server.
+  const [sapNote, setSapNote] = useState('');
   // The original ticket picked when marking this one Duplicate (client request).
   const [duplicateOfId, setDuplicateOfId] = useState('');
   const pickingDuplicate = !!draft.ticketStatus
@@ -345,8 +350,10 @@ export default function TicketDetailPage() {
   });
   const isAwaitingClient = (v?: string) =>
     !!v && (statusOptions.find((o) => o.value === v)?.label ?? v).trim().toLowerCase() === 'awaiting end-user response';
+  const isAwaitingSap = (v?: string) =>
+    !!v && (statusOptions.find((o) => o.value === v)?.label ?? v).trim().toLowerCase() === 'currently not feasible - awaiting from sap';
   const [draftFor, setDraftFor] = useState(id);
-  if (draftFor !== id) { setDraftFor(id); setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); setStatusReason(''); setDuplicateOfId(''); }
+  if (draftFor !== id) { setDraftFor(id); setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); setStatusReason(''); setSapNote(''); setDuplicateOfId(''); }
   const invalidateWorklogs = useWorklogInvalidate(id ?? '');
   const savedValues = (t: TicketDetail): Required<TicketDraft> => ({
     ticketStatus: t.ticketStatus,
@@ -363,7 +370,7 @@ export default function TicketDetailPage() {
   const tabActive = useIsTabActive();
   useTabTitle(ticket?.ticketNumber);
   useUnsavedTab(dirty);
-  const discardAll = () => { setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); setStatusReason(''); setDuplicateOfId(''); };
+  const discardAll = () => { setDraft({}); setResolveDraft(EMPTY_RESOLVE); setInfoRequest(''); setStatusReason(''); setSapNote(''); setDuplicateOfId(''); };
   const setField = <K extends keyof TicketDraft>(k: K, v: TicketDraft[K]) =>
     setDraft((d) => {
       const next = { ...d, [k]: v };
@@ -415,6 +422,10 @@ export default function TicketDetailPage() {
       if (askingClient && !infoRequest.trim()) {
         throw new Error('Say what information you need from the client — it is emailed to them');
       }
+      const awaitingSap = has('ticketStatus') && isAwaitingSap(draft.ticketStatus);
+      if (awaitingSap && !sapNote.trim()) {
+        throw new Error('Say what is pending with SAP — the SAP reference and what it owes');
+      }
       // Resolved back to work is a reopen, and Rejected says why (client request).
       const toMeaning = has('ticketStatus') ? statusMeaningOf(draft.ticketStatus!) : null;
       const reopening = toMeaning !== null && statusMeaningOf(t.ticketStatus) === 'resolved' && !FINISHING_MEANINGS.includes(toMeaning);
@@ -440,6 +451,7 @@ export default function TicketDetailPage() {
       if (estimating) body.estimatedHours = Math.round(estimate * 100) / 100;
       if (has('ticketStatus')) body.ticketStatus = draft.ticketStatus;
       if (askingClient) body.requestedInformation = infoRequest.trim();
+      if (awaitingSap) body.sapNote = sapNote.trim();
       if (reopening) body.reopenReason = statusReason.trim();
       if (rejecting) body.rejectionReason = statusReason.trim();
       if (duplicating) body.duplicateOfId = duplicateOfId;
@@ -1508,6 +1520,25 @@ export default function TicketDetailPage() {
                         Emailed to the client and posted in the chat on Save. The SLA clock pauses until they respond.
                       </p>
                     </div>
+                  )}
+                  {/* Waiting on SAP says what SAP owes, under the dropdown; it goes
+                      out with Save, and the SLA clock pauses until the ticket moves on. */}
+                  {mayEditPanel && draft.ticketStatus !== undefined && draft.ticketStatus !== ticket.ticketStatus
+                    && isAwaitingSap(draft.ticketStatus) && (
+                    <div className="mt-2 space-y-1">
+                      <label htmlFor="sap-note" className="text-xs font-medium text-foreground">
+                        What is pending with SAP?<span className="text-destructive"> *</span>
+                      </label>
+                      <Textarea id="sap-note" rows={3} autoFocus className="prompt-glow"
+                        value={sapNote} onChange={(e) => setSapNote(e.target.value)}
+                        placeholder="e.g. SAP incident 123456/2026 — fix for the GST report awaited" />
+                      <p className="text-xs text-muted-foreground">The SLA clock pauses until the ticket moves on.</p>
+                    </div>
+                  )}
+                  {isAwaitingSap(ticket.ticketStatus) && ticket.awaitingSapNote && draft.ticketStatus === undefined && (
+                    <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">Pending with SAP:</span> {ticket.awaitingSapNote}
+                    </p>
                   )}
                   {mayChangeStatus && draft.ticketStatus !== undefined && draft.ticketStatus !== ticket.ticketStatus
                     && ((statusMeaning === 'resolved' && !FINISHING_MEANINGS.includes(statusMeaningOf(draft.ticketStatus)))

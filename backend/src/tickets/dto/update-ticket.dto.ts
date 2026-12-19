@@ -26,6 +26,12 @@ export class UpdateTicketDto {
    */
   @IsOptional() @IsString() @MaxLength(4000) requestedInformation?: string;
 
+  /**
+   * What is pending with SAP — an SAP incident number and what it owes —
+   * required on a move to "Currently Not Feasible - Awaiting from SAP".
+   */
+  @IsOptional() @IsString() @MaxLength(4000) sapNote?: string;
+
   /** Why staff are taking a Resolved ticket back to work — required then (a staff reopen). */
   @IsOptional() @IsString() @MaxLength(4000) reopenReason?: string;
 

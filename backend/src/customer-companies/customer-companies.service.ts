@@ -137,7 +137,12 @@ export class CustomerCompaniesService {
     const companies = await this.prisma.customerCompany.findMany({
       where: { clientId },
       orderBy: { name: 'asc' },
-      include: { _count: { select: { users: true, tickets: true } }, accountManager: MANAGER_SELECT },
+      include: {
+        _count: { select: { users: true, tickets: true } },
+        accountManager: MANAGER_SELECT,
+        // The list's Product filter (client request).
+        products: { select: { product: { select: { id: true, name: true } } } },
+      },
     });
     const people = await this.listConsultantNames(clientId);
     return companies.map((c) => ({
@@ -150,6 +155,8 @@ export class CustomerCompaniesService {
       contactNumber: c.contactNumber,
       region: c.region,
       accountManagerName: managerName(c.accountManager),
+      accountManagerId: c.accountManagerId,
+      products: c.products.map((p) => p.product).sort((a, b) => a.name.localeCompare(b.name)),
       functionalConsultants: people.functional.get(c.id) ?? [],
       technicalConsultants: people.technical.get(c.id) ?? [],
       logoUrl: c.logoUrl,

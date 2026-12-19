@@ -15,6 +15,7 @@ import CompanyLogo from '@/components/CompanyLogo';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '../context/AuthContext';
 import ImportExportBar from '@/components/ImportExportBar';
+import { Combobox } from '@/components/ui/combobox';
 import WelcomeEmailsButton from './clients/WelcomeEmailsButton';
 import type { ReactNode } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -56,6 +57,9 @@ interface Company {
   contactNumber?: string | null;
   region?: string | null;
   accountManagerName?: string | null;
+  accountManagerId?: string | null;
+  /** The client's products — the list's Product filter reads them. */
+  products?: { id: string; name: string }[];
   /** Primary Functional consultant of each of the client's products, distinct names. */
   functionalConsultants?: string[];
   /** Technical assistance lead of each product's ticked categories, distinct names. */
@@ -174,6 +178,11 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   const [admin, setAdmin] = useState<AdminInput>(emptyAdmin);
   const [q, setQ] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | ClientType>('all');
+  // The list's other filters (client request): account manager (Admins only),
+  // status and product. 'none' = clients with no account manager / no product.
+  const [managerFilter, setManagerFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'ACTIVE' | 'INACTIVE'>('all');
+  const [productFilter, setProductFilter] = useState('all');
   // A client-type change on Edit waits here for its confirmation: going to
   // Implementation clears every AMC term, so it is never applied on Save alone.
   const [confirmType, setConfirmType] = useState<ClientType | null>(null);
@@ -190,15 +199,36 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   });
   const invalidate = () => qc.invalidateQueries({ queryKey: ['customer-companies'] });
 
+  // Each filter offers only what the list holds, A–Z.
+  const managerOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const c of companies) if (c.accountManagerId) seen.set(c.accountManagerId, c.accountManagerName ?? '');
+    return [
+      { value: 'all', label: 'Account managers' },
+      { value: 'none', label: 'No account manager' },
+      ...[...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
+    ];
+  }, [companies]);
+  const productOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const c of companies) for (const p of c.products ?? []) seen.set(p.id, p.name);
+    return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [companies]);
+
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
+    const managerOn = isAdmin && managerFilter !== 'all';
     return companies.filter((c) =>
       (typeFilter === 'all' || (c.clientType ?? 'AMC') === typeFilter)
+      && (!managerOn || (managerFilter === 'none' ? !c.accountManagerId : c.accountManagerId === managerFilter))
+      && (statusFilter === 'all' || c.status === statusFilter)
+      && (productFilter === 'all'
+        || (productFilter === 'none' ? !(c.products ?? []).length : (c.products ?? []).some((p) => p.id === productFilter)))
       && (!term || c.name.toLowerCase().includes(term) || (c.code ?? '').toLowerCase().includes(term) || (c.companyCode ?? '').toLowerCase().includes(term)))
       // A–Z ignoring case (client request) — the server's order put every
       // capitalised name ahead of a lowercase one.
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
-  }, [companies, q, typeFilter]);
+  }, [companies, q, typeFilter, isAdmin, managerFilter, statusFilter, productFilter]);
 
   // Client-side paging (the whole list is one query). The page in play is clamped,
   // since narrowing the filters can leave it past the end, and every filter or
@@ -209,7 +239,7 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   const pageNow = Math.min(page, pageCount);
   const pageStart = (pageNow - 1) * pageSize;
   const paged = filtered.slice(pageStart, pageStart + pageSize);
-  useEffect(() => { setPage(1); }, [q, typeFilter, pageSize]);
+  useEffect(() => { setPage(1); }, [q, typeFilter, managerFilter, statusFilter, productFilter, pageSize]);
 
   // The edited client, read from the list query so the logo refreshes after upload.
   const editing = editPage ? companies.find((c) => c.id === editId) ?? null : null;
@@ -600,18 +630,50 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
       {/* Search and every action on one row, the shape both masters use. The
           import/export trio is Admin-only: the sheet carries contact detail, and
           posting one back adds and edits clients. */}
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <div className="relative w-full max-w-xs">
+      {/* Two rows (client request): search and the filters, then the actions. */}
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="relative w-full max-w-64">
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search clients…" className="pl-8" />
         </div>
         <Select value={typeFilter} onValueChange={(v) => { if (v) setTypeFilter(v as typeof typeFilter); }}>
-          <SelectTrigger className="w-40" aria-label="Filter by client type"><SelectValue placeholder="All types" /></SelectTrigger>
+          <SelectTrigger className="w-36" aria-label="Filter by client type"><SelectValue placeholder="Types" /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All types</SelectItem>
+            <SelectItem value="all">Types</SelectItem>
             {CLIENT_TYPE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
           </SelectContent>
         </Select>
+        {/* Account manager: Admins only (client request) — typeable, it is a list of people. */}
+        {isAdmin && (
+          <div className="w-48">
+            <Combobox
+              value={managerFilter}
+              options={managerOptions}
+              onChange={(v) => setManagerFilter(v || 'all')}
+              placeholder="Account managers"
+              emptyText="No account manager matches"
+              maxRows={8}
+            />
+          </div>
+        )}
+        <Select value={statusFilter} onValueChange={(v) => { if (v) setStatusFilter(v as typeof statusFilter); }}>
+          <SelectTrigger className="w-32" aria-label="Filter by status"><SelectValue placeholder="Statuses" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Statuses</SelectItem>
+            <SelectItem value="ACTIVE">Active</SelectItem>
+            <SelectItem value="INACTIVE">Inactive</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={productFilter} onValueChange={(v) => { if (v) setProductFilter(v); }}>
+          <SelectTrigger className="w-40" aria-label="Filter by product"><SelectValue placeholder="Products" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Products</SelectItem>
+            <SelectItem value="none">No product</SelectItem>
+            {productOptions.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="mb-5 flex flex-wrap items-center gap-2">
         {isAdmin && (
           <>
             <ImportExportBar

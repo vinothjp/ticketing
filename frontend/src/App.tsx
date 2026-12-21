@@ -49,6 +49,9 @@ import AssetFormPage from './pages/assets/AssetFormPage';
 import TimesheetPage from './pages/timesheet/TimesheetPage';
 import { ClientVisitsPage } from './pages/client-visits/ClientVisitsPage';
 import AttendancePage from './pages/attendance/AttendancePage';
+import LeavePage from './pages/leave/LeavePage';
+import LeaveFormPage from './pages/leave/LeaveFormPage';
+import LeaveDetailPage from './pages/leave/LeaveDetailPage';
 import BugListPage from './pages/bug-reports/BugListPage';
 import BugCreatePage from './pages/bug-reports/BugCreatePage';
 import BugDetailPage from './pages/bug-reports/BugDetailPage';
@@ -164,6 +167,9 @@ export default function App() {
                           <Route path="/communications/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><CommunicationViewPage /></RoleGate>} />
                           <Route path="/client-visits" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ClientVisitsPage /></RoleGate>} />
                           <Route path="/attendance" element={<RoleGate allow={isStaff} redirectTo="/tickets"><AttendancePage /></RoleGate>} />
+                          <Route path="/leave" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeavePage /></RoleGate>} />
+                          <Route path="/leave/new" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeaveFormPage /></RoleGate>} />
+                          <Route path="/leave/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeaveDetailPage /></RoleGate>} />
                           <Route path="/bug-reports" element={<RoleGate allow={isStaff} redirectTo="/tickets"><BugListPage /></RoleGate>} />
                           <Route path="/bug-reports/new" element={<RoleGate allow={isStaff} redirectTo="/tickets"><BugCreatePage /></RoleGate>} />
                           <Route path="/bug-reports/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><BugDetailPage /></RoleGate>} />

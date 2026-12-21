@@ -28,7 +28,7 @@ import {
   Inbox,
   Wallet,
   Clock3,
-  MapPinCheckInside,
+  MapPinCheckInside, CalendarClock,
   Bug,
   GitPullRequestArrow,
   Boxes,
@@ -132,6 +132,8 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/timesheet', label: 'Timesheet', icon: Clock3 },
       // Every internal staff member checks in and out here (client request); customers never get it.
       { to: '/attendance', label: 'Attendance / Field Visit', icon: MapPinCheckInside },
+      // Leave and permission requests, approved by the reporting manager (client request) — staff only.
+      { to: '/leave', label: 'Leave & Permission', icon: CalendarClock },
       { to: '/client-visits', label: 'Client Visits', icon: ClipboardList },
       // Announcements + the newsletter: every staff member reads them; only an Admin writes.
       // Customers never get it (their Workspace is narrowed to an allow-list below).

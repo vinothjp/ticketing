@@ -73,6 +73,8 @@ interface MyClientDetail {
   criticalTicketAlerts?: boolean;
   helpdeskEmail?: string | null;
   ticketMaxOpenPerAgent?: number | null;
+  permissionHoursPerMonth?: number | null;
+  leaveApprovalScope?: string;
   defaultIssueType?: string | null;
   techAssistanceEnabled?: boolean;
   welcomeEmailsOnImport?: boolean;
@@ -125,6 +127,12 @@ const orgSchema = z.object({
   ticketMaxOpenPerAgent: z
     .string()
     .refine((v) => v.trim() === '' || (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 1000), 'Enter 1 to 1000, or leave blank for no limit'),
+  // Leave & Permission: permission hours per employee a month (blank = no limit)
+  // and how far up the manager line an approval may be given.
+  permissionHoursPerMonth: z
+    .string()
+    .refine((v) => v.trim() === '' || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 744), 'Enter hours from 0 to 744, or leave blank for no limit'),
+  leaveApprovalScope: z.enum(['IMMEDIATE', 'ALL_LEVELS']),
   // The issue type a ticket with none is routed on.
   defaultIssueType: z.enum(['TECHNICAL', 'FUNCTIONAL', 'OTHERS']),
   // Technical Assistance Categories on or off.
@@ -187,7 +195,7 @@ export default function OrganizationPage() {
       ticketReopenWindowDays: '30', ticketAutoCloseDays: '3', ticketMaxReopens: '3',
       dateFormat: DEFAULT_DATE_FORMAT, timeFormat: DEFAULT_TIME_FORMAT, timeZone: DEFAULT_TIME_ZONE, currency: 'USD',
       criticalTicketEmail: '', criticalTicketAlerts: false, helpdeskEmail: '',
-      ticketMaxOpenPerAgent: '10', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false, welcomeEmailsOnImport: false,
+      ticketMaxOpenPerAgent: '10', permissionHoursPerMonth: '', leaveApprovalScope: 'IMMEDIATE', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false, welcomeEmailsOnImport: false,
       technicalLeadB1Id: '', technicalLeadS4PrivateId: '', technicalLeadS4PublicId: '', technicalLeadS4OnPremId: '',
       developerUserId: '',
     },
@@ -210,6 +218,8 @@ export default function OrganizationPage() {
       criticalTicketAlerts: !!client.criticalTicketAlerts,
       helpdeskEmail: client.helpdeskEmail ?? '',
       ticketMaxOpenPerAgent: client.ticketMaxOpenPerAgent == null ? '' : String(client.ticketMaxOpenPerAgent),
+      permissionHoursPerMonth: client.permissionHoursPerMonth == null ? '' : String(client.permissionHoursPerMonth),
+      leaveApprovalScope: client.leaveApprovalScope === 'ALL_LEVELS' ? 'ALL_LEVELS' : 'IMMEDIATE',
       defaultIssueType: (['TECHNICAL', 'FUNCTIONAL', 'OTHERS'] as const).find((t) => t === client.defaultIssueType) ?? 'TECHNICAL',
       techAssistanceEnabled: !!client.techAssistanceEnabled,
       welcomeEmailsOnImport: !!client.welcomeEmailsOnImport,
@@ -246,6 +256,8 @@ export default function OrganizationPage() {
         helpdeskEmail: values.helpdeskEmail?.trim() ?? '',
         // Blank = no limit.
         ticketMaxOpenPerAgent: values.ticketMaxOpenPerAgent.trim() === '' ? null : Number(values.ticketMaxOpenPerAgent),
+        // Blank = no monthly limit on permission hours.
+        permissionHoursPerMonth: values.permissionHoursPerMonth.trim() === '' ? null : Number(values.permissionHoursPerMonth),
         // Empty = no technical lead for that line.
         technicalLeadB1Id: values.technicalLeadB1Id || null,
         technicalLeadS4PrivateId: values.technicalLeadS4PrivateId || null,
@@ -587,6 +599,42 @@ export default function OrganizationPage() {
                   </FormItem>
                 )}
               />
+
+              {/* Leave & Permission (client request). */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField
+                  control={form.control}
+                  name="permissionHoursPerMonth"
+                  render={({ field }) => (
+                    <FormItem>
+                      <LabelWithHint hint="Permission hours one employee may take in a calendar month (approved and waiting requests both count). A permission request that would go past it is refused, and the form shows the hours left. Leave blank for no limit.">Permission hours allowed per month</LabelWithHint>
+                      <FormControl>
+                        <Input type="number" min={0} max={744} step={0.25} placeholder="No limit" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="leaveApprovalScope"
+                  render={({ field }) => (
+                    <FormItem>
+                      <LabelWithHint hint="Who may approve an employee's leave or permission. Immediate manager: only the manager set on the Employee Master. All levels: any manager above the employee. Managers always see everyone beneath them at every level, and Admins may approve any request.">Leave / permission approval by</LabelWithHint>
+                      <Select value={field.value} onValueChange={(v) => { if (v) field.onChange(v); }}>
+                        <FormControl>
+                          <SelectTrigger className="w-full"><SelectValue placeholder="Pick who approves" /></SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="IMMEDIATE">Immediate manager only</SelectItem>
+                          <SelectItem value="ALL_LEVELS">Immediate manager and managers above</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
 
               {/* Ticket auto-assignment, for clients that have it switched on. */}
               <div className="grid gap-4 sm:grid-cols-2">

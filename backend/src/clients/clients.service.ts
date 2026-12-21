@@ -168,6 +168,8 @@ export class ClientsService {
       criticalTicketAlerts?: boolean;
       helpdeskEmail?: string | null;
       ticketMaxOpenPerAgent?: number | null;
+      permissionHoursPerMonth?: number | null;
+      leaveApprovalScope?: string;
       defaultIssueType?: string;
       techAssistanceEnabled?: boolean;
       welcomeEmailsOnImport?: boolean;

@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsEmail, IsInt, Min, Max, IsBoolean, IsIn, IsTimeZone, ValidateIf } from 'class-validator';
+import { IsString, IsOptional, IsEmail, IsInt, IsNumber, Min, Max, IsBoolean, IsIn, IsTimeZone, ValidateIf } from 'class-validator';
 import { ISSUE_TYPES } from '../../tickets/auto-assign';
 
 export class UpdateMyClientDto {
@@ -73,6 +73,19 @@ export class UpdateMyClientDto {
   @IsOptional()
   @IsBoolean()
   criticalTicketAlerts?: boolean;
+
+  // Leave & Permission: permission hours one employee may take a month
+  // (null = no limit) and how far up the manager line an approval may be given.
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(744)
+  permissionHoursPerMonth?: number | null;
+
+  @IsOptional()
+  @IsIn(['IMMEDIATE', 'ALL_LEVELS'], { message: 'Approval scope must be Immediate manager or All levels' })
+  leaveApprovalScope?: string;
 
   // Ticket auto-assignment: open tickets an agent may hold before auto-routing
   // treats them as busy. null = no limit.

@@ -79,6 +79,13 @@ model Client {
   // How many days a resolved ticket waits for the client's acknowledgement
   // before it closes itself. Tenant-editable on the Organization screen.
   ticketAutoCloseDays Int @default(3)
+  // Leave & Permission (client request). Permission hours one employee may take
+  // in a calendar month (null = no limit) and how far up the Employee Master's
+  // manager line an approval may be given: IMMEDIATE (the direct manager only)
+  // or ALL_LEVELS (any manager above the employee).
+  permissionHoursPerMonth Float?
+  leaveApprovalScope      String @default("IMMEDIATE")
+  leaveSequence           Int    @default(0)
   // How many times one ticket may be reopened (direct reopens and approved
   // reopen requests alike, counted by `Ticket.reopenedCount`). Past it the
   // ticket screen sends the user to raise a new ticket. Tenant-editable on the
@@ -2728,4 +2735,37 @@ model SspTicket {
   @@index([clientId, ticketDate])
   @@index([clientId, customerCompanyId])
   @@index([clientId, employeeUserId])
+}
+
+// A leave or permission request (client request). `kind` LEAVE spans
+// fromDate..toDate (whole days, or one half day); PERMISSION is a few hours on
+// one day (`fromDate`, `startTime`..`endTime`, `minutes`). Past dates are
+// allowed so earlier records can be entered. `userId` and the decider ids are
+// plain ids — the employee's manager line is read from User.managerId.
+model LeaveRequest {
+  id            String   @id @default(uuid())
+  clientId      String
+  requestNumber String
+  userId        String
+  kind          String   // LEAVE | PERMISSION
+  leaveType     String?  // Casual | Sick | Earned | Loss of pay | Other
+  fromDate      String   // YYYY-MM-DD
+  toDate        String   // YYYY-MM-DD (= fromDate for a permission)
+  dayPart       String   @default("FULL") // FULL | FIRST_HALF | SECOND_HALF (leave of one day)
+  days          Float    @default(0)
+  startTime     String?  // HH:mm (permission)
+  endTime       String?
+  minutes       Int      @default(0)
+  reason        String
+  status        String   @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED
+  createdById   String
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([clientId, requestNumber])
+  @@index([clientId, userId, fromDate])
+  @@index([clientId, status])
 }

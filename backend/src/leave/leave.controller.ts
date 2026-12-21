@@ -70,6 +70,16 @@ export class LeaveController {
     return this.leave.decide(req.user, id, dto);
   }
 
+  @Post(':id/cancel-request')
+  requestCancel(@Request() req: AuthedRequest, @Param('id') id: string, @Body() dto: LeaveCancelDto) {
+    return this.leave.requestCancel(req.user, id, dto);
+  }
+
+  @Post(':id/cancel-decision')
+  decideCancel(@Request() req: AuthedRequest, @Param('id') id: string, @Body() dto: LeaveDecisionDto) {
+    return this.leave.decideCancel(req.user, id, dto);
+  }
+
   @Post(':id/cancel')
   cancel(@Request() req: AuthedRequest, @Param('id') id: string, @Body() dto: LeaveCancelDto) {
     return this.leave.cancel(req.user, id, dto);

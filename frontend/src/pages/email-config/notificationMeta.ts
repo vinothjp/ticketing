@@ -48,6 +48,15 @@ export const NOTIFICATION_EVENTS: { value: string; label: string }[] = [
   { value: 'BUG_CLOSED', label: 'Bug closed' },
   { value: 'BUG_REOPENED', label: 'Bug reopened' },
   { value: 'BUG_COMMENTED', label: 'Bug conversation message' },
+  // Leave & Permission (client request) — one event each for leave and permission
+  { value: 'LEAVE_REQUESTED', label: 'Leave / permission requested' },
+  { value: 'LEAVE_APPROVED', label: 'Leave / permission approved' },
+  { value: 'LEAVE_REJECTED', label: 'Leave / permission rejected' },
+  { value: 'LEAVE_CANCELLED', label: 'Leave / permission cancelled' },
+  { value: 'LEAVE_RECORDED', label: 'Leave / permission recorded as approved by an Admin' },
+  { value: 'LEAVE_CANCEL_REQUESTED', label: 'Leave / permission cancellation requested' },
+  { value: 'LEAVE_CANCEL_APPROVED', label: 'Leave / permission cancellation approved' },
+  { value: 'LEAVE_CANCEL_REJECTED', label: 'Leave / permission cancellation rejected' },
 ];
 
 export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
@@ -66,6 +75,8 @@ export const NOTIFICATION_RECIPIENTS: { value: string; label: string }[] = [
   { value: 'DEFECT_ASSIGNEE', label: 'Defect assignee (change request)' },
   { value: 'DEVELOPER', label: 'Developer (bug reports)' },
   { value: 'BUG_REPORTER', label: 'Bug reporter' },
+  { value: 'LEAVE_APPROVER', label: 'Leave approver' },
+  { value: 'LEAVE_EMPLOYEE', label: 'Employee (leave / permission)' },
 ];
 
 /** An address, not a user: it can be emailed but never belled. */
@@ -140,12 +151,20 @@ export const DEFAULT_RULES: NotificationRule[] = [
   row('BUG_REOPENED', ['DEVELOPER'], true, true),
   row('BUG_REOPENED', ['TENANT_ADMINS'], false, true),
   row('BUG_COMMENTED', ['DEVELOPER', 'BUG_REPORTER'], false, true),
+  row('LEAVE_REQUESTED', ['LEAVE_APPROVER'], true, true),
+  row('LEAVE_APPROVED', ['LEAVE_EMPLOYEE'], true, true),
+  row('LEAVE_REJECTED', ['LEAVE_EMPLOYEE'], false, true),
+  row('LEAVE_CANCELLED', ['LEAVE_APPROVER', 'LEAVE_EMPLOYEE'], false, true),
+  row('LEAVE_RECORDED', ['LEAVE_EMPLOYEE'], false, true),
+  row('LEAVE_CANCEL_REQUESTED', ['TENANT_ADMINS', 'LEAVE_APPROVER'], false, true),
+  row('LEAVE_CANCEL_APPROVED', ['LEAVE_EMPLOYEE'], false, true),
+  row('LEAVE_CANCEL_REJECTED', ['LEAVE_EMPLOYEE'], false, true),
 ];
 
 /** Which filter an event sits under on the screen. */
-export type EventDomain = 'TICKET' | 'CR' | 'BUG';
+export type EventDomain = 'TICKET' | 'CR' | 'BUG' | 'LEAVE';
 export const eventDomain = (event: string): EventDomain =>
-  (event.startsWith('CR_') ? 'CR' : event.startsWith('BUG_') ? 'BUG' : 'TICKET');
+  (event.startsWith('CR_') ? 'CR' : event.startsWith('BUG_') ? 'BUG' : event.startsWith('LEAVE_') ? 'LEAVE' : 'TICKET');
 
 export const recipientLabel = (v: string) => NOTIFICATION_RECIPIENTS.find((r) => r.value === v)?.label ?? v;
 

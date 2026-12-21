@@ -1,5 +1,6 @@
 /** Leave & Permission vocabularies — mirrors `backend/src/leave/leave-meta.ts`. */
-export const LEAVE_TYPES = ['Casual', 'Sick', 'Earned', 'Loss of pay', 'Other'] as const;
+/** Only the fallback: leave types are the tenant's `leaveType` option list (Option List screen). */
+export const LEAVE_TYPES = ['Casual', 'Sick', 'Earned', 'Loss of pay', 'Other'];
 export const DAY_PARTS: { value: string; label: string }[] = [
   { value: 'FULL', label: 'Full day' }, { value: 'FIRST_HALF', label: 'First half' }, { value: 'SECOND_HALF', label: 'Second half' },
 ];
@@ -22,6 +23,13 @@ export interface LeaveRow {
   reason: string; status: string; decisionNote: string | null; decidedAt: string | null; createdAt: string;
   userId: string; employeeName: string; employeeId: string | null; managerName: string;
   createdByName: string; decidedByName: string | null; canDecide: boolean; canCancel: boolean;
+  /** Who decides it — the manager line, else "An Admin". */
+  approverNote: string;
+  /** Cancelling an approved request: the employee asks, the approver decides. */
+  cancelRequestStatus: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+  cancelRequestNote: string | null; cancelRequestedAt: string | null;
+  cancelDecidedByName: string | null; cancelDecidedAt: string | null; cancelDecisionNote: string | null;
+  canRequestCancel: boolean; canDecideCancel: boolean;
 }
 
 export interface PermissionBalance {
@@ -29,7 +37,7 @@ export interface PermissionBalance {
 }
 
 export interface LeaveDetail extends LeaveRow {
-  approvalScope: string; approvers: string[]; approverNote: string; balance: PermissionBalance | null;
+  approvalScope: string; approvers: string[]; balance: PermissionBalance | null;
 }
 
 export interface LeaveSummary {

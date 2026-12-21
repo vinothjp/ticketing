@@ -2762,6 +2762,14 @@ model LeaveRequest {
   decidedById   String?
   decidedAt     DateTime?
   decisionNote  String?
+  // Cancelling an APPROVED request is asked for, not done (client request): the
+  // employee requests it, their reporting manager or an Admin decides.
+  cancelRequestStatus String    @default("NONE") // NONE | PENDING | APPROVED | REJECTED
+  cancelRequestNote   String?
+  cancelRequestedAt   DateTime?
+  cancelDecidedById   String?
+  cancelDecidedAt     DateTime?
+  cancelDecisionNote  String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 

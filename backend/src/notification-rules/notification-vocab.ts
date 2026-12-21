@@ -68,9 +68,25 @@ export const BUG_EVENTS = [
   'BUG_COMMENTED',    // a Conversation message on the bug
 ] as const;
 export type BugNotificationEvent = (typeof BUG_EVENTS)[number];
-export type AnyNotificationEvent = NotificationEvent | CrNotificationEvent | BugNotificationEvent;
 
-export const NOTIFICATION_EVENTS: readonly AnyNotificationEvent[] = [...TICKET_EVENTS, ...CR_EVENTS, ...BUG_EVENTS];
+/**
+ * Leave & Permission events (client request — one event each for leave and
+ * permission alike; `LeaveNotifyService` reads these rows). Added in rules version 8.
+ */
+export const LEAVE_EVENTS = [
+  'LEAVE_REQUESTED',  // an employee asked for leave or permission — to whoever may approve it
+  'LEAVE_APPROVED',   // the request was approved — to the employee
+  'LEAVE_REJECTED',   // the request was rejected — to the employee
+  'LEAVE_CANCELLED',  // the request was cancelled (by the employee, or an Admin)
+  'LEAVE_RECORDED',   // an Admin recorded one for the employee as already approved (v9)
+  'LEAVE_CANCEL_REQUESTED', // the employee asked to cancel an approved one (v10)
+  'LEAVE_CANCEL_APPROVED',  // that cancellation was approved — the request is cancelled (v10)
+  'LEAVE_CANCEL_REJECTED',  // that cancellation was rejected — the request stays approved (v10)
+] as const;
+export type LeaveNotificationEvent = (typeof LEAVE_EVENTS)[number];
+export type AnyNotificationEvent = NotificationEvent | CrNotificationEvent | BugNotificationEvent | LeaveNotificationEvent;
+
+export const NOTIFICATION_EVENTS: readonly AnyNotificationEvent[] = [...TICKET_EVENTS, ...CR_EVENTS, ...BUG_EVENTS, ...LEAVE_EVENTS];
 
 export const NOTIFICATION_RECIPIENTS = [
   'REQUESTOR',
@@ -96,6 +112,10 @@ export const NOTIFICATION_RECIPIENTS = [
   'DEVELOPER',
   // Whoever reported a bug. Bug events only.
   'BUG_REPORTER',
+  // Whoever may approve a leave / permission request (its manager line, else the Admins). Leave events only.
+  'LEAVE_APPROVER',
+  // The employee a leave / permission request is for. Leave events only.
+  'LEAVE_EMPLOYEE',
 ] as const;
 export type NotificationRecipient = (typeof NOTIFICATION_RECIPIENTS)[number];
 
@@ -184,6 +204,17 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
   row('BUG_REOPENED', ['DEVELOPER'], true, true),
   row('BUG_REOPENED', ['TENANT_ADMINS'], false, true),
   row('BUG_COMMENTED', ['DEVELOPER', 'BUG_REPORTER'], false, true),
+  // Leave & Permission (client request): the approver is emailed the request and
+  // the employee the approval; a rejection and a cancellation are bells only.
+  row('LEAVE_REQUESTED', ['LEAVE_APPROVER'], true, true),
+  row('LEAVE_APPROVED', ['LEAVE_EMPLOYEE'], true, true),
+  row('LEAVE_REJECTED', ['LEAVE_EMPLOYEE'], false, true),
+  row('LEAVE_CANCELLED', ['LEAVE_APPROVER', 'LEAVE_EMPLOYEE'], false, true),
+  row('LEAVE_RECORDED', ['LEAVE_EMPLOYEE'], false, true),
+  // A cancellation request: the reporting manager and the Admins are belled (client request).
+  row('LEAVE_CANCEL_REQUESTED', ['TENANT_ADMINS', 'LEAVE_APPROVER'], false, true),
+  row('LEAVE_CANCEL_APPROVED', ['LEAVE_EMPLOYEE'], false, true),
+  row('LEAVE_CANCEL_REJECTED', ['LEAVE_EMPLOYEE'], false, true),
 ];
 
 /**
@@ -192,13 +223,16 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
  * when its version is below the one the event arrived in — never again, so an
  * admin who deletes them afterwards is not overridden.
  */
-export const NOTIFICATION_RULES_VERSION = 7;
+export const NOTIFICATION_RULES_VERSION = 10;
 export const EVENTS_ADDED_IN: Record<number, AnyNotificationEvent[]> = {
   2: ['TASK_ASSIGNED', 'TECHNICAL_ASSISTANCE_REQUESTED'],
   3: [...CR_EVENTS],
   4: ['CR_CREATED', 'CR_UAT_STARTED', 'CR_UAT_CLOSED', 'CR_DEFECT_RAISED', 'CR_DEFECT_ASSIGNED', 'CR_REVIEW_SUBMITTED', 'CR_CLOSED'],
   5: ['CR_FSD_AGENT_ASSIGNED'],
   7: [...BUG_EVENTS],
+  8: ['LEAVE_REQUESTED', 'LEAVE_APPROVED', 'LEAVE_REJECTED', 'LEAVE_CANCELLED'],
+  9: ['LEAVE_RECORDED'],
+  10: ['LEAVE_CANCEL_REQUESTED', 'LEAVE_CANCEL_APPROVED', 'LEAVE_CANCEL_REJECTED'],
 };
 
 /**

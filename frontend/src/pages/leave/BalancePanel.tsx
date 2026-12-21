@@ -5,12 +5,13 @@ import { hoursText, type PermissionBalance } from './leaveMeta';
  * what waits, and what is left — the "how many hours are pending" answer the
  * form and the details both give.
  */
-export function BalancePanel({ balance, title }: { balance: PermissionBalance; title: string }) {
+export function BalancePanel({ balance, title, bare }: { balance: PermissionBalance; title: string; bare?: boolean }) {
   const unlimited = balance.limitHours == null;
   const used = balance.approvedHours + balance.pendingHours;
   const pct = unlimited ? 0 : Math.min(100, (used / (balance.limitHours || 1)) * 100);
   return (
-    <div className="rounded-md border bg-muted/30 p-3 text-sm">
+    // `bare`: no box of its own, for a page that already sits in one.
+    <div className={bare ? 'text-sm' : 'rounded-md border bg-muted/30 p-3 text-sm'}>
       <div className="mb-2 font-medium">{title}</div>
       {unlimited ? (
         <p className="text-muted-foreground">No monthly limit is set. Approved {hoursText(balance.approvedHours)} · waiting {hoursText(balance.pendingHours)}.</p>

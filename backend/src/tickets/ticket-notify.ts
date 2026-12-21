@@ -29,6 +29,9 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
   // Bug reports: the developer works it; the reporter reads the "requester" wording.
   DEVELOPER: 'agent',
   BUG_REPORTER: 'client',
+  // Leave: the approver acts on it; the employee reads the "your request" wording.
+  LEAVE_APPROVER: 'agent',
+  LEAVE_EMPLOYEE: 'client',
 };
 
 /**
@@ -37,7 +40,7 @@ export const AUDIENCE: Record<PersonRole, Audience> = {
  */
 const ROLE_PRIORITY: PersonRole[] = [
   'TASK_ASSIGNEE', 'TECHNICAL_LEAD', 'FUNCTIONAL_AGENT', 'FSD_AGENT', 'DEVELOPER', 'BUG_REPORTER',
-  'NEW_ASSIGNED_AGENT', 'PREVIOUS_AGENT', 'ASSIGNED_AGENT', 'REQUESTOR', 'CLIENT_ADMIN',
+  'LEAVE_APPROVER', 'LEAVE_EMPLOYEE', 'NEW_ASSIGNED_AGENT', 'PREVIOUS_AGENT', 'ASSIGNED_AGENT', 'REQUESTOR', 'CLIENT_ADMIN',
   'PROJECT_MANAGER', 'TENANT_ADMINS',
 ];
 /** Client sends go first, so the helpdesk copy rides on the client's email, as it always did. */

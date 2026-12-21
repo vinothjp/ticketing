@@ -35,6 +35,7 @@ export const MODULES = [
   { value: 'ORGANIZATION', label: 'Organization', source: 'PICKLIST' },
   { value: 'EMPLOYEE_MASTER', label: 'Employee Master', source: 'PICKLIST' },
   { value: 'ASSET_MASTER', label: 'Asset Master', source: 'PICKLIST' },
+  { value: 'LEAVE', label: 'Leave & Permission', source: 'PICKLIST' },
 ] as const;
 export type OptionModule = (typeof MODULES)[number]['value'];
 
@@ -191,6 +192,14 @@ export const DEFAULT_LISTS: DefaultList[] = [
       'Network Engineer', 'System Administrator', 'Team Lead', 'Support Lead',
       'Delivery Manager', 'Support Manager', 'Finance Executive', 'Platform Administrator',
     ],
+  },
+
+  // ---- Leave & Permission (PicklistOption, Leave & Permission module) ----
+  {
+    code: 'LEAVE_TYPE', name: 'Leave Type', source: 'PICKLIST', module: 'LEAVE', listKey: 'leaveType',
+    description: 'The leave type on a leave request (Leave & Permission), e.g. Casual. Permission requests take none.',
+    // Must match DEFAULT_LEAVE_TYPES (leave/leave-meta.ts) — requests made before this list existed store these.
+    defaultValues: ['Casual', 'Sick', 'Earned', 'Loss of pay', 'Other'],
   },
 
   // ---- Asset Master (PicklistOption, Asset Master module) ----

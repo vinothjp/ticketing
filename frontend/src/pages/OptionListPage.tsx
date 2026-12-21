@@ -67,6 +67,9 @@ const MODULES = [
   { value: 'KNOWLEDGE_BASE', label: 'Knowledge Base' },
   { value: 'PROJECTS', label: 'Projects' },
   { value: 'ORGANIZATION', label: 'Organization' },
+  { value: 'EMPLOYEE_MASTER', label: 'Employee Master' },
+  { value: 'ASSET_MASTER', label: 'Asset Master' },
+  { value: 'LEAVE', label: 'Leave & Permission' },
 ];
 
 const emptyList = {

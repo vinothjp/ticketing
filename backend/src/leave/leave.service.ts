@@ -2,13 +2,14 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { LeaveNotifyService } from './leave-notify.service';
 import {
   ImportResult, asDate, asEnum, asText, errorText, exportSheet, importTemplate, readSheet, rowReader,
 } from '../lib/spreadsheet';
 import { staffMatcher } from '../lib/staff-lookup';
 import { LEAVE_COLUMNS, type LeaveSheetRow } from './leave-sheet';
 import {
-  DAY_PARTS, DAY_PART_LABELS, DAY_RE, KIND_LABELS, LEAVE_KINDS, LEAVE_STATUSES, LEAVE_TYPES, STATUS_LABELS, TIME_RE,
+  DAY_PARTS, DAY_PART_LABELS, DAY_RE, DEFAULT_LEAVE_TYPES, KIND_LABELS, LEAVE_KINDS, LEAVE_STATUSES, STATUS_LABELS, TIME_RE,
 } from './leave-meta';
 import type { CreateLeaveDto, LeaveCancelDto, LeaveDecisionDto } from './dto/leave.dto';
 
@@ -26,7 +27,11 @@ const dayNumber = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / 86_40
 const validDay = (d: string) =>
   DAY_RE.test(d) && !isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
 
-type Person = { id: string; name: string | null; username: string; employeeId: string | null; managerId: string | null; isActive: boolean };
+type Person = {
+  id: string; name: string | null; username: string; employeeId: string | null; managerId: string | null; isActive: boolean;
+  /** An Admin's own request is decided by the Admins alone (client request). */
+  isAdmin: boolean; isManager: boolean;
+};
 type Shape = {
   kind: string; leaveType: string | null; fromDate: string; toDate: string; dayPart: string;
   days: number; startTime: string | null; endTime: string | null; minutes: number;
@@ -39,7 +44,11 @@ type Shape = {
  *   - a manager always SEES everyone beneath them, at every level;
  *   - who may APPROVE is the Organization screen's `leaveApprovalScope` —
  *     the direct manager only (IMMEDIATE) or any manager above (ALL_LEVELS);
- *   - an Admin may approve anyone's (nobody approves their own).
+ *   - a staff member's or a Manager's request goes up their manager line (and
+ *     any Admin may decide it too);
+ *   - an Admin's own request goes to the Admins alone — that Admin included,
+ *     no manager above them (client request);
+ *   - nobody but an Admin decides their own.
  * Permission hours a month are capped by `permissionHoursPerMonth`, checked when
  * a request is made and again when it is approved.
  */
@@ -47,14 +56,25 @@ type Shape = {
 export class LeaveService {
   private readonly logger = new Logger(LeaveService.name);
 
-  constructor(private prisma: PrismaService, private notifications: NotificationsService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+    private notify: LeaveNotifyService,
+  ) {}
 
   // ---- people & hierarchy -----------------------------------------------------------
 
   private async staff(clientId: string) {
-    const rows: Person[] = await this.prisma.user.findMany({
+    const users = await this.prisma.user.findMany({
       where: { clientId, customerCompanyId: null },
-      select: { id: true, name: true, username: true, employeeId: true, managerId: true, isActive: true },
+      select: {
+        id: true, name: true, username: true, employeeId: true, managerId: true, isActive: true,
+        userRoles: { select: { role: { select: { name: true } } } },
+      },
+    });
+    const rows: Person[] = users.map(({ userRoles, ...u }) => {
+      const roles = userRoles.map((r) => r.role.name);
+      return { ...u, isAdmin: roles.includes('Admin'), isManager: roles.includes('Manager') };
     });
     return new Map(rows.map((p) => [p.id, p]));
   }
@@ -101,8 +121,13 @@ export class LeaveService {
     };
   }
 
-  /** Who may approve `requesterId`'s requests (not counting Admins, who always may). */
+  /**
+   * Who may approve `requesterId`'s requests (not counting Admins, who always may).
+   * None for an Admin: their requests go to the Admins alone.
+   */
   private approverIds(staff: Map<string, Person>, requesterId: string, scope: string) {
+    const me = staff.get(requesterId);
+    if (me?.isAdmin) return [];
     const above = this.ancestors(staff, requesterId).filter((id) => staff.get(id)?.isActive);
     if (scope === 'ALL_LEVELS') return above;
     const direct = staff.get(requesterId)?.managerId;
@@ -110,8 +135,9 @@ export class LeaveService {
   }
 
   private canDecide(actor: LeaveActor, requesterId: string, staff: Map<string, Person>, scope: string) {
-    if (actor.id === requesterId) return false;
+    // An Admin decides anyone's, their own included (client request).
     if (isAdmin(actor)) return true;
+    if (actor.id === requesterId) return false;
     return this.approverIds(staff, requesterId, scope).includes(actor.id);
   }
 
@@ -165,6 +191,25 @@ export class LeaveService {
 
   // ---- validation -------------------------------------------------------------------
 
+  /** The tenant's leave types (the `leaveType` option list), else the seeded defaults. */
+  private async leaveTypes(clientId: string) {
+    const rows = await this.prisma.picklistOption.findMany({
+      where: { clientId, listKey: 'leaveType', isActive: true }, orderBy: { sortOrder: 'asc' }, select: { value: true },
+    });
+    return rows.length ? rows.map((r) => r.value) : DEFAULT_LEAVE_TYPES;
+  }
+
+  /** A leave's type as the list spells it (case ignored); blank takes the list's first. Refused when not on the list. */
+  private async resolveLeaveType(clientId: string, kind: string, typed?: string | null) {
+    if (kind !== 'LEAVE') return undefined;
+    const types = await this.leaveTypes(clientId);
+    const t = typed?.trim();
+    if (!t) return types[0];
+    const hit = types.find((x) => x.toLowerCase() === t.toLowerCase());
+    if (!hit) throw new BadRequestException(`Leave type "${t}" is not one of ${types.join(', ')}`);
+    return hit;
+  }
+
   private shape(dto: {
     kind: string; fromDate: string; toDate?: string; dayPart?: string; startTime?: string; endTime?: string; leaveType?: string;
   }): Shape {
@@ -177,7 +222,7 @@ export class LeaveService {
       if (dayPart !== 'FULL' && toDate !== dto.fromDate) throw new BadRequestException('A half day is for a single date');
       const days = dayPart === 'FULL' ? dayNumber(toDate) - dayNumber(dto.fromDate) + 1 : 0.5;
       if (days > 366) throw new BadRequestException('A leave cannot run longer than a year');
-      return { kind: 'LEAVE', leaveType: dto.leaveType || 'Casual', fromDate: dto.fromDate, toDate, dayPart, days, startTime: null, endTime: null, minutes: 0 };
+      return { kind: 'LEAVE', leaveType: dto.leaveType || null, fromDate: dto.fromDate, toDate, dayPart, days, startTime: null, endTime: null, minutes: 0 };
     }
     if (!dto.startTime || !dto.endTime) throw new BadRequestException('A permission needs a start and an end time');
     if (!TIME_RE.test(dto.startTime) || !TIME_RE.test(dto.endTime)) throw new BadRequestException('Times must be HH:mm');
@@ -258,7 +303,7 @@ export class LeaveService {
     if (!person) throw new BadRequestException('Employee not found');
     if (!person.isActive && !dto.recordApproved) throw new BadRequestException('That employee is inactive');
 
-    const s = this.shape(dto);
+    const s = this.shape({ ...dto, leaveType: await this.resolveLeaveType(actor.clientId, dto.kind, dto.leaveType) });
     await this.assertNoOverlap(actor.clientId, userId, s);
     // A request counts approved AND waiting hours; an already-approved record counts approved ones only
     // (what waits is still to be decided against it).
@@ -269,27 +314,31 @@ export class LeaveService {
       status: dto.recordApproved ? 'APPROVED' : 'PENDING', decidedById: dto.recordApproved ? actor.id : null,
     });
     if (!dto.recordApproved) await this.announce(actor, row, person, staff);
-    else if (userId !== actor.id) {
-      await this.tell(actor.clientId, userId, 'LEAVE_RECORDED', `${KIND_LABELS[row.kind]} ${row.requestNumber} was recorded for you as approved`, row);
+    else {
+      // The Email Configuration's LEAVE_RECORDED event (by default a bell to the employee; never to the Admin who recorded it).
+      this.notify.fire(actor.clientId, 'LEAVE_RECORDED', row.id, {
+        actorId: actor.id, actorName: this.nameOf(staff.get(actor.id)), approverIds: [],
+        bellTitle: `${KIND_LABELS[row.kind]} ${row.requestNumber} was recorded for you as approved`,
+        othersTitle: `${this.nameOf(staff.get(actor.id))} recorded ${KIND_LABELS[row.kind].toLowerCase()} ${row.requestNumber} for ${this.nameOf(person)} as approved`,
+      });
     }
     return this.one(actor, row.id);
   }
 
-  /** A bell to whoever may approve — or the Admins when nobody above the employee can. */
-  private async announce(actor: LeaveActor, row: { id: string; kind: string; requestNumber: string; fromDate: string }, person: Person, staff: Map<string, Person>) {
-    const { scope } = await this.settings(actor.clientId);
-    let to = this.approverIds(staff, person.id, scope);
-    if (!to.length) to = await this.admins(actor.clientId);
-    await this.notifications.notifyMany(to.filter((id) => id !== actor.id), {
-      clientId: actor.clientId, type: 'LEAVE_REQUESTED',
-      title: `${this.nameOf(person)} requested ${row.kind === 'LEAVE' ? 'leave' : 'permission'} (${row.fromDate})`,
-      body: row.requestNumber, link: `/leave/${row.id}`,
-    }).catch((e) => this.logger.warn(`Leave request bell failed: ${e}`));
+  /** Whoever may approve: the manager line, else the Admins (always, for a Manager's or an Admin's own). */
+  private async deciders(clientId: string, staff: Map<string, Person>, userId: string) {
+    const { scope } = await this.settings(clientId);
+    const to = this.approverIds(staff, userId, scope);
+    return to.length ? to : this.admins(clientId);
   }
 
-  private async tell(clientId: string, userId: string, type: string, title: string, row: { id: string; requestNumber: string }, body?: string | null) {
-    await this.notifications.notify({ clientId, userId, type, title, body: body ?? row.requestNumber, link: `/leave/${row.id}` })
-      .catch((e) => this.logger.warn(`Leave bell failed: ${e}`));
+  /** The Email Configuration's LEAVE_REQUESTED event — to whoever may approve it. */
+  private async announce(actor: LeaveActor, row: { id: string; kind: string; requestNumber: string; fromDate: string }, person: Person, staff: Map<string, Person>) {
+    this.notify.fire(actor.clientId, 'LEAVE_REQUESTED', row.id, {
+      actorId: actor.id, actorName: this.nameOf(staff.get(actor.id)),
+      approverIds: await this.deciders(actor.clientId, staff, person.id),
+      bellTitle: `${this.nameOf(person)} requested ${row.kind === 'LEAVE' ? 'leave' : 'permission'} (${row.fromDate})`,
+    });
   }
 
   // ---- decide / cancel --------------------------------------------------------------
@@ -300,15 +349,7 @@ export class LeaveService {
     if (row.status !== 'PENDING') throw new BadRequestException('This request has already been decided');
     const staff = await this.staff(actor.clientId);
     const { scope } = await this.settings(actor.clientId);
-    if (!this.canDecide(actor, row.userId, staff, scope)) {
-      throw new ForbiddenException(
-        actor.id === row.userId
-          ? 'You cannot decide your own request'
-          : scope === 'IMMEDIATE'
-            ? "Only the employee's direct manager (or an Admin) can decide this"
-            : 'Only a manager above the employee (or an Admin) can decide this',
-      );
-    }
+    if (!this.canDecide(actor, row.userId, staff, scope)) throw this.decideRefusal(actor, row.userId, staff, scope);
     const note = dto.note?.trim() || null;
     if (!dto.approve && !note) throw new BadRequestException('Give a reason for rejecting');
     // The monthly cap is checked again: approvals made since may have used the month up.
@@ -317,10 +358,89 @@ export class LeaveService {
       where: { id },
       data: { status: dto.approve ? 'APPROVED' : 'REJECTED', decidedById: actor.id, decidedAt: new Date(), decisionNote: note },
     });
-    await this.tell(
-      actor.clientId, row.userId, 'LEAVE_DECIDED',
-      `Your ${row.kind === 'LEAVE' ? 'leave' : 'permission'} ${row.requestNumber} was ${dto.approve ? 'approved' : 'rejected'}`, row, note,
+    this.notify.fire(actor.clientId, dto.approve ? 'LEAVE_APPROVED' : 'LEAVE_REJECTED', row.id, {
+      actorId: actor.id, actorName: this.nameOf(staff.get(actor.id)),
+      approverIds: await this.deciders(actor.clientId, staff, row.userId),
+      bellTitle: `Your ${row.kind === 'LEAVE' ? 'leave' : 'permission'} ${row.requestNumber} was ${dto.approve ? 'approved' : 'rejected'}`,
+      othersTitle: `${this.nameOf(staff.get(row.userId))}'s ${row.kind === 'LEAVE' ? 'leave' : 'permission'} ${row.requestNumber} was ${dto.approve ? 'approved' : 'rejected'} by ${this.nameOf(staff.get(actor.id))}`,
+      note,
+    });
+    return this.one(actor, id);
+  }
+
+  private decideRefusal(actor: LeaveActor, userId: string, staff: Map<string, Person>, scope: string) {
+    return new ForbiddenException(
+      actor.id === userId
+        ? 'You cannot decide your own request'
+        : staff.get(userId)?.isAdmin
+          ? "Only an Admin can decide an Admin's request"
+          : scope === 'IMMEDIATE'
+            ? "Only the employee's reporting manager (or an Admin) can decide this"
+            : 'Only a manager above the employee (or an Admin) can decide this',
     );
+  }
+
+  /**
+   * The employee asks to cancel their own APPROVED leave / permission (client
+   * request) — it stays approved until their reporting manager or an Admin decides.
+   */
+  async requestCancel(actor: LeaveActor, id: string, dto: LeaveCancelDto) {
+    const row = await this.prisma.leaveRequest.findFirst({ where: { id, clientId: actor.clientId } });
+    if (!row) throw new NotFoundException('Request not found');
+    if (row.userId !== actor.id) throw new ForbiddenException('Only the employee can ask to cancel their own request');
+    if (row.status !== 'APPROVED') throw new BadRequestException('Only an approved request needs a cancellation request');
+    if (row.cancelRequestStatus === 'PENDING') throw new BadRequestException('A cancellation is already waiting for approval');
+    const note = dto.note?.trim() || null;
+    await this.prisma.leaveRequest.update({
+      where: { id },
+      data: {
+        cancelRequestStatus: 'PENDING', cancelRequestNote: note, cancelRequestedAt: new Date(),
+        cancelDecidedById: null, cancelDecidedAt: null, cancelDecisionNote: null,
+      },
+    });
+    const staff = await this.staff(actor.clientId);
+    const what = row.kind === 'LEAVE' ? 'leave' : 'permission';
+    // The Email Configuration's LEAVE_CANCEL_REQUESTED: by default a bell to the reporting manager and the Admins.
+    this.notify.fire(actor.clientId, 'LEAVE_CANCEL_REQUESTED', row.id, {
+      actorId: actor.id, actorName: this.nameOf(staff.get(actor.id)),
+      approverIds: await this.deciders(actor.clientId, staff, row.userId),
+      bellTitle: `${this.nameOf(staff.get(row.userId))} asked to cancel ${what} ${row.requestNumber}`,
+      note,
+    });
+    return this.one(actor, id);
+  }
+
+  /** The reporting manager (per the approval setting) or an Admin approves or rejects a cancellation request. */
+  async decideCancel(actor: LeaveActor, id: string, dto: LeaveDecisionDto) {
+    const row = await this.prisma.leaveRequest.findFirst({ where: { id, clientId: actor.clientId } });
+    if (!row) throw new NotFoundException('Request not found');
+    if (row.status !== 'APPROVED' || row.cancelRequestStatus !== 'PENDING') {
+      throw new BadRequestException('There is no cancellation waiting on this request');
+    }
+    const staff = await this.staff(actor.clientId);
+    const { scope } = await this.settings(actor.clientId);
+    if (!this.canDecide(actor, row.userId, staff, scope)) throw this.decideRefusal(actor, row.userId, staff, scope);
+    const note = dto.note?.trim() || null;
+    if (!dto.approve && !note) throw new BadRequestException('Give a reason for rejecting the cancellation');
+    const now = new Date();
+    await this.prisma.leaveRequest.update({
+      where: { id },
+      data: {
+        cancelRequestStatus: dto.approve ? 'APPROVED' : 'REJECTED', cancelDecidedById: actor.id, cancelDecidedAt: now, cancelDecisionNote: note,
+        // Approved: the request is cancelled — it stops counting towards the month's permission hours.
+        ...(dto.approve ? { status: 'CANCELLED' } : {}),
+      },
+    });
+    const what = row.kind === 'LEAVE' ? 'leave' : 'permission';
+    this.notify.fire(actor.clientId, dto.approve ? 'LEAVE_CANCEL_APPROVED' : 'LEAVE_CANCEL_REJECTED', row.id, {
+      actorId: actor.id, actorName: this.nameOf(staff.get(actor.id)),
+      approverIds: await this.deciders(actor.clientId, staff, row.userId),
+      bellTitle: dto.approve
+        ? `Your ${what} ${row.requestNumber} was cancelled as you asked`
+        : `Your request to cancel ${what} ${row.requestNumber} was rejected`,
+      othersTitle: `${this.nameOf(staff.get(actor.id))} ${dto.approve ? 'approved' : 'rejected'} the cancellation of ${this.nameOf(staff.get(row.userId))}'s ${what} ${row.requestNumber}`,
+      note,
+    });
     return this.one(actor, id);
   }
 
@@ -329,15 +449,30 @@ export class LeaveService {
     if (!row) throw new NotFoundException('Request not found');
     const own = row.userId === actor.id;
     if (!(isAdmin(actor) || (own && row.status === 'PENDING'))) {
-      throw new ForbiddenException(own ? 'Only a pending request can be cancelled — ask an Admin' : 'You cannot cancel this request');
+      throw new ForbiddenException(own ? 'An approved request is cancelled by asking for it — use Request cancellation' : 'You cannot cancel this request');
     }
     if (!OPEN.includes(row.status)) throw new BadRequestException('This request is already closed');
     await this.prisma.leaveRequest.update({
-      where: { id }, data: { status: 'CANCELLED', decidedById: actor.id, decidedAt: new Date(), decisionNote: dto.note?.trim() || null },
+      where: { id },
+      data: {
+        status: 'CANCELLED', decidedById: actor.id, decidedAt: new Date(), decisionNote: dto.note?.trim() || null,
+        // An Admin cancelling it outright also settles a cancellation the employee had asked for.
+        ...(row.cancelRequestStatus === 'PENDING' ? { cancelRequestStatus: 'APPROVED', cancelDecidedById: actor.id, cancelDecidedAt: new Date() } : {}),
+      },
     });
-    if (!own) {
-      await this.tell(actor.clientId, row.userId, 'LEAVE_CANCELLED', `Your ${row.kind === 'LEAVE' ? 'leave' : 'permission'} ${row.requestNumber} was cancelled`, row, dto.note);
-    }
+    // The Email Configuration's LEAVE_CANCELLED event: by default a bell to the
+    // approver (the employee withdrew it) and to the employee (an Admin cancelled it).
+    const staff = await this.staff(actor.clientId);
+    const what = row.kind === 'LEAVE' ? 'leave' : 'permission';
+    this.notify.fire(actor.clientId, 'LEAVE_CANCELLED', row.id, {
+      actorId: actor.id, actorName: this.nameOf(staff.get(actor.id)),
+      approverIds: await this.deciders(actor.clientId, staff, row.userId),
+      bellTitle: own
+        ? `${this.nameOf(staff.get(row.userId))} cancelled ${what} ${row.requestNumber}`
+        : `Your ${what} ${row.requestNumber} was cancelled`,
+      othersTitle: own ? undefined : `${this.nameOf(staff.get(actor.id))} cancelled ${this.nameOf(staff.get(row.userId))}'s ${what} ${row.requestNumber}`,
+      note: dto.note?.trim() || null,
+    });
     return this.one(actor, id);
   }
 
@@ -354,8 +489,20 @@ export class LeaveService {
       managerName: this.nameOf(emp?.managerId ? staff.get(emp.managerId) : null),
       createdByName: this.nameOf(staff.get(r.createdById)),
       decidedByName: r.decidedById ? this.nameOf(staff.get(r.decidedById)) : null,
+      // Who decides it: the manager line, else (and always for a Manager's or an Admin's own) an Admin.
+      approverNote: this.approverIds(staff, r.userId, scope).map((i) => this.nameOf(staff.get(i))).join(', ') || 'An Admin',
       canDecide: r.status === 'PENDING' && this.canDecide(actor, r.userId, staff, scope),
-      canCancel: isAdmin(actor) ? OPEN.includes(r.status) : r.userId === actor.id && r.status === 'PENDING',
+      // While the employee's cancellation request waits, an Admin answers it (Approve / Reject cancellation)
+      // rather than also being offered a plain Cancel beside it.
+      canCancel: isAdmin(actor)
+        ? OPEN.includes(r.status) && r.cancelRequestStatus !== 'PENDING'
+        : r.userId === actor.id && r.status === 'PENDING',
+      // Cancelling an approved request (client request): the employee asks; the approver decides.
+      cancelRequestStatus: r.cancelRequestStatus, cancelRequestNote: r.cancelRequestNote, cancelRequestedAt: r.cancelRequestedAt,
+      cancelDecidedByName: r.cancelDecidedById ? this.nameOf(staff.get(r.cancelDecidedById)) : null,
+      cancelDecidedAt: r.cancelDecidedAt, cancelDecisionNote: r.cancelDecisionNote,
+      canRequestCancel: r.userId === actor.id && !isAdmin(actor) && r.status === 'APPROVED' && r.cancelRequestStatus !== 'PENDING',
+      canDecideCancel: r.status === 'APPROVED' && r.cancelRequestStatus === 'PENDING' && this.canDecide(actor, r.userId, staff, scope),
     };
   }
 
@@ -382,7 +529,8 @@ export class LeaveService {
     const and: Prisma.LeaveRequestWhereInput[] = [{ clientId: actor.clientId }];
     if (f.scope === 'approvals') {
       const ids = [...staff.keys()].filter((id) => this.canDecide(actor, id, staff, scope));
-      and.push({ userId: { in: ids }, status: 'PENDING' });
+      // New requests, and approved ones whose cancellation is waiting.
+      and.push({ userId: { in: ids }, OR: [{ status: 'PENDING' }, { status: 'APPROVED', cancelRequestStatus: 'PENDING' }] });
     } else if (f.scope === 'team') {
       if (!isAdmin(actor)) {
         const team = [...this.descendants(staff, actor.id)];
@@ -397,7 +545,7 @@ export class LeaveService {
     if (f.userId) and.push({ userId: f.userId });
     if (f.status && (LEAVE_STATUSES as readonly string[]).includes(f.status)) and.push({ status: f.status });
     if (f.kind && (LEAVE_KINDS as readonly string[]).includes(f.kind)) and.push({ kind: f.kind });
-    if (f.leaveType && (LEAVE_TYPES as readonly string[]).includes(f.leaveType)) and.push({ leaveType: f.leaveType });
+    if (f.leaveType?.trim()) and.push({ leaveType: f.leaveType.trim() });
     // The date range matches any request that touches it.
     if (f.from && DAY_RE.test(f.from)) and.push({ toDate: { gte: f.from } });
     if (f.to && DAY_RE.test(f.to)) and.push({ fromDate: { lte: f.to } });
@@ -438,7 +586,9 @@ export class LeaveService {
     const { scope, limitMinutes } = await this.settings(actor.clientId);
     const ids = [...staff.keys()].filter((id) => this.canDecide(actor, id, staff, scope));
     const awaitingMe = ids.length
-      ? await this.prisma.leaveRequest.count({ where: { clientId: actor.clientId, userId: { in: ids }, status: 'PENDING' } })
+      ? await this.prisma.leaveRequest.count({
+          where: { clientId: actor.clientId, userId: { in: ids }, OR: [{ status: 'PENDING' }, { status: 'APPROVED', cancelRequestStatus: 'PENDING' }] },
+        })
       : 0;
     return {
       awaitingMe,
@@ -466,7 +616,8 @@ export class LeaveService {
     const staff = await this.staff(actor.clientId);
     const { scope, org } = await this.settings(actor.clientId);
     const rows = await this.prisma.leaveRequest.findMany({
-      where: this.where(actor, f, staff, scope), orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }], take: 5000,
+      // Every filtered row — no cap, so the file always matches the screen's filter.
+      where: this.where(actor, f, staff, scope), orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }],
     });
     const data: LeaveSheetRow[] = rows.map((r) => ({
       ...r,
@@ -491,6 +642,7 @@ export class LeaveService {
     const records = readSheet(file);
     const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
     const match = await staffMatcher(this.prisma, actor.clientId);
+    const staff = await this.staff(actor.clientId);
     const col = (h: string) => LEAVE_COLUMNS.find((c) => c.header === h)!;
     const [EMP, TYPE, LTYPE, FROM, TO, PART, START, END, REASON, STATUS, NOTE] = [
       'Employee ID', 'Type', 'Leave type', 'From date', 'To date', 'Day part', 'Start time', 'End time', 'Reason', 'Status', 'Decision note',
@@ -504,7 +656,11 @@ export class LeaveService {
         const who = asText(read(EMP));
         if (!who) throw new BadRequestException('Employee ID is required');
         const found = match(who);
-        if (!found.id) throw new BadRequestException(`Employee "${who}": ${found.problem}`);
+        if (!found.id) {
+          throw new BadRequestException(
+            found.problem === 'that user is inactive' ? `Employee "${who}" is inactive` : `Employee "${who}": ${found.problem}`,
+          );
+        }
         const kind = asEnum(read(TYPE), LEAVE_KINDS, KIND_LABELS, 'Type');
         if (!kind) throw new BadRequestException('Type is required (Leave or Permission)');
         const fromDate = asDate(read(FROM), 'From date');
@@ -512,9 +668,7 @@ export class LeaveService {
         const reason = asText(read(REASON));
         if (!reason) throw new BadRequestException('Reason is required');
 
-        const typed = asText(read(LTYPE));
-        const leaveType = typed ? LEAVE_TYPES.find((t) => t.toLowerCase() === typed.toLowerCase()) : undefined;
-        if (typed && !leaveType) throw new BadRequestException(`Leave type "${typed}" is not one of ${LEAVE_TYPES.join(', ')}`);
+        const leaveType = await this.resolveLeaveType(actor.clientId, kind, asText(read(LTYPE)));
 
         const s = this.shape({
           kind, fromDate, leaveType,
@@ -525,18 +679,22 @@ export class LeaveService {
         });
         const status = asEnum(read(STATUS), ['PENDING', 'APPROVED', 'REJECTED'], STATUS_LABELS, 'Status') ?? 'APPROVED';
         if (status !== 'REJECTED') await this.assertNoOverlap(actor.clientId, found.id, s);
-        // A history load is not blocked by the monthly cap, but says when it is over it.
-        if (status === 'APPROVED') {
+        // A history load is not blocked by the monthly cap, but says when it is over it. A pending
+        // row counts waiting hours too, as the form does; its approval checks the cap again.
+        if (status !== 'REJECTED') {
           try {
-            await this.assertWithinQuota(actor.clientId, found.id, s, false);
+            await this.assertWithinQuota(actor.clientId, found.id, s, status === 'PENDING');
           } catch (e) {
             (result.notes ??= []).push({ row: line, message: `Saved, but over the monthly permission limit — ${errorText(e)}` });
           }
         }
-        await this.insert(actor.clientId, s, {
+        const created = await this.insert(actor.clientId, s, {
           userId: found.id, createdById: actor.id, reason, status,
           decidedById: status === 'PENDING' ? null : actor.id, decisionNote: asText(read(NOTE)) || null,
         });
+        // A pending row is a live request: it lands in its approver's Awaiting my approval, and they are told.
+        const person = staff.get(found.id);
+        if (status === 'PENDING' && person) await this.announce(actor, created, person, staff);
         result.created++;
       } catch (e) {
         result.errors.push({ row: line, message: errorText(e) });

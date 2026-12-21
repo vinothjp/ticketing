@@ -2,10 +2,11 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
-import { BUG_EVENTS, CR_EVENTS, NOTIFICATION_EVENTS, TICKET_EVENTS } from '../notification-rules/notification-vocab';
+import { BUG_EVENTS, CR_EVENTS, LEAVE_EVENTS, NOTIFICATION_EVENTS, TICKET_EVENTS } from '../notification-rules/notification-vocab';
 import { AUDIENCE, type PersonRole } from '../tickets/ticket-notify';
 import { portalLink, renderLetter, type LetterEmail } from '../lib/letter-email';
 import { CR_EMAIL_DEFAULTS, CR_EMAIL_FIELDS, CR_PLACEHOLDERS } from './cr-email-defaults';
+import { LEAVE_EMAIL_DEFAULTS, LEAVE_EMAIL_FIELDS, LEAVE_PLACEHOLDERS } from './leave-email-defaults';
 import { BUG_CLOSED_AUTO, BUG_EMAIL_DEFAULTS, BUG_EMAIL_FIELDS, BUG_PLACEHOLDERS, BUG_VARIANTS } from './bug-email-defaults';
 import {
   TICKET_EMAIL_DEFAULTS, TICKET_EMAIL_FIELDS, TICKET_PLACEHOLDERS, TICKET_VARIANTS, genericTicketEmail,
@@ -17,7 +18,7 @@ import {
 } from './email-template-types';
 
 /** The domains the screen filters by. Ticket and "other" emails join in later parts. */
-export type EmailDomain = 'TICKET' | 'CR' | 'BUG' | 'OTHER';
+export type EmailDomain = 'TICKET' | 'CR' | 'BUG' | 'LEAVE' | 'OTHER';
 
 interface DomainDef {
   events: readonly string[];
@@ -75,6 +76,13 @@ const DOMAINS: Partial<Record<EmailDomain, DomainDef>> = {
     variants: BUG_VARIANTS,
     fields: BUG_EMAIL_FIELDS, placeholders: BUG_PLACEHOLDERS,
     helpdeskOrder: ['staff', 'agent', 'client'], previewPath: '/bug-reports',
+  },
+  // Leave & Permission (client request) — one event each for leave and permission.
+  LEAVE: {
+    events: LEAVE_EVENTS,
+    defaults: Object.fromEntries(Object.entries(LEAVE_EMAIL_DEFAULTS).map(([e, byAudience]) => [e, { '': byAudience as Record<string, EmailTemplateContent> }])),
+    fields: LEAVE_EMAIL_FIELDS, placeholders: LEAVE_PLACEHOLDERS,
+    helpdeskOrder: ['staff', 'agent', 'client'], previewPath: '/leave',
   },
 };
 
@@ -134,6 +142,17 @@ const SAMPLES: Partial<Record<EmailDomain, { vars: Record<string, string>; facts
       reportedBy: 'Priya Sharma', reportedOn: '11/12/2026 10:30 IST', developer: 'Ravi Kumar',
       description: 'The status dropdown on the ticket list shows no options.',
       resolution: 'The status list was not loading for new tenants; it now seeds on first use.',
+    },
+  },
+  LEAVE: {
+    vars: {
+      requestNumber: 'LV-000012', kind: 'Leave', employee: 'Priya Sharma', dates: '22/12/2026 to 24/12/2026',
+      by: 'Ravi Kumar', note: 'Enjoy the break.',
+    },
+    facts: {
+      requestNumber: 'LV-000012', employee: 'Priya Sharma', employeeId: 'EMP-104', kind: 'Leave', leaveType: 'Casual',
+      dates: '22/12/2026 to 24/12/2026', dayPart: 'Full day', duration: '3 days', reason: 'Family function',
+      status: 'Approved', decidedBy: 'Ravi Kumar', decisionNote: 'Enjoy the break.',
     },
   },
 };

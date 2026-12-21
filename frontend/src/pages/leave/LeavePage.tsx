@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  CalendarClock, CalendarDays, Check, CircleDot, Clock, Download, Eye, FileText, Hash, Plus, Tag, User, type LucideIcon,
+  CalendarClock, CalendarDays, CircleDot, Clock, Download, FileText, Hash, Plus, Tag, User, type LucideIcon,
 } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useOptionValues } from '@/lib/optionLists';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   KIND_LABEL, LEAVE_TYPES, STATUSES, STATUS_LABEL, STATUS_PILL, dayDate, minutesText,
@@ -38,6 +39,7 @@ export default function LeavePage() {
   const isAdmin = !!user?.roles?.includes('Admin');
   const { fmtDate } = useDateFormat();
   const navigate = useNavigate();
+  const leaveTypes = useOptionValues('leaveType', LEAVE_TYPES);
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
 
@@ -88,15 +90,6 @@ export default function LeavePage() {
   });
   const rows = data?.items ?? [];
 
-  const approve = useMutation({
-    mutationFn: async (id: string) => (await api.post(`/api/leave-requests/${id}/decision`, { approve: true })).data,
-    onSuccess: () => { toast.success('Approved'); void qc.invalidateQueries({ queryKey: ['leave'] }); },
-    onError: (e: { response?: { data?: { message?: string | string[] } } }) => {
-      const m = e.response?.data?.message;
-      toast.error(Array.isArray(m) ? m.join(', ') : m ?? 'Could not approve');
-    },
-  });
-
   const exportSheet = async () => {
     try {
       await downloadFile(`/api/leave-requests/export?${new URLSearchParams(filters as Record<string, string>).toString()}`, 'leave-permission.xlsx');
@@ -111,38 +104,39 @@ export default function LeavePage() {
   };
   const hasFilters = !!(q || status || kind || leaveType || userId || from || to);
   const clear = () => { setQ(''); setStatus(''); setKind(''); setLeaveType(''); setUserId(''); setFrom(''); setTo(''); };
-  const cols = wide ? 9 : 8;
+  const cols = wide ? 8 : 7;
 
   return (
     <div className="w-full space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-            <CalendarClock className="size-6 text-muted-foreground" /> Leave &amp; Permission
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Apply for leave or permission — past dates too, to record earlier ones. Your manager approves.
-            {summary?.permissionLimitHours != null && <> Permission allowed: <b>{summary.permissionLimitHours} h</b> a month.</>}
-          </p>
-        </div>
-        <Button onClick={() => navigate('/leave/new')}><Plus className="size-4" /> New request</Button>
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
+          <CalendarClock className="size-6 text-muted-foreground" /> Leave &amp; Permission
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Apply for leave or permission — past dates too, to record earlier ones. Your manager or an Admin approves; an Admin's own goes to the Admins.
+          {summary?.permissionLimitHours != null && <> Permission allowed: <b>{summary.permissionLimitHours} h</b> a month.</>}
+        </p>
       </div>
 
-      <Tabs value={scope} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="mine">My requests</TabsTrigger>
-          {(summary?.awaitingMe ?? 0) > 0 || hasTeam || isAdmin ? (
-            <TabsTrigger value="approvals">
-              Awaiting my approval
-              {(summary?.awaitingMe ?? 0) > 0 && (
-                <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{summary!.awaitingMe}</span>
-              )}
-            </TabsTrigger>
-          ) : null}
-          {hasTeam && <TabsTrigger value="team">{isAdmin ? 'Everyone' : 'My team'}</TabsTrigger>}
-          {isAdmin && <TabsTrigger value="all">All requests</TabsTrigger>}
-        </TabsList>
-      </Tabs>
+      {/* The tabs and New request share one row (client request) — no gap under the heading. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Tabs value={scope} onValueChange={setTab}>
+          <TabsList>
+            <TabsTrigger value="mine">My requests</TabsTrigger>
+            {(summary?.awaitingMe ?? 0) > 0 || hasTeam || isAdmin ? (
+              <TabsTrigger value="approvals">
+                Awaiting my approval
+                {(summary?.awaitingMe ?? 0) > 0 && (
+                  <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white">{summary!.awaitingMe}</span>
+                )}
+              </TabsTrigger>
+            ) : null}
+            {hasTeam && <TabsTrigger value="team">{isAdmin ? 'Everyone' : 'My team'}</TabsTrigger>}
+            {isAdmin && <TabsTrigger value="all">All requests</TabsTrigger>}
+          </TabsList>
+        </Tabs>
+        <Button onClick={() => navigate('/leave/new')}><Plus className="size-4" /> New request</Button>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search employee, number or reason" className="w-full max-w-xs" />
@@ -158,7 +152,7 @@ export default function LeavePage() {
         </select>
         <select value={leaveType} onChange={(e) => setLeaveType(e.target.value)} className={selectCls} title="Leave type">
           <option value="">All leave types</option>
-          {LEAVE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+          {leaveTypes.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         {scope !== 'approvals' && (
           <select value={status} onChange={(e) => setStatus(e.target.value)} className={selectCls} title="Status">
@@ -197,8 +191,8 @@ export default function LeavePage() {
               <TableHead className="w-[9%] border-r"><HeadLabel icon={Clock}>Duration</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={FileText}>Reason</HeadLabel></TableHead>
               <TableHead className="w-[12%] border-r"><HeadLabel icon={User}>Approver / decided by</HeadLabel></TableHead>
-              <TableHead className="w-[10%] border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
-              <TableHead className="w-px"><HeadLabel icon={Eye}>Actions</HeadLabel></TableHead>
+              {/* No Actions column (client request): a row click opens the request, where it is approved, rejected or cancelled. */}
+              <TableHead className="w-[10%]"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -234,21 +228,13 @@ export default function LeavePage() {
                 </TableCell>
                 <TableCell className="border-r"><span className="block truncate" title={r.reason}>{r.reason}</span></TableCell>
                 <TableCell className="overflow-hidden border-r">
-                  <span className="block truncate" title={r.decidedByName ?? r.managerName}>{r.decidedByName ?? (r.managerName || '—')}</span>
+                  <span className="block truncate" title={r.decidedByName ?? r.approverNote}>{r.decidedByName ?? (r.approverNote || '—')}</span>
                 </TableCell>
-                <TableCell className="border-r">
+                <TableCell>
                   <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_PILL[r.status] ?? ''}`}>{STATUS_LABEL[r.status] ?? r.status}</span>
-                </TableCell>
-                <TableCell onClick={(e) => e.stopPropagation()}>
-                  <div className="flex items-center gap-1">
-                    {r.canDecide && (
-                      <Button size="icon" variant="ghost" className="size-8 text-emerald-700" title="Approve" disabled={approve.isPending}
-                        onClick={() => approve.mutate(r.id)}><Check className="size-4" /></Button>
-                    )}
-                    <Button asChild size="icon" variant="ghost" className="size-8" title="Open">
-                      <Link to={`/leave/${r.id}`}><Eye className="size-4" /></Link>
-                    </Button>
-                  </div>
+                  {r.status === 'APPROVED' && r.cancelRequestStatus === 'PENDING' && (
+                    <div className="mt-1 text-xs font-medium text-amber-700">Cancellation requested</div>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

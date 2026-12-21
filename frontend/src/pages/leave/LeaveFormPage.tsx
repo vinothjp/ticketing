@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Combobox } from '@/components/ui/combobox';
 import { DateField } from '@/components/ui/date-field';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { useOptionValues } from '@/lib/optionLists';
 import { DAY_PARTS, LEAVE_TYPES, hoursText, minutesText, monthName, type LeaveDetail, type PermissionBalance } from './leaveMeta';
 import { BalancePanel } from './BalancePanel';
 
@@ -39,7 +40,10 @@ export default function LeaveFormPage() {
 
   const [kind, setKind] = useState<'LEAVE' | 'PERMISSION'>('LEAVE');
   const [userId, setUserId] = useState('');
-  const [leaveType, setLeaveType] = useState<string>('Casual');
+  // The tenant's `leaveType` option list (Option List screen); blank = its first value.
+  const leaveTypes = useOptionValues('leaveType', LEAVE_TYPES);
+  const [pickedType, setLeaveType] = useState('');
+  const leaveType = pickedType && leaveTypes.includes(pickedType) ? pickedType : leaveTypes[0] ?? '';
   const [fromDate, setFromDate] = useState(todayKey());
   const [toDate, setToDate] = useState('');
   const [dayPart, setDayPart] = useState('FULL');
@@ -101,9 +105,17 @@ export default function LeaveFormPage() {
   const isPast = fromDate < todayKey();
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button asChild variant="ghost" size="sm"><Link to="/leave"><ChevronLeft className="size-4" /> Leave &amp; Permission</Link></Button>
+    <div className="space-y-3">
+      {/* One row: back, heading, actions — full width, no side gaps (client request). */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1">
+          <Button asChild variant="ghost" size="icon" className="-ml-2 shrink-0" title="Back to Leave & Permission">
+            <Link to="/leave"><ChevronLeft className="size-5" /></Link>
+          </Button>
+          <h1 className="flex items-center gap-2 truncate text-2xl font-bold tracking-tight">
+            <CalendarClock className="size-6 shrink-0 text-muted-foreground" /> New {kind === 'LEAVE' ? 'leave' : 'permission'} request
+          </h1>
+        </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => navigate('/leave')}>Cancel</Button>
           <Button disabled={!!problem || save.isPending || over} title={problem ?? undefined} onClick={() => save.mutate()}>
@@ -112,11 +124,7 @@ export default function LeaveFormPage() {
         </div>
       </div>
 
-      <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-        <CalendarClock className="size-6 text-muted-foreground" /> New {kind === 'LEAVE' ? 'leave' : 'permission'} request
-      </h1>
-
-      <div className="space-y-5 rounded-lg border bg-card p-5">
+      <div className="space-y-5 rounded-lg border bg-card p-4">
         <div className="space-y-2">
           <Label>Request type</Label>
           <RadioGroup value={kind} onValueChange={(v) => { if (v === 'LEAVE' || v === 'PERMISSION') setKind(v); }} className="flex gap-6">
@@ -143,7 +151,7 @@ export default function LeaveFormPage() {
               <div className="space-y-1.5">
                 <Label>Leave type</Label>
                 <select value={leaveType} onChange={(e) => setLeaveType(e.target.value)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm">
-                  {LEAVE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  {leaveTypes.map((t) => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
               <div className="space-y-1.5">
@@ -209,7 +217,7 @@ export default function LeaveFormPage() {
           </label>
         )}
         {isPast && !recordApproved && (
-          <p className="text-xs text-muted-foreground">This is a past date — it still goes to the manager for approval{isAdmin ? ', unless you record it as approved' : ''}.</p>
+          <p className="text-xs text-muted-foreground">This is a past date — it still goes for approval{isAdmin ? ', unless you record it as approved' : ''}.</p>
         )}
       </div>
     </div>

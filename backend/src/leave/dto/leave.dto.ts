@@ -1,5 +1,5 @@
 import { IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
-import { DAY_PARTS, DAY_RE, LEAVE_KINDS, LEAVE_TYPES, TIME_RE } from '../leave-meta';
+import { DAY_PARTS, DAY_RE, LEAVE_KINDS, TIME_RE } from '../leave-meta';
 
 export class CreateLeaveDto {
   // Admin only: the employee the record is for (past records, or on someone's behalf).
@@ -7,7 +7,8 @@ export class CreateLeaveDto {
 
   @IsIn([...LEAVE_KINDS]) kind!: string;
 
-  @IsOptional() @IsIn([...LEAVE_TYPES], { message: 'Pick a valid leave type' }) leaveType?: string;
+  // Checked against the tenant's `leaveType` option list in the service.
+  @IsOptional() @IsString() @MaxLength(100) leaveType?: string;
 
   @Matches(DAY_RE, { message: 'From date must be a date' }) fromDate!: string;
   @IsOptional() @Matches(DAY_RE, { message: 'To date must be a date' }) toDate?: string;

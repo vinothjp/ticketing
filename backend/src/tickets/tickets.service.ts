@@ -1143,6 +1143,9 @@ export class TicketsService {
       case 'DEVELOPER':
       case 'BUG_REPORTER':
         return []; // a bug report's — named only by the bug events
+      case 'LEAVE_APPROVER':
+      case 'LEAVE_EMPLOYEE':
+        return []; // a leave request's — named only by the leave events
       case 'TECHNICAL_LEAD': {
         // The Organization screen's lead for this ticket's product line.
         const { lead } = await technicalLeadFor(this.prisma, clientId, t);

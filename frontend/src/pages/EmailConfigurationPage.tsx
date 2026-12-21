@@ -177,6 +177,7 @@ export default function EmailConfigurationPage() {
             <SelectItem value="TICKET">Tickets</SelectItem>
             <SelectItem value="CR">Change Requests</SelectItem>
             <SelectItem value="BUG">Bug Reports</SelectItem>
+            <SelectItem value="LEAVE">Leave &amp; Permission</SelectItem>
             <SelectItem value="OTHER">Other emails</SelectItem>
           </SelectContent>
         </Select>

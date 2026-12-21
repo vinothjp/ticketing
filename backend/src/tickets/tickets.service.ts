@@ -1,3 +1,4 @@
+import { unlink } from 'fs/promises';
 import {
   Injectable,
   Logger,
@@ -530,8 +531,10 @@ export class TicketsService {
 
     // Live now: a client's ticket is routed, then Created and the assignment go out.
     if (!needsApproval && !imported?.silent) {
+      const staffRule = isCustomerTicket ? null : await this.staffClientRouting(clientId, ticket, actorId, !!dto.technicianUserIds?.length);
       await this.goLive(clientId, ticket, actorId, {
-        routes: isCustomerTicket,
+        routes: isCustomerTicket || !!staffRule?.routes,
+        assignTo: staffRule?.assignTo,
         variant: 'raised',
       });
     }
@@ -614,6 +617,42 @@ export class TicketsService {
     return this.recordAutoAssignment(ticket.id, assignedConsultantId, actorId);
   }
 
+  /**
+   * A client's ticket raised by staff (client request): with the client's
+   * auto-assign on it is routed like the client's own tickets; with it off it
+   * goes to the staff member who raised it. An agent picked on the form wins,
+   * and an internal ticket (no client) stays unassigned for an Admin.
+   */
+  private async staffClientRouting(
+    clientId: string, ticket: { customerCompanyId: string | null }, raiserId: string | null, agentPicked: boolean,
+  ): Promise<{ routes: boolean; assignTo: string | null }> {
+    if (!ticket.customerCompanyId || agentPicked) return { routes: false, assignTo: null };
+    if (await this.customerProducts.autoAssignEnabled(clientId, ticket.customerCompanyId)) return { routes: true, assignTo: null };
+    if (!raiserId) return { routes: false, assignTo: null };
+    const raiser = await this.prisma.user.findFirst({
+      where: { id: raiserId, clientId, isActive: true, customerCompanyId: null },
+      select: { id: true },
+    });
+    return { routes: false, assignTo: raiser?.id ?? null };
+  }
+
+  /** The raiser takes their own client ticket (`staffClientRouting`). */
+  private async recordRaiserAssignment(ticketId: string, userId: string, actorId: string) {
+    await this.prisma.ticketTechnician.create({ data: { ticketId, userId } });
+    const c = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, username: true, name: true, email: true, phone: true },
+    });
+    await this.activity.log({
+      ticketId,
+      actorUserId: actorId,
+      type: 'ASSIGNED',
+      summary: `Assigned to ${c ? displayName(c) : 'the raiser'}`,
+      meta: { userIds: [userId], raiser: true },
+    });
+    return { agent: c, unassigned: null };
+  }
+
   private async recordAutoAssignment(ticketId: string, userId: string, actorId: string) {
     await this.prisma.ticketTechnician.create({ data: { ticketId, userId } });
     const c = await this.prisma.user.findUnique({
@@ -642,9 +681,15 @@ export class TicketsService {
     clientId: string,
     ticket: NotifyTicket & { moduleId: string | null; consultantType: string | null },
     actorId: string,
-    opts: { routes: boolean; variant: 'raised' | 'approved' | 'companyApproved'; approverName?: string | null; ackBody?: string; skipRoles?: PersonRole[] },
+    opts: {
+      routes: boolean; variant: 'raised' | 'approved' | 'companyApproved'; approverName?: string | null; ackBody?: string; skipRoles?: PersonRole[];
+      /** Assign this staff member instead of routing — staff raising a client's ticket with auto-assign off. */
+      assignTo?: string | null;
+    },
   ) {
-    const route = opts.routes ? await this.autoRoute(clientId, ticket, actorId) : null;
+    const route = opts.routes
+      ? await this.autoRoute(clientId, ticket, actorId)
+      : opts.assignTo ? await this.recordRaiserAssignment(ticket.id, opts.assignTo, actorId) : null;
     const n = ticket.ticketNumber;
     const label = `${n} — ${ticket.subject}`;
     await this.fireEvent(clientId, 'TICKET_CREATED', {
@@ -1378,9 +1423,11 @@ export class TicketsService {
                   { techAssistance: { some: { consultantUserId: viewer.id } } },
                 ],
               },
-              // …but always their own request on an approval template, pending,
-              // approved or rejected — it's how they follow the decision.
-              { createdBy: viewer.id, approvalStatus: { not: 'NONE' } },
+              // …but always a ticket they raised themselves — held, approved or
+              // rejected, or live with nobody on it yet (client request: an
+              // agent's own internal ticket used to vanish the moment it was
+              // saved, so its attachments were refused as "Ticket not found").
+              { createdBy: viewer.id },
               // …and any ticket whose reopen request was put to them as the
               // client product's project manager — they have to read it to decide.
               { reopenApproverUserId: viewer.id },
@@ -1952,8 +1999,8 @@ export class TicketsService {
     }
     // A non-admin can access a ticket they're assigned to, a named approver on,
     // one where they have an assigned task (possibly created by another agent),
-    // or their own request on an approval template (see `visibleTicketWhere`).
-    const ownRequest = !!viewer && ticket.createdBy === viewer.id && ticket.approvalStatus !== 'NONE';
+    // or a ticket they raised themselves (see `visibleTicketWhere`).
+    const ownRequest = !!viewer && ticket.createdBy === viewer.id;
     const reopenApprover = !!viewer && ticket.reopenApproverUserId === viewer.id;
     if (viewer && !isAdmin(viewer) && !ownRequest && !reopenApprover && !ticket.technicians.some((t) => t.user.id === viewer.id)) {
       const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead, isTeamManager] = await Promise.all([
@@ -4255,13 +4302,18 @@ export class TicketsService {
       summary,
     });
     // A customer's ticket is routed now, exactly as it would have been on
-    // creation had it not needed approval. Staff-raised tickets never are.
+    // creation had it not needed approval. A client's ticket raised by staff
+    // follows `staffClientRouting` (auto-assign on: routed; off: its raiser).
     const raiser = ticket.createdBy
       ? await this.prisma.user.findUnique({ where: { id: ticket.createdBy }, select: { customerCompanyId: true } })
       : null;
-    const routes = !!raiser?.customerCompanyId && ticket.technicians.length === 0;
+    const unassigned = ticket.technicians.length === 0;
+    const staffRule = raiser && !raiser.customerCompanyId && unassigned
+      ? await this.staffClientRouting(clientId, ticket, ticket.createdBy, false)
+      : null;
+    const routes = (!!raiser?.customerCompanyId && unassigned) || !!staffRule?.routes;
     // Live now: routed if it is a client's, then 1. Created and the assignment.
-    await this.goLive(clientId, { ...ticket, ...updated }, actorId, { routes, ...live });
+    await this.goLive(clientId, { ...ticket, ...updated }, actorId, { routes, assignTo: staffRule?.assignTo, ...live });
     return updated;
   }
 
@@ -4531,7 +4583,14 @@ export class TicketsService {
     actorId: string,
     viewer: TicketViewer,
   ) {
-    await this.findOne(id, clientId, viewer);
+    try {
+      await this.findOne(id, clientId, viewer);
+    } catch (e) {
+      // Multer wrote the files before the check: a refused upload must not
+      // leave them behind on disk.
+      await Promise.all((files ?? []).map((f) => unlink(f.path).catch(() => undefined)));
+      throw e;
+    }
     if (!files?.length) return [];
 
     await this.prisma.ticketAttachment.createMany({

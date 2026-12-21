@@ -16,10 +16,13 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
+import { AuthLimiter, LIMITS } from './auth-limiter';
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  /** Public-route brakes (audit 2026-12-21): see auth-limiter.ts. */
+  private readonly limiter = new AuthLimiter();
 
   constructor(
     private prisma: PrismaService,
@@ -39,7 +42,7 @@ export class AuthService {
   private qrCodes = new Map<string, { tokenHash: string; userId: string; expiresAt: number; usedAt?: number }>();
   private static readonly QR_TTL_MS = 2 * 60 * 1000;
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, ip = 'unknown') {
     // A username must be typed exactly as saved — capitals count. Creating a user
     // already treats `vinoth` and `Vinoth` as different accounts, and a
     // case-insensitive login matched both and checked the password against
@@ -48,6 +51,10 @@ export class AuthService {
     // Surrounding spaces are dropped: a phone keyboard adds one after an
     // autocompleted email, which then matched nobody.
     const login = dto.username.trim();
+    // Failed sign-ins only: an office shares one address, so counting every login per IP would lock it out at shift start.
+    const acctKey = `login:acct:${login.toLowerCase()}`, ipKey = `login:ip:${ip}`;
+    this.limiter.check(acctKey, LIMITS.loginFailsPerAccount);
+    this.limiter.check(ipKey, LIMITS.loginFailsPerIp);
     const include = { userRoles: { include: { role: true } } } as const;
     const user =
       (await this.prisma.user.findFirst({ where: { username: login, isActive: true }, include })) ??
@@ -57,8 +64,11 @@ export class AuthService {
       }));
 
     if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+      this.limiter.bump(acctKey);
+      this.limiter.bump(ipKey);
       throw new UnauthorizedException('Invalid credentials');
     }
+    this.limiter.clear(acctKey);
 
     await this.assertOrganizationActive(user.clientId);
 
@@ -315,7 +325,13 @@ export class AuthService {
     return local[0] + '***@' + domain;
   }
 
-  async forgotPassword(dto: ForgotPasswordDto) {
+  async forgotPassword(dto: ForgotPasswordDto, ip = 'unknown') {
+    // Counted on every request, known address or not, so the 429 says nothing about who exists (and caps mail bombing).
+    const mailKey = `forgot:mail:${dto.email.trim().toLowerCase()}`, ipKey = `forgot:ip:${ip}`;
+    this.limiter.check(mailKey, LIMITS.forgotPerEmail);
+    this.limiter.check(ipKey, LIMITS.forgotPerIp);
+    this.limiter.bump(mailKey);
+    this.limiter.bump(ipKey);
     // Matched ignoring case and surrounding spaces, as login matches an email —
     // `Admin@rbac.com` used to find nobody and silently send nothing.
     const user = await this.prisma.user.findFirst({
@@ -351,15 +367,16 @@ export class AuthService {
       return { message: 'If that email exists, a reset link has been sent.' };
     }
 
-    // SMTP not configured yet — fall back to returning the token so local
-    // development can still exercise the reset flow without mail set up.
-    return {
-      message: 'If that email exists, a reset link has been sent.',
-      devToken: token,
-    };
+    // No mail configured for this user (neither their organization's nor the global one): the reset link cannot be
+    // delivered. It used to come back as `devToken` in this response — anyone who knew an address could reset that
+    // account (audit 2026-12-21, same hole as eTrack C2). Same answer as every other case; the token stays unusable.
+    this.logger.warn(`Password reset for user ${user.id} not sent: no SMTP configured for its organization or globally`);
+    return { message: 'If that email exists, a reset link has been sent.' };
   }
 
-  async resetPassword(dto: ResetPasswordDto) {
+  async resetPassword(dto: ResetPasswordDto, ip = 'unknown') {
+    const ipKey = `reset:ip:${ip}`;
+    this.limiter.check(ipKey, LIMITS.resetFailsPerIp);
     const user = await this.prisma.user.findFirst({
       where: {
         resetToken: dto.token,
@@ -368,6 +385,7 @@ export class AuthService {
     });
 
     if (!user) {
+      this.limiter.bump(ipKey);
       throw new BadRequestException('Invalid or expired reset token');
     }
 

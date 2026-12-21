@@ -17,14 +17,15 @@ import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { RedeemQrDto } from './dto/redeem-qr.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { clientIp } from './auth-limiter';
 
 @Controller('api/auth')
 export class AuthController {
   constructor(private authService: AuthService) {}
 
   @Post('login')
-  login(@Body() dto: LoginDto) {
-    return this.authService.login(dto);
+  login(@Body() dto: LoginDto, @Request() req: Parameters<typeof clientIp>[0]) {
+    return this.authService.login(dto, clientIp(req));
   }
 
   @Post('verify-otp')
@@ -60,13 +61,13 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  forgotPassword(@Body() dto: ForgotPasswordDto) {
-    return this.authService.forgotPassword(dto);
+  forgotPassword(@Body() dto: ForgotPasswordDto, @Request() req: Parameters<typeof clientIp>[0]) {
+    return this.authService.forgotPassword(dto, clientIp(req));
   }
 
   @Post('reset-password')
-  resetPassword(@Body() dto: ResetPasswordDto) {
-    return this.authService.resetPassword(dto);
+  resetPassword(@Body() dto: ResetPasswordDto, @Request() req: Parameters<typeof clientIp>[0]) {
+    return this.authService.resetPassword(dto, clientIp(req));
   }
 
   @UseGuards(JwtAuthGuard)

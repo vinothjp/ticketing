@@ -258,7 +258,7 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   const fileRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
 
-  const { data: companies = [], isLoading } = useQuery<Company[]>({
+  const { data: companies = [], isLoading, isSuccess: companiesLoaded } = useQuery<Company[]>({
     queryKey: ['customer-companies'],
     queryFn: async () => (await api.get('/api/customer-companies')).data,
   });
@@ -322,6 +322,22 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
       clientType: editing.clientType ?? 'AMC',
     });
   }, [editing]);
+
+  // New Client prefills the company code with the next number after the highest
+  // numeric one (client request) — a suggestion the admin may change or clear;
+  // the server still refuses a code already taken. Once, when the list arrives.
+  const codePrefilled = useRef(false);
+  useEffect(() => {
+    if (!createPage || !companiesLoaded || codePrefilled.current) return;
+    codePrefilled.current = true;
+    const highest = companies.reduce((max, c) => {
+      const code = c.companyCode?.trim() ?? '';
+      return /^\d+$/.test(code) ? Math.max(max, Number(code)) : max;
+    }, 0);
+    // A one-time seed once the list has loaded, guarded by the ref above.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (highest > 0) setForm((f) => (f.companyCode ? f : { ...f, companyCode: String(highest + 1) }));
+  }, [createPage, companiesLoaded, companies]);
 
   useEffect(() => () => { if (pendingPreview) URL.revokeObjectURL(pendingPreview); }, [pendingPreview]);
 

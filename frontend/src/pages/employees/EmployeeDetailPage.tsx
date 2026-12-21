@@ -7,7 +7,7 @@ import api from '../../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Combobox } from '@/components/ui/combobox';
 import PicklistSelect from '@/components/PicklistSelect';
 import AssetAllocationGrid from '@/components/AssetAllocationGrid';
 import AssetActivityTimeline from '@/components/AssetActivityTimeline';
@@ -153,19 +153,22 @@ export default function EmployeeDetailPage() {
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="manager">Manager</Label>
-            {/* A real pick is never empty — ignore the '' Radix emits while the
-                staff list is still loading, or it wipes the hydrated value. */}
-            <Select value={managerId} onValueChange={(v) => { if (v) setManagerId(v); }}>
-              <SelectTrigger id="manager" className="w-full [&>span]:min-w-0 [&>span]:truncate">
-                <SelectValue placeholder="Select a manager..." />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_MANAGER}>No manager</SelectItem>
-                {managers.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>{personName(m)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {/* Typeable: the staff list is long, so a query narrows it (name,
+                username or employee ID). A re-pick of the current value is harmless. */}
+            <Combobox
+              value={managerId}
+              onChange={(v) => { if (v) setManagerId(v); }}
+              placeholder="Select a manager..."
+              maxRows={7}
+              options={[
+                { value: NO_MANAGER, label: 'No manager' },
+                ...managers.map((m) => ({
+                  value: m.id,
+                  label: personName(m),
+                  hint: [m.employeeId, m.username].filter(Boolean).join(' · ') || null,
+                })),
+              ]}
+            />
           </div>
         </div>
 

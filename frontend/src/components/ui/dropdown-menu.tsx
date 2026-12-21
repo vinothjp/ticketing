@@ -63,8 +63,12 @@ function DropdownMenuCheckboxItem({
   className,
   children,
   checked,
+  boxed = false,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem> & {
+  /** Draw the tick inside a bordered checkbox square, shown even when unticked. */
+  boxed?: boolean;
+}) {
   return (
     <DropdownMenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
@@ -75,9 +79,13 @@ function DropdownMenuCheckboxItem({
       checked={checked}
       {...props}
     >
-      <span className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center">
+      <span className={cn(
+        'pointer-events-none absolute left-2 flex size-3.5 items-center justify-center',
+        boxed && 'size-4 rounded-[4px] border border-input bg-background',
+        boxed && checked === true && 'border-primary bg-primary text-primary-foreground',
+      )}>
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-4" />
+          <CheckIcon className={boxed ? 'size-3' : 'size-4'} />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}

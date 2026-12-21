@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
   DropdownMenuRadioGroup, DropdownMenuRadioItem,
-  DropdownMenuLabel, DropdownMenuSeparator,
+  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuCheckboxItem,
 } from '@/components/ui/dropdown-menu';
 import { getPriorityMeta, getSlaMeta, isOverdueTicket, isSettledStatus, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, getApprovalMeta, getReopenMeta, monthKey, monthLabel, dayKey, monthRange, agentName, type TicketSummary } from './ticketHelpers';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -40,6 +40,8 @@ interface MyTask {
 type ViewKey = 'all' | 'mine' | 'today' | 'overdue' | 'unassigned' | 'tasks' | 'pending' | 'team';
 type SortKey = 'newest' | 'oldest' | 'priority' | 'due';
 
+// Deep-link-only status groups (the dashboards' Open / Resolved tiles count every
+// open or settled status at once). The filter itself offers only the option list.
 const OPEN_STATUSES = '__open__';
 const SETTLED_STATUSES = '__settled__';
 const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -83,7 +85,6 @@ export default function TicketListPage() {
   const { data: statusOpts = [] } = useQuery<PicklistOpt[]>({
     queryKey: ['picklist-options', 'ticketStatus'],
     queryFn: async () => (await api.get('/api/picklist-options', { params: { listKey: 'ticketStatus' } })).data,
-    enabled: isAdmin,
   });
   const { data: priorityOpts = [] } = useQuery<PicklistOpt[]>({
     queryKey: ['picklist-options', 'priority'],
@@ -95,7 +96,9 @@ export default function TicketListPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['tickets'] }),
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error updating ticket'),
   });
-  const typeFilter = searchParams.get('type') ?? '';
+  // Templates live in the URL (?type=A&type=B) so a link can open on them.
+  const typeFilter = searchParams.getAll('type').filter(Boolean);
+  const setTypeFilter = (names: string[]) => setSearchParams(names.length ? { type: names } : {});
 
   // Initial view/status/priority/category/created range can be deep-linked from the
   // dashboards (?view=, ?status=, ?priority=, ?category=, ?from=&to=), so a tile
@@ -105,12 +108,23 @@ export default function TicketListPage() {
   const [view, setView] = useState<ViewKey>(
     (['all', 'mine', 'today', 'overdue', 'unassigned', 'tasks', 'pending'] as string[]).includes(initialView) ? initialView : 'all',
   );
-  const [priorityFilter, setPriorityFilter] = useState<string>(searchParams.get('priority') ?? 'all');
+  // Status, priority and template are multi-select (client request): empty = all.
+  const [priorityFilter, setPriorityFilter] = useState<string[]>(
+    searchParams.getAll('priority').filter(Boolean).map((p) => p.toLowerCase()),
+  );
   const [categoryFilter, setCategoryFilter] = useState<string>(searchParams.get('category') ?? 'all');
-  const [statusFilter, setStatusFilter] = useState<string>(searchParams.get('status') ?? 'all');
+  const linkedStatuses = searchParams.getAll('status').filter(Boolean);
+  const [statusGroup, setStatusGroup] = useState<string>(
+    linkedStatuses.find((s) => s === OPEN_STATUSES || s === SETTLED_STATUSES) ?? '',
+  );
+  const [statusFilter, setStatusFilterRaw] = useState<string[]>(
+    linkedStatuses.filter((s) => s !== OPEN_STATUSES && s !== SETTLED_STATUSES),
+  );
+  // Any pick on the filter replaces a dashboard's open/settled group.
+  const setStatusFilter = (v: string[]) => { setStatusGroup(''); setStatusFilterRaw(v); };
   const [companyFilter, setCompanyFilter] = useState<string>('all');
   // Aging report (client request): how long since the ticket was raised.
-  const [ageFilter, setAgeFilter] = useState<string>('all');
+  const [ageFilter, setAgeFilter] = useState<string[]>([]); // several buckets at once; empty = all
   // Queue default: incoming order — newest first, so the latest arrivals lead.
   const [sort, setSort] = useState<SortKey>('newest');
   // Local state like the other filters, not a URL param: the template dropdown
@@ -203,11 +217,12 @@ export default function TicketListPage() {
     () => Array.from(new Set(tickets.map((t) => t.ticketCategory).filter((c): c is string => !!c))),
     [tickets],
   );
-  // Reopened is always offered, even before any ticket has it (client request).
-  const statuses = useMemo(
-    () => Array.from(new Set([...tickets.map((t) => t.ticketStatus).filter((s): s is string => !!s), REOPENED_STATUS])),
-    [tickets],
-  );
+  // The tenant's own status list, in its order (client request); Reopened is
+  // always offered, even before the list carries it.
+  const statuses = useMemo(() => {
+    const labels = statusOpts.filter((o) => o.isActive !== false).map((o) => o.label);
+    return labels.some((l) => l.toLowerCase() === REOPENED_STATUS.toLowerCase()) ? labels : [...labels, REOPENED_STATUS];
+  }, [statusOpts]);
 
   // Months that have tickets, newest first, plus the current month whether or not
   // anything has landed in it yet — the month you are standing in is the one you
@@ -233,7 +248,7 @@ export default function TicketListPage() {
   }, [tickets, dateFrom, dateTo, badRange]);
 
   const byType = useMemo(
-    () => (typeFilter ? scoped.filter((t) => t.template?.name === typeFilter) : scoped),
+    () => (typeFilter.length ? scoped.filter((t) => !!t.template?.name && typeFilter.includes(t.template.name)) : scoped),
     [scoped, typeFilter],
   );
 
@@ -257,16 +272,19 @@ export default function TicketListPage() {
     if (view === 'unassigned') list = list.filter((t) => t.technicians.length === 0);
     if (view === 'pending') list = list.filter(awaitsMe);
     if (view === 'team') list = list.filter((t) => t.teamTicket);
-    if (priorityFilter !== 'all') list = list.filter((t) => (t.priority ?? '').toLowerCase() === priorityFilter);
+    if (priorityFilter.length) list = list.filter((t) => priorityFilter.includes((t.priority ?? '').toLowerCase()));
     if (categoryFilter !== 'all') list = list.filter((t) => t.ticketCategory === categoryFilter);
-    if (statusFilter === OPEN_STATUSES) list = list.filter((t) => !isSettledStatus(t.ticketStatus));
-    else if (statusFilter === SETTLED_STATUSES) list = list.filter((t) => isSettledStatus(t.ticketStatus));
-    else if (statusFilter === REOPENED_STATUS) list = list.filter(isReopenedTicket); // + pending reopen requests
-    else if (statusFilter !== 'all') list = list.filter((t) => t.ticketStatus === statusFilter);
+    if (statusGroup === OPEN_STATUSES) list = list.filter((t) => !isSettledStatus(t.ticketStatus));
+    else if (statusGroup === SETTLED_STATUSES) list = list.filter((t) => isSettledStatus(t.ticketStatus));
+    else if (statusFilter.length) {
+      list = list.filter((t) => statusFilter.some((s) => (s === REOPENED_STATUS
+        ? isReopenedTicket(t) // + pending reopen requests
+        : t.ticketStatus === s)));
+    }
     if (companyFilter !== 'all') list = list.filter((t) => t.customerCompany?.id === companyFilter);
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
-  }, [byType, view, priorityFilter, categoryFilter, statusFilter, companyFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
+  }, [byType, view, priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
 
   // Aging report (client request): each bucket's count is over the list as every
   // other filter leaves it, so picking a bucket shows exactly that many rows.
@@ -281,8 +299,8 @@ export default function TicketListPage() {
     return counts;
   }, [beforeAge, now]);
   const filtered = useMemo(() => {
-    if (ageFilter === 'all') return beforeAge;
-    return beforeAge.filter((t) => ageBucket(t.createdAt, now) === ageFilter);
+    if (!ageFilter.length) return beforeAge;
+    return beforeAge.filter((t) => ageFilter.includes(ageBucket(t.createdAt, now)));
   }, [beforeAge, ageFilter, now]);
 
   const sorted = useMemo(() => {
@@ -345,7 +363,7 @@ export default function TicketListPage() {
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground">
-            {view === 'tasks' ? taskHeading : (typeFilter || 'All tickets')}
+            {view === 'tasks' ? taskHeading : (typeFilter.length === 1 ? typeFilter[0] : 'All tickets')}
           </h1>
           <p className="text-sm text-muted-foreground">
             {view === 'tasks'
@@ -456,36 +474,35 @@ export default function TicketListPage() {
         {/* Aging report (client request): age = days from creation until now, with
             each bucket's ticket count. Tickets only, like the filters below. */}
         {view !== 'tasks' && (
-          <Select value={ageFilter} onValueChange={(v) => { if (v) setAgeFilter(v); }}>
-            <SelectTrigger className="ml-auto w-48" title="Aging report — days since the ticket was raised">
-              <span className="flex items-center gap-2">
-                <Hourglass className="size-4 text-muted-foreground" />
-                <SelectValue placeholder="All ages" />
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All ages ({beforeAge.length})</SelectItem>
-              {AGE_BUCKETS.map((b) => (
-                <SelectItem key={b.key} value={b.key}>{b.label} ({ageCounts[b.key] ?? 0})</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <MultiFilter
+            allLabel={`All ages (${beforeAge.length})`}
+            noun="ages"
+            selected={ageFilter}
+            onChange={setAgeFilter}
+            options={AGE_BUCKETS.map((b) => ({ value: b.key, label: `${b.label} (${ageCounts[b.key] ?? 0})` }))}
+            icon={<Hourglass className="size-4 shrink-0 text-muted-foreground" />}
+            title="Aging report — days since the ticket was raised"
+            className="ml-auto w-48"
+          />
         )}
       </div>
 
       {/* Filters + sort (tickets only) — equal widths, wrapping rather than
           scrolling when the screen is too narrow for one row. */}
       <div className={cn('mb-5 flex flex-wrap items-center gap-2 py-3', view === 'tasks' && 'hidden')}>
-        <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-          <SelectTrigger className="min-w-36 flex-1"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All priorities</SelectItem>
-            <SelectItem value="critical">Critical</SelectItem>
-            <SelectItem value="high">High</SelectItem>
-            <SelectItem value="medium">Medium</SelectItem>
-            <SelectItem value="low">Low</SelectItem>
-          </SelectContent>
-        </Select>
+        <MultiFilter
+          allLabel="All priorities"
+          noun="priorities"
+          selected={priorityFilter}
+          onChange={setPriorityFilter}
+          options={[
+            { value: 'critical', label: 'Critical' },
+            { value: 'high', label: 'High' },
+            { value: 'medium', label: 'Medium' },
+            { value: 'low', label: 'Low' },
+          ]}
+          className="min-w-36 flex-1"
+        />
         <Select value={categoryFilter} onValueChange={setCategoryFilter}>
           <SelectTrigger className="min-w-36 flex-1"><SelectValue /></SelectTrigger>
           <SelectContent>
@@ -493,22 +510,23 @@ export default function TicketListPage() {
             {categories.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="min-w-36 flex-1"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value={OPEN_STATUSES}>All open</SelectItem>
-            <SelectItem value={SETTLED_STATUSES}>All resolved / closed</SelectItem>
-            {statuses.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Select value={typeFilter || 'all'} onValueChange={(v) => setSearchParams(v === 'all' ? {} : { type: v })}>
-          <SelectTrigger className="min-w-36 flex-1"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All templates</SelectItem>
-            {templates.map((t) => <SelectItem key={t.id} value={t.name}>{t.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <MultiFilter
+          allLabel="All statuses"
+          noun="statuses"
+          selected={statusFilter}
+          onChange={setStatusFilter}
+          options={statuses.map((st) => ({ value: st, label: st }))}
+          display={statusGroup === OPEN_STATUSES ? 'All open' : statusGroup === SETTLED_STATUSES ? 'All resolved / closed' : undefined}
+          className="min-w-36 flex-1"
+        />
+        <MultiFilter
+          allLabel="All templates"
+          noun="templates"
+          selected={typeFilter}
+          onChange={setTypeFilter}
+          options={templates.map((t) => ({ value: t.name, label: t.name }))}
+          className="min-w-36 flex-1"
+        />
         {!isCustomer && companies.length > 0 && (
           <SearchableSelect
             value={companyFilter}
@@ -830,6 +848,65 @@ function AssignedTo({
 }
 
 // A select with a type-to-search box. Used for the customer filter (can be many companies).
+/**
+ * A filter dropdown with a checkbox per option, so several can be picked at once
+ * (client request). Nothing ticked = all. The menu stays open while ticking.
+ */
+function MultiFilter({
+  allLabel, noun, options, selected, onChange, display, icon, title, className,
+}: {
+  allLabel: string;
+  noun: string;
+  options: { value: string; label: string }[];
+  selected: string[];
+  onChange: (value: string[]) => void;
+  /** Overrides the trigger's text (a dashboard link's status group). */
+  display?: string;
+  /** Shown before the trigger's text. */
+  icon?: ReactNode;
+  title?: string;
+  className?: string;
+}) {
+  const label = display ?? (
+    selected.length === 0 ? allLabel
+      : selected.length === 1 ? (options.find((o) => o.value === selected[0])?.label ?? selected[0])
+        : `${selected.length} ${noun}`
+  );
+  const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v]);
+  const keepOpen = (e: Event) => e.preventDefault();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title={selected.length > 1 ? selected.map((v) => options.find((o) => o.value === v)?.label ?? v).join(', ') : title}
+          className={cn(
+            'flex h-9 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+            className,
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            {icon}
+            <span className="truncate">{label}</span>
+          </span>
+          <ChevronDown className="size-4 shrink-0 opacity-50" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto">
+        <DropdownMenuCheckboxItem boxed checked={selected.length === 0 && !display} onSelect={keepOpen} onCheckedChange={() => onChange([])}>
+          {allLabel}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        {options.map((o) => (
+          <DropdownMenuCheckboxItem key={o.value} boxed checked={selected.includes(o.value)} onSelect={keepOpen} onCheckedChange={() => toggle(o.value)}>
+            {o.label}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function SearchableSelect({
   value, onChange, options, allLabel, className,
 }: {

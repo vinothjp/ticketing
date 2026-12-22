@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import UtilizationCharts from './UtilizationCharts';
-import { bandOf, dayKey, h1, monthRange, CR_COLOR, TICKET_COLOR, type UtilReport } from './utilizationMeta';
+import { bandOf, dayKey, h1, monthRange, offDayText, CR_COLOR, TICKET_COLOR, type UtilReport } from './utilizationMeta';
 
 type Mode = 'day' | 'month' | 'range';
 const selectCls = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
@@ -83,7 +83,7 @@ export default function ResourceUtilizationPage() {
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Gauge className="size-6 text-muted-foreground" /> Resource Utilization</h1>
           <p className="text-sm text-muted-foreground">
             Hours booked on tickets and change requests against available hours
-            {data && <> ({data.workingDays} working days × {data.hoursPerDay} h, less approved leave) · {fmtDate(new Date(`${data.from}T00:00:00`))}{data.to !== data.from && <> – {fmtDate(new Date(`${data.to}T00:00:00`))}</>}</>}.
+            {data && <> ({data.workingDays} working days{data.countedTo < data.to && data.countedTo >= data.from && <> up to {fmtDate(new Date(`${data.countedTo}T00:00:00`))}</>} × {data.hoursPerDay} h, less approved leave) · {fmtDate(new Date(`${data.from}T00:00:00`))}{data.to !== data.from && <> – {fmtDate(new Date(`${data.to}T00:00:00`))}</>}</>}.
             {!isAdmin && ' You see yourself and the people who report to you.'}
           </p>
         </div>
@@ -138,7 +138,9 @@ export default function ResourceUtilizationPage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Kpi icon={Users} label="People" value={String(data.summary.people)} />
             <Kpi icon={Clock} label="Hours booked" value={`${h1(data.summary.booked)} h`} sub={`of ${h1(data.summary.available)} h available`} />
-            <Kpi icon={Gauge} label="Utilization" value={`${h1(data.summary.utilization)}%`} tone={bandOf(data.summary.utilization).text} sub={bandOf(data.summary.utilization).label} />
+            {offDayText(data.summary.booked, data.summary.available) != null
+              ? <Kpi icon={Gauge} label="Utilization" value="—" sub={data.summary.booked > 0 ? `${h1(data.summary.booked)} h on a day off` : 'No working hours in this period'} />
+              : <Kpi icon={Gauge} label="Utilization" value={`${h1(data.summary.utilization)}%`} tone={bandOf(data.summary.utilization).text} sub={bandOf(data.summary.utilization).label} />}
             <Kpi icon={Ticket} label="Ticket hours" value={`${h1(data.summary.ticketHours)} h`} color={TICKET_COLOR} sub={`${data.summary.tickets} tickets worked`} />
             <Kpi icon={Activity} label="Change request hours" value={`${h1(data.summary.crHours)} h`} color={CR_COLOR} sub="tasks and UAT defects" />
           </div>
@@ -168,7 +170,7 @@ export default function ResourceUtilizationPage() {
                       <TableCell className="border-r">{h1(g.crHours)}</TableCell>
                       <TableCell className="border-r">{h1(g.booked)}</TableCell>
                       <TableCell className="border-r">{h1(g.available)}</TableCell>
-                      <TableCell><UtilBar pct={g.utilization} /></TableCell>
+                      <TableCell><UtilBar pct={g.utilization} booked={g.booked} available={g.available} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -215,7 +217,7 @@ export default function ResourceUtilizationPage() {
                       <TableCell className="border-r">{h1(r.crHours)}</TableCell>
                       <TableCell className="border-r font-medium">{h1(r.booked)}</TableCell>
                       <TableCell className="border-r" title={r.leaveDays ? `${r.leaveDays} leave day(s) deducted` : undefined}>{h1(r.available)}</TableCell>
-                      <TableCell className="border-r"><UtilBar pct={r.utilization} /></TableCell>
+                      <TableCell className="border-r"><UtilBar pct={r.utilization} booked={r.booked} available={r.available} /></TableCell>
                       <TableCell className={`whitespace-nowrap ${showTeam ? 'border-r' : ''}`}>{r.tickets} / {r.crTasks}</TableCell>
                       {showTeam && (
                         <TableCell title={r.teamPeople ? `${r.teamPeople} people in ${r.name}'s team, ${h1(r.teamBooked)} of ${h1(r.teamAvailable)} h` : undefined}>
@@ -250,8 +252,12 @@ export default function ResourceUtilizationPage() {
   );
 }
 
-function UtilBar({ pct }: { pct: number }) {
+function UtilBar({ pct, booked, available }: { pct: number; booked: number; available: number }) {
   const b = bandOf(pct);
+  const off = offDayText(booked, available);
+  if (off != null) {
+    return <span className={`text-xs font-semibold ${booked > 0 ? 'text-red-700' : 'text-muted-foreground'}`} title={booked > 0 ? 'Hours booked when there were no working hours (a day off or full leave)' : 'No working hours in this period'}>{off}</span>;
+  }
   return (
     <div className="flex items-center gap-2" title={b.label}>
       <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted"><div className={`h-full ${b.bar}`} style={{ width: `${Math.min(100, pct)}%` }} /></div>
@@ -270,9 +276,20 @@ function Kpi({ icon: Icon, label, value, sub, tone, color }: { icon: LucideIcon;
   );
 }
 
+/** Full column names, shown on hover — a narrow column truncates its heading. */
+const HEAD_HINTS: Record<string, string> = {
+  'Ticket h': 'Ticket hours',
+  'CR h': 'Change request hours',
+  Booked: 'Booked hours',
+  Available: 'Available hours',
+  'Tickets / CR': 'Tickets / CR tasks worked',
+  Team: 'Team utilization',
+};
+
 function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  const label = typeof children === 'string' ? children : undefined;
   return (
-    <span className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-muted-foreground">
+    <span title={label && (HEAD_HINTS[label] ?? label)} className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-muted-foreground">
       <Icon className="size-3.5 shrink-0" />
       <span className="truncate">{children}</span>
     </span>

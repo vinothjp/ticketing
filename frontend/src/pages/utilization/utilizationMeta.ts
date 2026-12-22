@@ -10,7 +10,7 @@ export interface UtilRow {
 }
 export interface UtilGroup { label: string; people: number; ticketHours: number; crHours: number; booked: number; available: number; utilization: number }
 export interface UtilReport {
-  from: string; to: string; hoursPerDay: number; workingDays: number; isAdmin: boolean; groupBy: string;
+  from: string; to: string; countedTo: string; hoursPerDay: number; workingDays: number; isAdmin: boolean; groupBy: string;
   summary: { people: number; ticketHours: number; crHours: number; booked: number; available: number; utilization: number; tickets: number };
   groups: UtilGroup[];
   trend: { label: string; ticket: number; cr: number }[];
@@ -31,6 +31,9 @@ export const BANDS = [
 export const bandOf = (pct: number) => BANDS.find((b) => pct < b.max) ?? BANDS[BANDS.length - 1];
 
 export const h1 = (n: number) => `${Math.round(n * 10) / 10}`;
+/** No working hours in the period (a Sunday, a full-leave day): a percentage means nothing, so say what happened. Null when there were hours to work. */
+export const offDayText = (booked: number, available: number) =>
+  available > 0 ? null : booked > 0 ? `Day off · ${h1(booked)} h` : '—';
 export const pad = (n: number) => String(n).padStart(2, '0');
 export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const monthRange = (m: string) => {

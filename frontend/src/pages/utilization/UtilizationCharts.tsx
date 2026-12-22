@@ -29,7 +29,7 @@ function PeopleChart({ people }: { people: UtilReport['chartPeople'] }) {
                 </div>
                 <div className="absolute inset-y-[-2px] w-0.5 bg-foreground/70" style={{ left: `${(p.available / max) * 100}%` }} title={`Available ${h1(p.available)} h`} />
               </div>
-              <span className={`w-14 shrink-0 text-right font-medium ${bandOf(p.utilization).text}`}>{h1(p.utilization)}%</span>
+              <span className={`w-14 shrink-0 text-right font-medium ${p.available > 0 ? bandOf(p.utilization).text : 'text-muted-foreground'}`}>{p.available > 0 ? `${h1(p.utilization)}%` : 'Day off'}</span>
             </div>
           ))}
         </div>
@@ -113,7 +113,7 @@ function GroupChart({ groups, by }: { groups: UtilGroup[]; by: string }) {
               <div className={`h-full rounded ${bandOf(g.utilization).bar}`} style={{ width: `${(g.utilization / max) * 100}%` }} title={`${h1(g.booked)} of ${h1(g.available)} h`} />
               <div className="absolute inset-y-[-2px] w-0.5 bg-foreground/60" style={{ left: `${(100 / max) * 100}%` }} />
             </div>
-            <span className={`w-14 shrink-0 text-right font-medium ${bandOf(g.utilization).text}`}>{h1(g.utilization)}%</span>
+            <span className={`w-14 shrink-0 text-right font-medium ${g.available > 0 ? bandOf(g.utilization).text : 'text-muted-foreground'}`}>{g.available > 0 ? `${h1(g.utilization)}%` : '—'}</span>
           </div>
         ))}
       </div>

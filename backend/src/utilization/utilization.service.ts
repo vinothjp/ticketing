@@ -8,14 +8,15 @@ export type UtilFilters = {
   groupBy?: string; sort?: string; page?: string; pageSize?: string;
 };
 
-/** A working day is Mon–Fri, this many hours (stored nowhere yet — one constant, mirrored in the screen's note). */
-export const HOURS_PER_DAY = 8;
+/** A working day is Mon–Sat, this many hours (team lead: hard-coded for now — not an Organization setting yet; the screen reads it from the response). */
+export const HOURS_PER_DAY = 9;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isAdmin = (a: UtilActor) => a.roles.includes('Admin');
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const dayNo = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / 86_400_000);
 const dayStr = (n: number) => new Date(n * 86_400_000).toISOString().slice(0, 10);
-const isWeekday = (d: string) => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w !== 0 && w !== 6; };
+/** Mon–Sat; only Sunday is off. */
+const isWeekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() !== 0;
 
 export interface UtilRow {
   userId: string; name: string; employeeId: string | null; department: string; managerId: string | null; managerName: string;
@@ -27,7 +28,7 @@ export interface UtilRow {
 /**
  * Resource Utilization (client request): hours each person booked on tickets
  * (`TicketWorklog`) and on change requests (task time + UAT defect time) over a
- * period, against what they could have booked — working days (Mon–Fri) × 8 h,
+ * period, against what they could have booked — working days (Mon–Sat) × 9 h,
  * less their approved leave and permission hours. Utilization = booked ÷ available.
  *
  * Who sees whom follows the Employee Master's manager line: an Admin everyone,
@@ -66,8 +67,13 @@ export class UtilizationService {
     const lo = new Date(`${from}T00:00:00Z`); lo.setUTCDate(lo.getUTCDate() - 1);
     const hi = new Date(`${to}T00:00:00Z`); hi.setUTCDate(hi.getUTCDate() + 2);
 
+    // Internal staff only: a customer admin not linked to a client yet also has no
+    // customerCompanyId, so customer roles are excluded by name too.
     const staff = await this.prisma.user.findMany({
-      where: { clientId: actor.clientId, customerCompanyId: null },
+      where: {
+        clientId: actor.clientId, customerCompanyId: null,
+        userRoles: { none: { role: { name: { in: ['CustomerAdmin', 'Customer'] } } } },
+      },
       select: { id: true, name: true, username: true, employeeId: true, department: true, managerId: true, isActive: true },
     });
     const byId = new Map(staff.map((u) => [u.id, u]));
@@ -106,19 +112,24 @@ export class UtilizationService {
     // ---- what could have been booked ---------------------------------------------
     const weekdays: string[] = [];
     for (let n = dayNo(from); n <= dayNo(to); n++) if (isWeekday(dayStr(n))) weekdays.push(dayStr(n));
+    // Available hours stop at today: days still to come could not have been worked yet,
+    // so a period still running (this month) counts only its days so far.
+    const today = this.dayOf(new Date(), tz, false);
+    const countedTo = to < today ? to : today;
+    const workdays = weekdays.filter((d) => d <= countedTo);
     const leaves = await this.prisma.leaveRequest.findMany({
-      where: { clientId: actor.clientId, status: 'APPROVED', fromDate: { lte: to }, toDate: { gte: from } },
+      where: { clientId: actor.clientId, status: 'APPROVED', fromDate: { lte: countedTo }, toDate: { gte: from } },
       select: { userId: true, kind: true, fromDate: true, toDate: true, dayPart: true, minutes: true },
     });
     const leaveDays = new Map<string, number>();
     const permMinutes = new Map<string, number>();
     for (const l of leaves) {
       if (l.kind === 'PERMISSION') { permMinutes.set(l.userId, (permMinutes.get(l.userId) ?? 0) + l.minutes); continue; }
-      const days = weekdays.filter((d) => d >= l.fromDate && d <= l.toDate).length * (l.dayPart === 'FULL' ? 1 : 0.5);
+      const days = workdays.filter((d) => d >= l.fromDate && d <= l.toDate).length * (l.dayPart === 'FULL' ? 1 : 0.5);
       leaveDays.set(l.userId, (leaveDays.get(l.userId) ?? 0) + days);
     }
     const availableFor = (id: string) =>
-      Math.max(0, (weekdays.length - (leaveDays.get(id) ?? 0)) * HOURS_PER_DAY - (permMinutes.get(id) ?? 0) / 60);
+      Math.max(0, (workdays.length - (leaveDays.get(id) ?? 0)) * HOURS_PER_DAY - (permMinutes.get(id) ?? 0) / 60);
 
     // ---- subtree roll-ups (a person plus everyone beneath them) -------------------
     const kids = new Map<string, string[]>();
@@ -145,7 +156,11 @@ export class UtilizationService {
         const a = acc.get(u.id);
         const booked = (a?.t ?? 0) + (a?.c ?? 0);
         const available = availableFor(u.id);
-        const team = kids.has(u.id) ? [...subtree(u.id)] : [];
+        // Someone who has left counts in the team only if they booked hours in the period —
+        // otherwise their full available hours would drag the team's figure down.
+        const inTeam = (id: string) => !!byId.get(id)?.isActive || (acc.get(id)?.t ?? 0) + (acc.get(id)?.c ?? 0) > 0;
+        const members = kids.has(u.id) ? [...subtree(u.id)].filter(inTeam) : [];
+        const team = members.some((id) => id !== u.id) ? members : [];
         const teamBooked = team.reduce((n, id) => n + (acc.get(id)?.t ?? 0) + (acc.get(id)?.c ?? 0), 0);
         const teamAvailable = team.reduce((n, id) => n + availableFor(id), 0);
         const department = u.department?.trim() || 'No department';
@@ -174,7 +189,8 @@ export class UtilizationService {
         booked: r2(booked), available: r2(available), utilization: available > 0 ? r2((booked / available) * 100) : 0,
       };
     };
-    const summary = { ...sum(rows), tickets: new Set(wl.filter((w) => rows.some((r) => r.userId === w.userId)).map((w) => w.ticketId)).size };
+    // Tickets worked inside the period only (the worklog fetch reaches a day either side for time zones).
+    const summary = { ...sum(rows), tickets: new Set(rows.flatMap((r) => [...(acc.get(r.userId)?.tickets ?? [])])).size };
     const groups = groupBy
       ? [...new Set(rows.map((r) => r.group))].sort((a, b) => a.localeCompare(b)).map((g) => ({ label: g, ...sum(rows.filter((r) => r.group === g)) }))
       : [];
@@ -201,7 +217,7 @@ export class UtilizationService {
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(pages, Math.max(1, Number(f.page) || 1));
     return {
-      from, to, hoursPerDay: HOURS_PER_DAY, workingDays: weekdays.length, isAdmin: isAdmin(actor), groupBy,
+      from, to, countedTo, hoursPerDay: HOURS_PER_DAY, workingDays: workdays.length, isAdmin: isAdmin(actor), groupBy,
       summary, groups, trend, trendUnit: monthly ? 'month' : 'day', chartPeople, departments, managers,
       items: opts.all ? rows : rows.slice((page - 1) * pageSize, page * pageSize), total, page, pageSize, pages,
     };
@@ -210,6 +226,9 @@ export class UtilizationService {
   async exportBook(actor: UtilActor, f: UtilFilters) {
     const rep = await this.report(actor, f, { all: true });
     const pct = (n: number | null) => (n == null ? '' : `${n}%`);
+    // No working hours in the period (a Sunday, a full-leave day): hours booked then are day-off work, not 0%.
+    const util = (x: { booked: number; available: number; utilization: number }) =>
+      x.available > 0 ? x.utilization : x.booked > 0 ? 'Day off' : '';
     const cols: SheetColumn<UtilRow>[] = [
       ...(rep.groupBy ? [{ header: rep.groupBy === 'department' ? 'Department group' : 'Manager group', value: (r: UtilRow) => r.group, width: 22 }] : []),
       { header: 'Employee ID', value: (r) => r.employeeId ?? '', width: 14 },
@@ -221,7 +240,7 @@ export class UtilizationService {
       { header: 'Booked hours', value: (r) => r.booked, width: 12 },
       { header: 'Available hours', value: (r) => r.available, width: 14 },
       { header: 'Leave days', value: (r) => r.leaveDays, width: 10 },
-      { header: 'Utilization %', value: (r) => r.utilization, width: 12 },
+      { header: 'Utilization %', value: (r) => util(r), width: 12 },
       { header: 'Tickets worked', value: (r) => r.tickets, width: 12 },
       { header: 'CR tasks / defects', value: (r) => r.crTasks, width: 14 },
       { header: 'Team size', value: (r) => r.teamPeople || '', width: 10 },
@@ -234,7 +253,7 @@ export class UtilizationService {
       { header: 'Change request hours', value: (g) => g.crHours, width: 16 },
       { header: 'Booked hours', value: (g) => g.booked, width: 12 },
       { header: 'Available hours', value: (g) => g.available, width: 14 },
-      { header: 'Utilization %', value: (g) => g.utilization, width: 12 },
+      { header: 'Utilization %', value: (g) => util(g), width: 12 },
     ];
     const book = exportWorkbook([
       { name: 'Utilization', columns: cols, rows: rep.items as UtilRow[] },

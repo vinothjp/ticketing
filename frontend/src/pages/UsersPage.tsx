@@ -271,7 +271,7 @@ export default function UsersPage() {
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex items-center justify-between max-md:flex-wrap max-md:gap-3">
         <h1 className="text-2xl font-bold text-foreground">Users</h1>
         <div className="flex flex-wrap items-center gap-2">
           {/* The Users screen's own sheet: login fields + Roles. Employee details import on Employee Master. */}

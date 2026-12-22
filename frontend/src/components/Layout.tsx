@@ -15,6 +15,7 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
+  Menu,
   ShieldCheck,
   Lock,
   Ticket,
@@ -78,10 +79,24 @@ function LiveClock() {
   const fmt = `${String(now.getDate()).padStart(2, '0')} ${months[now.getMonth()]} ${now.getFullYear()}`;
   const time = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
   return (
-    <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+    <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground max-md:hidden">
       {fmt} &bull; {time}
     </span>
   );
+}
+
+// Phone width (below Tailwind's `md`, 768px). Everything the phone layout
+// changes keys on this or on `max-md:` classes, so a laptop never sees it.
+const PHONE_QUERY = '(max-width: 767.98px)';
+function useIsPhone() {
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE_QUERY);
+    const onChange = () => setPhone(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return phone;
 }
 
 interface NavItem {
@@ -314,14 +329,25 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
   const navigate = useNavigate();
   const { prefs } = usePrefs();
   const [collapsedState, setCollapsed] = useState(false);
+  const isPhone = useIsPhone();
+  // On a phone the sidebar is a slide-in drawer over the page, closed by
+  // default and on every navigation (adjusted during render, not in an effect).
+  const [phoneNavOpen, setPhoneNavOpen] = useState(false);
+  const { pathname } = useLocation();
+  const [navPath, setNavPath] = useState(pathname);
+  if (pathname !== navPath) {
+    setNavPath(pathname);
+    setPhoneNavOpen(false);
+  }
   // 'lite' is the icon-only rail, so it pins the same `collapsed` state the
-  // header toggle drives; 'topbar' drops the aside entirely.
+  // header toggle drives; 'topbar' drops the aside entirely. The phone drawer
+  // is always full width, whatever the laptop preference is.
   const sidebarHidden = prefs.nav === 'topbar';
-  const collapsed = prefs.nav === 'lite' || collapsedState;
+  const collapsed = !isPhone && (prefs.nav === 'lite' || collapsedState);
   // The sidebar is fixed, and portalled overlays land on <body> outside <main>.
   // Publishing its width lets a full-screen overlay stay inside the content area
   // instead of covering the nav (see the CR Workflow dialog).
-  const contentLeft = sidebarHidden ? '0px' : collapsed ? '4rem' : '15rem';
+  const contentLeft = sidebarHidden || isPhone ? '0px' : collapsed ? '4rem' : '15rem';
   useEffect(() => {
     document.documentElement.style.setProperty('--app-content-left', contentLeft);
   }, [contentLeft]);
@@ -453,12 +479,20 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
 
   return (
     <div className="flex min-h-screen">
+      {!sidebarHidden && isPhone && phoneNavOpen && (
+        <div className="fixed inset-0 z-40 bg-black/40 md:hidden" aria-hidden onClick={() => setPhoneNavOpen(false)} />
+      )}
       {!sidebarHidden && (
         <aside
           className={cn(
             'fixed top-0 left-0 flex h-screen flex-col overflow-y-auto bg-sidebar px-3 py-6 text-sidebar-foreground transition-[width] duration-200',
             collapsed ? 'w-16' : 'w-60',
+            'max-md:z-50 max-md:h-dvh max-md:shadow-xl max-md:transition-transform',
+            !phoneNavOpen && 'max-md:-translate-x-full',
           )}
+          // A tap on any link closes the phone drawer (the route change does too,
+          // but a tap on the page already open changes no route).
+          onClick={(e) => { if (isPhone && (e.target as HTMLElement).closest('a')) setPhoneNavOpen(false); }}
         >
           <div className={cn('mb-6 flex items-center px-2', collapsed && 'justify-center px-0')}>
             {!collapsed && (
@@ -517,21 +551,34 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
         className={cn(
           'flex min-h-screen min-w-0 flex-1 flex-col transition-[margin] duration-200',
           sidebarHidden ? 'ml-0' : collapsed ? 'ml-16' : 'ml-60',
+          // Phone: the drawer floats over the page, and nothing inside may widen
+          // the page past the screen (clip, not hidden, so sticky bars still stick).
+          'max-md:ml-0 max-md:overflow-x-clip',
         )}
       >
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-4 border-b bg-background px-4">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-4 border-b bg-background px-4 max-md:gap-2 max-md:px-2">
           {prefs.nav === 'sidebar' && (
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
-              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground max-md:hidden"
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
             </button>
           )}
+          {!sidebarHidden && (
+            <button
+              type="button"
+              onClick={() => setPhoneNavOpen(true)}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground md:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="size-5" />
+            </button>
+          )}
 
-          <div className="flex min-w-0 shrink-0 items-center gap-2 border-r pr-4">
+          <div className="flex min-w-0 shrink-0 items-center gap-2 border-r pr-4 max-md:border-r-0 max-md:pr-0" data-phone-crowded-hide>
             {isSuperAdmin ? (
               <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                 <ShieldCheck className="size-4" />
@@ -543,7 +590,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
                 <Building2 className="size-4" />
               </div>
             )}
-            <span className="max-w-[160px] truncate text-sm font-semibold text-foreground">
+            <span className="max-w-[160px] truncate text-sm font-semibold text-foreground max-md:hidden">
               {isSuperAdmin ? 'Platform Admin' : (brand?.name ?? 'Ticket Management System')}
             </span>
           </div>
@@ -554,7 +601,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
             <span
               title={INACTIVE_CLIENT_HINT}
               aria-disabled="true"
-              className="flex size-8 shrink-0 cursor-not-allowed items-center justify-center rounded-lg bg-primary text-primary-foreground opacity-50"
+              className="flex size-8 shrink-0 cursor-not-allowed items-center justify-center rounded-lg bg-primary text-primary-foreground opacity-50" data-phone-crowded-hide
             >
               <Plus className="size-4" />
             </span>
@@ -565,7 +612,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
               onClick={opensTab('/tickets/new', true)}
               data-opens-tab
               title="Create Ticket"
-              className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:bg-primary/90" data-phone-crowded-hide
             >
               <Plus className="size-4" />
             </Link>
@@ -576,7 +623,8 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
           <LiveClock />
           {/* A page may portal a chip in here, just left of the bell (the New
               Ticket form's support-hours balance). `contents` keeps it out of the
-              row's spacing while empty. */}
+              row's spacing while empty. On a phone, while it holds a chip, the
+              logo and the + button give it their room (data-phone-crowded-hide, index.css). */}
           <div id="header-slot" className="contents" />
           <NotificationBell />
 
@@ -593,7 +641,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
                 {/* Full name only — the username and roles are shown inside the menu. */}
                 <div className="truncate text-sm font-medium text-foreground">{displayName}</div>
               </div>
-              <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+              <ChevronDown className="size-4 shrink-0 text-muted-foreground max-md:hidden" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-h-[80vh] w-72 overflow-y-auto">
               <PreferencesMenu />

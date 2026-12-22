@@ -128,7 +128,7 @@ export default function SspTicketListPage() {
             Tickets closed or rejected in the previous system · {total.toLocaleString()} of {(facets?.total ?? 0).toLocaleString()}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:flex-wrap">
           {isAdmin && (
             <ImportExportBar
               noun="SSP closed tickets"

@@ -699,11 +699,11 @@ export default function TicketDetailPage() {
       {/* Ticket identity, the contract pool and Reply stay put while the body
           scrolls. `--app-top` clears Layout's own sticky header and tab strip; the negative margin
           lets the bar span the full width of the p-8 content column. */}
-      <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 mb-6 border-b bg-background/95 px-8 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 mb-6 border-b bg-background/95 px-8 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 max-md:bg-background max-md:supports-[backdrop-filter]:bg-background">
         {/* One row, on every tab: the subject gives way before the chips do, so the
             time and contract figures never wrap onto a second line. */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-x-3">
+        <div className="flex items-center justify-between gap-3 max-md:flex-wrap max-md:gap-y-2">
+          <div className="flex min-w-0 flex-1 items-center gap-x-3 max-md:basis-full">
             <span className="shrink-0 text-sm text-muted-foreground">#{ticket.ticketNumber}</span>
             <h1 className="min-w-0 truncate text-xl font-bold text-foreground" title={ticket.subject}>{ticket.subject}</h1>
             <Badge variant={priority.code === 'P1' ? 'destructive' : 'secondary'} className="shrink-0">{priority.label}</Badge>
@@ -713,7 +713,7 @@ export default function TicketDetailPage() {
               </span>
             ))}
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 max-md:shrink max-md:flex-wrap">
             {/* Estimated hours · Time logged · Support hours left (client request).
                 The estimate is what the client's support hours are charged. */}
             {takesEstimate && (

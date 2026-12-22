@@ -119,12 +119,12 @@ const CR_STAGE_TONE: Record<string, Tone> = {
 
 /** One count tile: icon disc, label, number. A link when it has somewhere to go. */
 function Tile({ to, icon, label, value, tone }: { to?: string; icon: ReactNode; label: string; value: ReactNode; tone: Tone }) {
-  const cls = 'flex min-w-0 items-center gap-3 rounded-2xl border px-4 py-3.5 transition-shadow';
+  const cls = 'flex min-w-0 items-center gap-3 rounded-2xl border px-4 py-3.5 transition-shadow max-md:gap-1.5 max-md:px-2.5';
   const body = (
     <>
-      <span className="flex size-11 shrink-0 items-center justify-center rounded-full text-white [&>svg]:size-5" style={{ background: tone.iconBg }}>{icon}</span>
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-full text-white [&>svg]:size-5 max-md:size-7 max-md:[&>svg]:size-4" style={{ background: tone.iconBg }}>{icon}</span>
       <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-medium" title={label} style={{ color: INK }}>{label}</span>
+        <span className="truncate text-sm font-medium max-md:whitespace-normal max-md:text-xs max-md:leading-tight" title={label} style={{ color: INK }}>{label}</span>
         <span className="truncate text-[26px] font-bold leading-tight" style={{ color: INK }}>{value}</span>
       </span>
     </>
@@ -135,7 +135,7 @@ function Tile({ to, icon, label, value, tone }: { to?: string; icon: ReactNode; 
     : <div className={cls} style={style}>{body}</div>;
 }
 
-const TILE_GRID = 'grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6';
+const TILE_GRID = 'grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6 max-md:gap-2.5';
 
 /** A native date box dressed like the header dropdowns. */
 function DateBox({ value, onChange, label, min, max }: { value: string; onChange: (v: string) => void; label: string; min?: string; max?: string }) {
@@ -530,7 +530,7 @@ export default function DashboardPage() {
             Planning, as on the Change Request screens. */}
         {showCr && (
           <Panel title="Change Requests" icon={<ArrowLeftRight />}>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-4 max-md:gap-2.5">
               {crStages.map((st) => (
                 <Tile
                   key={st}
@@ -549,7 +549,7 @@ export default function DashboardPage() {
             Staff only; like the ticket tiles, each opens the Projects list — filtered to that health. */}
         {!isCustomer && projectSummary && (
           <Panel title="Projects" icon={<Briefcase />}>
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 max-md:gap-2.5">
               <Tile to="/projects" icon={<Activity />} label="Active projects" value={projectSummary.active} tone={TONES.blue} />
               <Tile to="/projects?health=on-track" icon={<TrendingUp />} label="On track" value={projectSummary.onTrack} tone={TONES.green} />
               <Tile to="/projects?health=at-risk" icon={<TriangleAlert />} label="At risk" value={projectSummary.atRisk} tone={TONES.amber} />

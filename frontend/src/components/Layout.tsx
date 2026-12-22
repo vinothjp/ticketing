@@ -134,6 +134,8 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/attendance', label: 'Attendance / Field Visit', icon: MapPinCheckInside },
       // Leave and permission requests, approved by the reporting manager (client request) — staff only.
       { to: '/leave', label: 'Leave & Permission', icon: CalendarClock },
+      // Booked vs available hours per person from tickets and change requests (client request) — staff only.
+      { to: '/resource-utilization', label: 'Resource Utilization', icon: Gauge },
       { to: '/client-visits', label: 'Client Visits', icon: ClipboardList },
       // Announcements + the newsletter: every staff member reads them; only an Admin writes.
       // Customers never get it (their Workspace is narrowed to an allow-list below).

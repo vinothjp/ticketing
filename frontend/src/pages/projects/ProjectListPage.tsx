@@ -147,7 +147,7 @@ export default function ProjectListPage() {
   return (
     <div>
       {ConfirmDialog}
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex items-center justify-between max-md:flex-wrap max-md:gap-3">
         <h1 className="text-2xl font-bold text-foreground">Projects</h1>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => navigate('/projects/analytics')}>

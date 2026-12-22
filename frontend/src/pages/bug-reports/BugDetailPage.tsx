@@ -99,7 +99,7 @@ export default function BugDetailPage() {
       </Button>
 
       {/* One row: identity on the left, Save on the right. */}
-      <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 mb-6 border-b bg-background/95 px-8 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 mb-6 border-b bg-background/95 px-8 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 max-md:bg-background max-md:supports-[backdrop-filter]:bg-background">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-x-3">
             <span className="shrink-0 text-sm text-muted-foreground">#{bug.bugNumber}</span>

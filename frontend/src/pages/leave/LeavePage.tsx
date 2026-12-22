@@ -120,7 +120,7 @@ export default function LeavePage() {
 
       {/* The tabs and New request share one row (client request) — no gap under the heading. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Tabs value={scope} onValueChange={setTab}>
+        <Tabs value={scope} onValueChange={setTab} className="max-md:max-w-full">
           <TabsList>
             <TabsTrigger value="mine">My requests</TabsTrigger>
             {(summary?.awaitingMe ?? 0) > 0 || hasTeam || isAdmin ? (
@@ -160,10 +160,10 @@ export default function LeavePage() {
             {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
         )}
-        <div className="flex items-center gap-1 text-sm">
-          <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="w-40" title="From" />
+        <div className="flex items-center gap-1 text-sm max-md:w-full">
+          <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="w-40 max-md:w-auto max-md:min-w-0 max-md:flex-1" title="From" />
           <span className="text-muted-foreground">to</span>
-          <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="w-40" title="To" />
+          <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="w-40 max-md:w-auto max-md:min-w-0 max-md:flex-1" title="To" />
         </div>
         {hasFilters && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}
         <div className="ml-auto flex flex-wrap items-center gap-2">

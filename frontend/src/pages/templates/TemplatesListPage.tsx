@@ -118,7 +118,7 @@ export default function TemplatesListPage() {
                   <Icon className="size-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 max-md:flex-wrap max-md:gap-y-1">
                     <Link to={`/admin/templates/${t.id}`} className="truncate font-medium text-foreground hover:underline">
                       {t.name}
                     </Link>

@@ -136,7 +136,7 @@ export default function ChangeRequestListPage() {
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex items-center justify-between max-md:flex-wrap max-md:gap-3">
         <h1 className="text-2xl font-bold text-foreground">Change Request</h1>
         {/* Only an Admin raises a CR for a customer (customers raise their own). */}
         {isAdmin && (

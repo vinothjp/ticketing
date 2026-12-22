@@ -371,7 +371,7 @@ export default function TicketListPage() {
               : `${sorted.length} of ${scoped.length}`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-md:flex-wrap">
           {/* Admin only: the template is SSP's Ticket Pending Report (open tickets carried over). */}
           {isAdmin && (
             <ImportExportBar

@@ -365,10 +365,10 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
         <select value={locationType} onChange={(e) => setLocationType(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
           <option value="">All locations</option><option value="OFFICE">Office</option><option value="CUSTOMER_VISIT">Customer visit</option>
         </select>
-        <div className="flex items-center gap-1 text-sm">
-          <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="w-40" />
+        <div className="flex items-center gap-1 text-sm max-md:w-full">
+          <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="w-40 max-md:w-auto max-md:min-w-0 max-md:flex-1" />
           <span className="text-muted-foreground">to</span>
-          <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="w-40" />
+          <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="w-40 max-md:w-auto max-md:min-w-0 max-md:flex-1" />
         </div>
         {team && <Button variant="outline" className="ml-auto" onClick={() => void exportSheet()}><Download className="size-4" /> Export</Button>}
       </div>

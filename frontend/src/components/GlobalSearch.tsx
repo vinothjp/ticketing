@@ -154,7 +154,7 @@ export default function GlobalSearch() {
       )}
 
       {showPanel && (
-        <div className="absolute top-full left-0 z-50 mt-1 max-h-96 w-[22rem] overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg">
+        <div className="absolute top-full left-0 z-50 mt-1 max-h-96 w-[22rem] overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg max-md:fixed max-md:inset-x-2 max-md:top-14 max-md:w-auto">
           {ordered.length === 0 ? (
             <div className="px-3 py-6 text-center text-sm text-muted-foreground">
               {isFetching ? 'Searching…' : `No matches for “${debounced}”`}

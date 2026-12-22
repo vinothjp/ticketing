@@ -149,3 +149,9 @@
 }
 .prompt-glow { animation: prompt-glow 1s ease-out; }
 @media (prefers-reduced-motion: reduce) { .prompt-glow { animation: none; } }
+
+/* Phone header: while a page puts a chip in the header slot (New Ticket's
+   support-hours balance), the logo and the + button make room for it. */
+@media (width < 48rem) {
+  header:has(#header-slot > *) [data-phone-crowded-hide] { display: none; }
+}

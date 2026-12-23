@@ -8,6 +8,8 @@ export type UtilFilters = {
   groupBy?: string; sort?: string; page?: string; pageSize?: string;
   /** Which work the report counts (client request): `ticket` (default), `cr`, or `all`. */
   kind?: string;
+  /** The employee page's status filters (its export follows them): a ticket / CR status label. */
+  ticketStatus?: string; crStatus?: string;
 };
 export type UtilKind = 'ticket' | 'cr' | 'all';
 const kindOf = (k?: string): UtilKind => (k === 'cr' || k === 'all' ? k : 'ticket');
@@ -284,11 +286,13 @@ export class UtilizationService {
   }
 
   /**
-   * One employee's work behind their row (client request): every ticket and change
-   * request they booked time on in the period, each with its entries — date, task,
-   * hours, note — following the Tickets / Change requests / All choice. Visibility
-   * and the headline figures come from `report()` itself, so they always match the
-   * main table; someone the viewer can't see there reads as not found.
+   * One employee's tickets and change requests (client request — kept simple):
+   * the tickets they are the assigned agent of, and the CRs they are an agent of
+   * (functional or FSD approval), that were open at some point in the period —
+   * raised by its last day and not finished before its first — each with its
+   * current status and the hours this person booked on it in the period. Visibility
+   * and the headline figures come from `report()`, so someone outside the viewer's
+   * report reads as not found.
    */
   async employeeWork(actor: UtilActor, userId: string, f: UtilFilters) {
     const rep = await this.report(actor, { from: f.from, to: f.to, kind: f.kind }, { all: true, userId });
@@ -299,91 +303,119 @@ export class UtilizationService {
     const lo = new Date(`${from}T00:00:00Z`); lo.setUTCDate(lo.getUTCDate() - 1);
     const hi = new Date(`${to}T00:00:00Z`); hi.setUTCDate(hi.getUTCDate() + 2);
     const inRange = (d: string) => d >= from && d <= to;
-    const pad = (n: number | null | undefined) => (n == null ? '' : String(n).padStart(3, '0'));
+    const day = (d: Date) => this.dayOf(d, tz, false);
 
-    type Entry = { date: string; task: string; hours: number; note: string | null };
-    type Work = { type: 'ticket' | 'cr'; id: string; number: string; title: string; client: string; hours: number; entries: Entry[] };
-    const work = new Map<string, Work>();
-    const put = (w: Omit<Work, 'hours' | 'entries'>, e: Entry) => {
-      const key = `${w.type}:${w.id}`;
-      const item = work.get(key) ?? { ...w, hours: 0, entries: [] };
-      item.hours += e.hours; item.entries.push(e); work.set(key, item);
-    };
+    type Item = { type: 'ticket' | 'cr'; id: string; number: string; title: string; client: string; status: string; stage: string | null; role: string | null; hours: number };
+    const tickets: Item[] = [];
+    const crs: Item[] = [];
+    // Every status on the tenant's lists, in list order — the page's filters offer all of them, not just those present.
+    const [ticketStatusOptions, crStatusOptions] = await Promise.all([
+      this.prisma.picklistOption.findMany({ where: { clientId: actor.clientId, listKey: 'ticketStatus', isActive: true }, orderBy: { sortOrder: 'asc' }, select: { label: true } }),
+      this.prisma.changeRequestOption.findMany({ where: { clientId: actor.clientId, listKey: 'status', isActive: true }, orderBy: { sortOrder: 'asc' }, select: { label: true } }),
+    ]).then(([t, c]) => [t.map((o) => o.label), c.map((o) => o.label)]);
 
     if (rep.kind !== 'cr') {
-      const logs = await this.prisma.ticketWorklog.findMany({
-        where: { clientId: actor.clientId, userId, workDate: { gte: lo, lt: hi } },
-        select: {
-          hours: true, workDate: true, note: true, taskTitle: true, task: { select: { taskNumber: true } },
-          ticket: { select: { id: true, ticketNumber: true, subject: true, description: true, customerCompany: { select: { name: true } } } },
-        },
+      const labels = new Map((await this.prisma.picklistOption.findMany({
+        where: { clientId: actor.clientId, listKey: 'ticketStatus' }, select: { value: true, label: true },
+      })).map((o) => [o.value, o.label]));
+      const held = await this.prisma.ticket.findMany({
+        where: { clientId: actor.clientId, technicians: { some: { userId } }, createdAt: { lt: hi } },
+        select: { id: true, ticketNumber: true, subject: true, description: true, ticketStatus: true, statusChangedAt: true, createdAt: true, customerCompany: { select: { name: true } } },
       });
-      for (const w of logs) {
-        const date = this.dayOf(w.workDate, tz, true);
-        if (!inRange(date)) continue;
-        const task = w.task ? `T-${pad(w.task.taskNumber)} ${w.taskTitle ?? ''}`.trim() : w.taskTitle || 'Resolution (no task)';
-        // A ticket reads by its description (client request), the subject only when that is empty.
-        const about = w.ticket.description?.replace(/\s+/g, ' ').trim() || w.ticket.subject;
-        put({ type: 'ticket', id: w.ticket.id, number: w.ticket.ticketNumber, title: about, client: w.ticket.customerCompany?.name ?? 'Internal' },
-          { date, task, hours: Number(w.hours), note: w.note });
-      }
-    }
-    if (rep.kind !== 'ticket') {
-      const cr = { select: { id: true, crNumber: true, title: true, customer: true } } as const;
-      const [tasks, defects] = await Promise.all([
-        this.prisma.changeRequestTaskTime.findMany({
-          where: { userId, task: { clientId: actor.clientId }, createdAt: { gte: lo, lt: hi } },
-          select: { hours: true, createdAt: true, note: true, task: { select: { taskNumber: true, title: true, changeRequest: cr } } },
-        }),
-        this.prisma.changeRequestUatDefectTime.findMany({
-          where: { userId, defect: { clientId: actor.clientId }, createdAt: { gte: lo, lt: hi } },
-          select: { hours: true, createdAt: true, note: true, defect: { select: { defectNumber: true, description: true, changeRequest: cr } } },
-        }),
-      ]);
-      const crItem = (c: { id: string; crNumber: string; title: string; customer: string | null }) =>
-        ({ type: 'cr' as const, id: c.id, number: c.crNumber, title: c.title, client: c.customer ?? 'Internal' });
-      for (const t of tasks) {
-        const date = this.dayOf(t.createdAt, tz, false);
-        if (inRange(date)) put(crItem(t.task.changeRequest), { date, task: `Task ${t.task.taskNumber}: ${t.task.title}`, hours: Number(t.hours), note: t.note });
-      }
-      for (const d of defects) {
-        const date = this.dayOf(d.createdAt, tz, false);
-        if (inRange(date)) put(crItem(d.defect.changeRequest), { date, task: `Defect D-${pad(d.defect.defectNumber)}: ${d.defect.description}`, hours: Number(d.hours), note: d.note });
+      const FINISHED = ['resolved', 'closed', 'rejected', 'duplicate'];
+      const live = held.filter((t) => {
+        if (day(t.createdAt) > to) return false;
+        const label = (labels.get(t.ticketStatus) ?? t.ticketStatus).trim().toLowerCase();
+        // Finished before the period began: not part of it.
+        return !(FINISHED.includes(label) && day(t.statusChangedAt ?? t.createdAt) < from);
+      });
+      const logs = live.length ? await this.prisma.ticketWorklog.findMany({
+        where: { clientId: actor.clientId, userId, ticketId: { in: live.map((t) => t.id) }, workDate: { gte: lo, lt: hi } },
+        select: { ticketId: true, hours: true, workDate: true },
+      }) : [];
+      const hours = new Map<string, number>();
+      for (const w of logs) if (inRange(this.dayOf(w.workDate, tz, true))) hours.set(w.ticketId, (hours.get(w.ticketId) ?? 0) + Number(w.hours));
+      for (const t of live) {
+        tickets.push({
+          type: 'ticket', id: t.id, number: t.ticketNumber,
+          // A ticket reads by its description (client request), the subject only when that is empty.
+          title: t.description?.replace(/\s+/g, ' ').trim() || t.subject,
+          client: t.customerCompany?.name ?? 'Internal', status: labels.get(t.ticketStatus) ?? t.ticketStatus,
+          stage: null, role: null, hours: r2(hours.get(t.id) ?? 0),
+        });
       }
     }
 
-    const leaves = await this.prisma.leaveRequest.findMany({
-      where: { clientId: actor.clientId, userId, status: 'APPROVED', fromDate: { lte: to }, toDate: { gte: from } },
-      select: { requestNumber: true, kind: true, leaveType: true, fromDate: true, toDate: true, dayPart: true, minutes: true, startTime: true, endTime: true },
-      orderBy: { fromDate: 'asc' },
-    });
-    const items = [...work.values()]
-      .map((w) => ({ ...w, hours: r2(w.hours), entries: w.entries.map((e) => ({ ...e, hours: r2(e.hours) })).sort((a, b) => a.date.localeCompare(b.date)) }))
-      .sort((a, b) => b.hours - a.hours || a.number.localeCompare(b.number));
+    if (rep.kind !== 'ticket') {
+      const labels = new Map((await this.prisma.changeRequestOption.findMany({
+        where: { clientId: actor.clientId, listKey: 'status' }, select: { value: true, label: true },
+      })).map((o) => [o.value, o.label]));
+      const held = await this.prisma.changeRequest.findMany({
+        where: { clientId: actor.clientId, OR: [{ functionalAgentUserId: userId }, { fsdAgentUserId: userId }], createdAt: { lt: hi } },
+        select: { id: true, crNumber: true, title: true, customer: true, status: true, stage: true, functionalAgentUserId: true, fsdAgentUserId: true, createdAt: true, updatedAt: true },
+      });
+      const live = held.filter((c) => {
+        if (day(c.createdAt) > to) return false;
+        const label = (labels.get(c.status) ?? c.status).trim().toLowerCase();
+        const finished = c.stage === 'Close' || ['rejected', 'cancelled', 'canceled'].includes(label);
+        return !(finished && day(c.updatedAt) < from);
+      });
+      const ids = live.map((c) => c.id);
+      const [taskTime, defectTime] = ids.length ? await Promise.all([
+        this.prisma.changeRequestTaskTime.findMany({
+          where: { userId, task: { changeRequestId: { in: ids } }, createdAt: { gte: lo, lt: hi } },
+          select: { hours: true, createdAt: true, task: { select: { changeRequestId: true } } },
+        }),
+        this.prisma.changeRequestUatDefectTime.findMany({
+          where: { userId, defect: { changeRequestId: { in: ids } }, createdAt: { gte: lo, lt: hi } },
+          select: { hours: true, createdAt: true, defect: { select: { changeRequestId: true } } },
+        }),
+      ]) : [[], []];
+      const hours = new Map<string, number>();
+      for (const t of taskTime) if (inRange(day(t.createdAt))) hours.set(t.task.changeRequestId, (hours.get(t.task.changeRequestId) ?? 0) + Number(t.hours));
+      for (const d of defectTime) if (inRange(day(d.createdAt))) hours.set(d.defect.changeRequestId, (hours.get(d.defect.changeRequestId) ?? 0) + Number(d.hours));
+      for (const c of live) {
+        const role = [c.functionalAgentUserId === userId && 'Functional agent', c.fsdAgentUserId === userId && 'FSD approval agent'].filter(Boolean).join(' · ');
+        crs.push({
+          type: 'cr', id: c.id, number: c.crNumber, title: c.title, client: c.customer ?? 'Internal',
+          status: labels.get(c.status) ?? c.status,
+          // The Commercial stage is the Admins' alone: anyone else reads it as Planning.
+          stage: c.stage === 'Commercial' && !isAdmin(actor) ? 'Planning' : c.stage,
+          role, hours: r2(hours.get(c.id) ?? 0),
+        });
+      }
+    }
+
+    const byNumber = (a: Item, b: Item) => b.number.localeCompare(a.number);
+    const count = (list: Item[]) => Object.entries(list.reduce<Record<string, number>>((m, i) => ({ ...m, [i.status]: (m[i.status] ?? 0) + 1 }), {}))
+      .map(([status, n]) => ({ status, count: n })).sort((a, b) => b.count - a.count || a.status.localeCompare(b.status));
     return {
       from, to, countedTo: rep.countedTo, kind: rep.kind, hoursPerDay: rep.hoursPerDay, workingDays: rep.workingDays,
-      employee: row, leaves, items,
+      employee: row,
+      tickets: tickets.sort(byNumber), crs: crs.sort(byNumber),
+      ticketStatusCounts: count(tickets), crStatusCounts: count(crs), ticketStatusOptions, crStatusOptions,
     };
   }
 
   async employeeExport(actor: UtilActor, userId: string, f: UtilFilters) {
     const rep = await this.employeeWork(actor, userId, f);
-    type Line = { date: string; type: string; number: string; client: string; title: string; task: string; hours: number; note: string };
-    const lines: Line[] = rep.items.flatMap((w) => w.entries.map((e) => ({
-      date: e.date, type: w.type === 'ticket' ? 'Ticket' : 'Change request', number: w.number, client: w.client, title: w.title,
-      task: e.task, hours: e.hours, note: e.note ?? '',
-    }))).sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number));
+    type Line = { type: string; number: string; client: string; title: string; status: string; stage: string; role: string; hours: number };
+    // The page's status filters, so the sheet is what the screen shows.
+    const pick = (list: typeof rep.tickets, status?: string) => (status ? list.filter((i) => i.status === status) : list);
+    const lines: Line[] = [...pick(rep.tickets, f.ticketStatus), ...pick(rep.crs, f.crStatus)].map((i) => ({
+      type: i.type === 'ticket' ? 'Ticket' : 'Change request', number: i.number, client: i.client, title: i.title,
+      status: i.status, stage: i.stage ?? '', role: i.role ?? 'Assigned agent', hours: i.hours,
+    }));
     const cols: SheetColumn<Line>[] = [
-      { header: 'Date', value: (l) => l.date, width: 12 },
       { header: 'Type', value: (l) => l.type, width: 16 },
       { header: 'Ticket / CR', value: (l) => l.number, width: 14 },
-      { header: 'Client', value: (l) => l.client, width: 24 },
+      { header: 'Client', value: (l) => l.client, width: 26 },
       { header: 'Description / title', value: (l) => l.title, width: 50 },
-      { header: 'Task', value: (l) => l.task, width: 36 },
-      { header: 'Hours', value: (l) => l.hours, width: 8 },
-      { header: 'Note', value: (l) => l.note, width: 40 },
+      { header: 'Status', value: (l) => l.status, width: 18 },
+      ...(rep.kind !== 'ticket' ? [{ header: 'Stage', value: (l: Line) => l.stage, width: 14 }, { header: 'Role', value: (l: Line) => l.role, width: 22 }] : []),
+      { header: 'Hours (in period)', value: (l) => l.hours, width: 14 },
     ];
-    const book = exportWorkbook([{ name: 'Work', columns: cols, rows: lines }]);
+    const book = exportWorkbook([{ name: 'Tickets & CRs', columns: cols, rows: lines }]);
     return { book, from: rep.from, to: rep.to, name: rep.employee.employeeId || rep.employee.name };
   }
 }

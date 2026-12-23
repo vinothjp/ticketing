@@ -198,6 +198,8 @@ export default function ClientProductPage() {
   // offering buttons that 403.
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
+  // A Manager assigns this product's consultants and technical assistance too (client request) — nothing else here.
+  const assigns = isAdmin || !!user?.roles.includes('Manager');
   const [renewOpen, setRenewOpen] = useState(false);
   const [confirmOff, setConfirmOff] = useState(false);
   const [renew, setRenew] = useState({ months: 12, amcMonthlyCost: 0 });
@@ -216,7 +218,7 @@ export default function ClientProductPage() {
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/deployment-model`, { model }), 'Deployment model saved');
   const setTrApproval = (required: boolean) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/tr-approval`, { required }),
-      required ? 'TRs to production now need customer approval' : 'TRs go to production without customer approval');
+      required ? 'TRs now need customer approval before QA and production' : 'TRs go to QA and production without customer approval');
   const setModuleActive = (moduleId: string, isActive: boolean) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/modules/${moduleId}`, { isActive }),
       isActive ? 'Module activated for this client' : 'Module deactivated for this client');
@@ -430,11 +432,11 @@ export default function ClientProductPage() {
               <Info className="size-4" />
             </span>
           </h2>
-          {isAdmin && <ConsultantSaveBar draft={team} />}
+          {assigns && <ConsultantSaveBar draft={team} />}
         </div>
         {/* Rows follow the product's "Assign consultants" mode: one per module, or a
             single whole-product row (client request — never both). */}
-        <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={team.consultants} staff={productAgents} onAdd={team.onAdd} onRemove={team.onRemove} onPrimary={team.onPrimary} readOnly={!isAdmin}
+        <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={team.consultants} staff={productAgents} onAdd={team.onAdd} onRemove={team.onRemove} onPrimary={team.onPrimary} readOnly={!assigns} toggleReadOnly={!isAdmin}
           inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive} productSwitchedOff={!!cp.switchedOff}
           // The row's primary Functional consultant takes its tickets — say so on hover.
           headOf={techOn ? (moduleName) => `Functional head of ${[cat?.name, moduleName].filter(Boolean).join(' ')}` : undefined} />
@@ -459,7 +461,7 @@ export default function ClientProductPage() {
                 userIds: techRows.filter((r) => r.productId === cp.productId && r.category === category).map((r) => r.userId),
               }))}
             staff={staff}
-            readOnly={!isAdmin}
+            readOnly={!assigns}
             emptyHint="No technical assistance category applies to this product — set them on the product screen."
             onSave={async (next) => {
               await api.put(`/api/customer-companies/${companyId}/tech-consultants`, { productId: cp.productId, categories: next });

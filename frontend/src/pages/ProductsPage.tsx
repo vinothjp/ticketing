@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, Boxes } from 'lucide-react';
 import api from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import ProductIcon from '@/components/ProductIcon';
@@ -12,6 +13,8 @@ interface Product { id: string; name: string; code: string; description?: string
 
 export default function ProductsPage() {
   const navigate = useNavigate();
+  // A Manager opens products to assign consultants; adding products and the import stay the Admins'.
+  const isAdmin = !!useAuth().user?.roles.includes('Admin');
   const [q, setQ] = useState('');
   const queryClient = useQueryClient();
 
@@ -31,9 +34,9 @@ export default function ProductsPage() {
       <div className="mb-6 flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Products</h1>
-          <p className="text-sm text-muted-foreground">The products you support. Click one to edit its modules and agents.</p>
+          <p className="text-sm text-muted-foreground">The products you support. Click one to {isAdmin ? 'edit its modules and agents' : 'assign its agents'}.</p>
         </div>
-        <Button onClick={() => navigate('/admin/products/new')}><Plus className="size-4" /> Add product</Button>
+        {isAdmin && <Button onClick={() => navigate('/admin/products/new')}><Plus className="size-4" /> Add product</Button>}
       </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -42,7 +45,7 @@ export default function ProductsPage() {
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products…" className="pl-8" />
         </div>
         {/* The products' consultants as a sheet — the pool the Client consultants import picks from. */}
-        <ImportExportBar
+        {isAdmin && <ImportExportBar
           noun="product consultants"
           templateName="product-consultants-import-template.xlsx"
           templateUrl="/api/products/consultants/import-template"
@@ -52,7 +55,7 @@ export default function ProductsPage() {
             queryClient.invalidateQueries({ queryKey: ['products'] });
             queryClient.invalidateQueries({ queryKey: ['product'] });
           }}
-        />
+        />}
       </div>
 
       {isLoading ? (

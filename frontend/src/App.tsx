@@ -86,6 +86,8 @@ import DataCleanupPage from './pages/super-admin/DataCleanupPage';
 const queryClient = new QueryClient();
 const isSuperAdmin = (roles: string[]) => roles.includes('SuperAdmin');
 const isTenantAdmin = (roles: string[]) => roles.includes('Admin');
+// The Products screen: Admins, and Managers, who assign its consultants and technical assistance (client request).
+const assignsConsultants = (roles: string[]) => roles.includes('Admin') || roles.includes('Manager');
 // SMTP settings: admins + agents (Viewer), never customers. A Manager holds every
 // right of an agent, so it counts as staff on its own.
 const isStaff = (roles: string[]) =>
@@ -201,9 +203,9 @@ export default function App() {
                           <Route path="/admin/templates/:id" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><TemplateDesignerPage /></RoleGate>} />
                           <Route path="/admin/options" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><OptionListPage /></RoleGate>} />
                           <Route path="/admin/picklists" element={<Navigate to="/admin/options" replace />} />
-                          <Route path="/admin/products" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ProductsPage /></RoleGate>} />
+                          <Route path="/admin/products" element={<RoleGate allow={assignsConsultants} redirectTo="/tickets"><ProductsPage /></RoleGate>} />
                           <Route path="/admin/products/new" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ProductEditorPage /></RoleGate>} />
-                          <Route path="/admin/products/:id/edit" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ProductEditorPage /></RoleGate>} />
+                          <Route path="/admin/products/:id/edit" element={<RoleGate allow={assignsConsultants} redirectTo="/tickets"><ProductEditorPage /></RoleGate>} />
                           {/* Staff: Admins see every request, an account manager their own clients' (scoped server-side). */}
                           <Route path="/admin/product-requests" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ProductRequestsPage /></RoleGate>} />
                           <Route path="/admin/project-templates" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><ProjectTemplatesListPage /></RoleGate>} />

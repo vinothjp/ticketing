@@ -193,6 +193,8 @@ export default function ClientDetailPage() {
   // is Admin-only on the API.
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
+  // A Manager assigns the client's default consultants too (client request) — nothing else here.
+  const assigns = isAdmin || !!user?.roles.includes('Manager');
   // What the client bought is set on the client's Edit dialog, never here. An
   // Implementation client has no AMC, so this screen drops the contract type,
   // coverage, terms and support-hours settings and keeps its products, contract
@@ -533,10 +535,10 @@ export default function ClientDetailPage() {
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground"><Users className="size-4" /> Default consultants</h2>
-          {isAdmin && <ConsultantSaveBar draft={defaultTeam} />}
+          {assigns && <ConsultantSaveBar draft={defaultTeam} />}
         </div>
         <p className="text-sm text-muted-foreground">Route this client’s tickets to these agents for every product, unless that product has its own consultant assigned.</p>
-        <ConsultantGrid modules={[]} consultants={defaultTeam.consultants} staff={clientProductAgents} onAdd={defaultTeam.onAdd} onRemove={defaultTeam.onRemove} onPrimary={defaultTeam.onPrimary} emptyRowLabel="All products" readOnly={!isAdmin} />
+        <ConsultantGrid modules={[]} consultants={defaultTeam.consultants} staff={clientProductAgents} onAdd={defaultTeam.onAdd} onRemove={defaultTeam.onRemove} onPrimary={defaultTeam.onPrimary} emptyRowLabel="All products" readOnly={!assigns} />
       </section>
 
 

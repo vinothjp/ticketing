@@ -6,14 +6,16 @@
  *
  * A TR's path is SAP's: Created (DEV) → Released → Imported to QA → QA passed →
  * Imported to PRD. QA failed sends it back to DEV for the fix; Cancelled drops it.
- * Where the client product needs customer approval (`trPrdApproval`), QA passed
- * moves straight on to Awaiting customer approval, and only Customer approved
- * may be imported to PRD (Customer rejected goes back to DEV).
+ * Where the client product needs customer approval (`trPrdApproval`), the customer
+ * approves twice (client request): Released moves straight on to Awaiting customer
+ * approval (QA) — approved, the Basis team imports it to QA; rejected, it goes
+ * straight back to DEV — and QA passed moves on to Awaiting customer approval (PRD),
+ * where only Customer approved (PRD) may be imported (Customer rejected goes back to DEV).
  * "TR pending" is not a stored status — it is a task marked TR required with no
  * TR yet.
  */
 export const TR_STATUSES = [
-  'DEV', 'RELEASED', 'QA', 'QA_PASSED', 'QA_FAILED',
+  'DEV', 'RELEASED', 'QA_APPROVAL', 'QA_APPROVED', 'QA', 'QA_PASSED', 'QA_FAILED',
   'AWAITING_APPROVAL', 'CUSTOMER_APPROVED', 'CUSTOMER_REJECTED',
   'PRD', 'CANCELLED',
 ] as const;
@@ -22,12 +24,14 @@ export type TrStatus = (typeof TR_STATUSES)[number];
 export const TR_STATUS_LABELS: Record<TrStatus, string> = {
   DEV: 'Created (DEV)',
   RELEASED: 'Released',
+  QA_APPROVAL: 'Awaiting customer approval (QA)',
+  QA_APPROVED: 'Customer approved (QA)',
   QA: 'Imported to QA',
   QA_PASSED: 'QA passed',
   QA_FAILED: 'QA failed',
-  AWAITING_APPROVAL: 'Awaiting customer approval',
-  CUSTOMER_APPROVED: 'Customer approved',
-  CUSTOMER_REJECTED: 'Customer rejected',
+  AWAITING_APPROVAL: 'Awaiting customer approval (PRD)',
+  CUSTOMER_APPROVED: 'Customer approved (PRD)',
+  CUSTOMER_REJECTED: 'Customer rejected (PRD)',
   PRD: 'Imported to PRD',
   CANCELLED: 'Cancelled',
 };
@@ -36,17 +40,20 @@ export const TR_TYPES = ['WORKBENCH', 'CUSTOMIZING'] as const;
 
 /**
  * The moves a provider may make from each status, given whether the client
- * product needs customer approval. The customer's own decision (Awaiting →
- * Customer approved / rejected) is not here — it has its own door.
+ * product needs customer approval. The customer's own decisions (Awaiting (QA) →
+ * Customer approved (QA) / back to DEV, Awaiting (PRD) → Customer approved /
+ * rejected) are not here — they have their own door.
  *
  * The setting is read live, so switching it mid-way is handled: on, a TR already
- * at QA passed is sent for approval (it can't go to PRD); off, a TR still awaiting
- * may be imported straight away.
+ * Released or at QA passed is sent for approval (it can't be imported); off, a TR
+ * still awaiting may be imported straight away.
  */
 export function trNext(status: string, approval: boolean): TrStatus[] {
   switch (status) {
     case 'DEV': return ['RELEASED', 'CANCELLED'];
-    case 'RELEASED': return ['QA', 'CANCELLED'];
+    case 'RELEASED': return approval ? ['QA_APPROVAL', 'CANCELLED'] : ['QA', 'CANCELLED'];
+    case 'QA_APPROVAL': return approval ? ['CANCELLED'] : ['QA', 'CANCELLED'];
+    case 'QA_APPROVED': return ['QA', 'CANCELLED'];
     case 'QA': return ['QA_PASSED', 'QA_FAILED'];
     case 'QA_FAILED': return ['DEV', 'CANCELLED'];
     case 'QA_PASSED': return approval ? ['AWAITING_APPROVAL', 'CANCELLED'] : ['PRD', 'CANCELLED'];
@@ -59,17 +66,19 @@ export function trNext(status: string, approval: boolean): TrStatus[] {
 
 /**
  * Who makes each move (an Admin always may):
- * - CONSULTANT — the task's assignee or whoever recorded the TR: release it, take a
- *   failed or rejected one back to DEV, cancel one;
+ * - CONSULTANT — the task's assignee or whoever recorded the TR: release it (and so
+ *   send it for the customer's QA approval), take a failed or rejected one back to
+ *   DEV, cancel one;
  * - BASIS — the client product's Basis team (the "basis" technical assistance
  *   category's consultants): the imports to QA and PRD;
  * - FUNCTIONAL — the ticket's functional side (agent / functional head) or the CR's
  *   functional agent: the QA result, and sending a TR for the customer's approval.
  */
 export type TrMover = 'CONSULTANT' | 'BASIS' | 'FUNCTIONAL';
-export const TR_MOVER: Record<Exclude<TrStatus, 'CUSTOMER_APPROVED' | 'CUSTOMER_REJECTED'>, TrMover> = {
+export const TR_MOVER: Record<Exclude<TrStatus, 'CUSTOMER_APPROVED' | 'CUSTOMER_REJECTED' | 'QA_APPROVED'>, TrMover> = {
   DEV: 'CONSULTANT',
   RELEASED: 'CONSULTANT',
+  QA_APPROVAL: 'CONSULTANT',
   CANCELLED: 'CONSULTANT',
   QA: 'BASIS',
   PRD: 'BASIS',
@@ -82,6 +91,13 @@ export const TR_MOVER: Record<Exclude<TrStatus, 'CUSTOMER_APPROVED' | 'CUSTOMER_
 export const TR_REMARKS_REQUIRED: TrStatus[] = ['QA_FAILED', 'CANCELLED', 'CUSTOMER_REJECTED'];
 
 /** Released or further along (not failed or rejected) — what a CR task needs before it completes. */
-export const TR_RELEASED_OR_LATER: TrStatus[] = ['RELEASED', 'QA', 'QA_PASSED', 'AWAITING_APPROVAL', 'CUSTOMER_APPROVED', 'PRD'];
+export const TR_RELEASED_OR_LATER: TrStatus[] = ['RELEASED', 'QA_APPROVAL', 'QA_APPROVED', 'QA', 'QA_PASSED', 'AWAITING_APPROVAL', 'CUSTOMER_APPROVED', 'PRD'];
+
+/** The customer's decisions: which approval a TR awaits, and where each answer takes it. */
+export const TR_AWAITING_CUSTOMER: TrStatus[] = ['QA_APPROVAL', 'AWAITING_APPROVAL'];
+export const TR_CUSTOMER_DECISION: Record<string, { approved: TrStatus; rejected: TrStatus; stage: 'QA' | 'PRD' }> = {
+  QA_APPROVAL: { approved: 'QA_APPROVED', rejected: 'DEV', stage: 'QA' },
+  AWAITING_APPROVAL: { approved: 'CUSTOMER_APPROVED', rejected: 'CUSTOMER_REJECTED', stage: 'PRD' },
+};
 
 export const trLabel = (s: string) => TR_STATUS_LABELS[s as TrStatus] ?? s;

@@ -2,9 +2,9 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { cn } from '@/lib/utils';
 
 /**
- * "TRs to production need customer approval" (client request — TR Review), on a
- * client's SAP S/4HANA product. Yes: a TR that passed QA waits for the client's
- * Customer admin before the Basis team imports it to PRD. Saves on pick. The
+ * "TRs need customer approval" (client request — TR Review), on a client's SAP
+ * S/4HANA product. Yes: the client's Customer admin approves each TR twice — once
+ * released, before the Basis team imports it to QA, and once it passed QA, before PRD. Saves on pick. The
  * RadioGroup is the hand-rolled one and fires on every click, so a re-pick is ignored.
  */
 export default function TrApprovalChoice({ value, onChange, disabled, className }: {
@@ -13,8 +13,8 @@ export default function TrApprovalChoice({ value, onChange, disabled, className 
   return (
     <div className={cn('flex items-start gap-x-5', className)}>
       <span className="shrink-0 whitespace-nowrap text-sm font-medium text-foreground"
-        title="Yes: a Transport Request that passed QA waits for the client's Customer admin to approve it before it is imported to production">
-        TRs to production need customer approval
+        title="Yes: the client's Customer admin approves each Transport Request before it is imported to QA, and again before it is imported to production">
+        TRs need customer approval (QA and production)
       </span>
       <RadioGroup value={value ? 'yes' : 'no'} disabled={disabled}
         onValueChange={(v) => { if (v && (v === 'yes') !== value) onChange(v === 'yes'); }}

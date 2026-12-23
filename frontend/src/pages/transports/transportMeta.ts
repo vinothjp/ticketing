@@ -3,7 +3,7 @@
  * (client request — the TR Review screen). "TR pending" is not stored: it is a
  * task marked TR required with no TR yet.
  */
-export type TrStatus = 'DEV' | 'RELEASED' | 'QA' | 'QA_PASSED' | 'QA_FAILED'
+export type TrStatus = 'DEV' | 'RELEASED' | 'QA_APPROVAL' | 'QA_APPROVED' | 'QA' | 'QA_PASSED' | 'QA_FAILED'
   | 'AWAITING_APPROVAL' | 'CUSTOMER_APPROVED' | 'CUSTOMER_REJECTED' | 'PRD' | 'CANCELLED';
 export type TrStatusOrPending = TrStatus | 'PENDING';
 export type TrTaskKind = 'TICKET_TASK' | 'CR_TASK';
@@ -12,18 +12,20 @@ export const TR_STATUS_LABELS: Record<TrStatusOrPending, string> = {
   PENDING: 'TR pending',
   DEV: 'Created (DEV)',
   RELEASED: 'Released',
+  QA_APPROVAL: 'Awaiting customer approval (QA)',
+  QA_APPROVED: 'Customer approved (QA)',
   QA: 'Imported to QA',
   QA_PASSED: 'QA passed',
   QA_FAILED: 'QA failed',
-  AWAITING_APPROVAL: 'Awaiting customer approval',
-  CUSTOMER_APPROVED: 'Customer approved',
-  CUSTOMER_REJECTED: 'Customer rejected',
+  AWAITING_APPROVAL: 'Awaiting customer approval (PRD)',
+  CUSTOMER_APPROVED: 'Customer approved (PRD)',
+  CUSTOMER_REJECTED: 'Customer rejected (PRD)',
   PRD: 'Imported to PRD',
   CANCELLED: 'Cancelled',
 };
 /** In path order — the tiles and the status filter. */
 export const TR_STATUS_ORDER: TrStatusOrPending[] = [
-  'PENDING', 'DEV', 'RELEASED', 'QA', 'QA_PASSED', 'QA_FAILED', 'AWAITING_APPROVAL', 'CUSTOMER_APPROVED', 'CUSTOMER_REJECTED', 'PRD', 'CANCELLED',
+  'PENDING', 'DEV', 'RELEASED', 'QA_APPROVAL', 'QA_APPROVED', 'QA', 'QA_PASSED', 'QA_FAILED', 'AWAITING_APPROVAL', 'CUSTOMER_APPROVED', 'CUSTOMER_REJECTED', 'PRD', 'CANCELLED',
 ];
 
 /** Bold colour-coded pills, the list screens' palette. */
@@ -31,6 +33,8 @@ export const TR_PILL: Record<TrStatusOrPending, string> = {
   PENDING: 'bg-muted text-muted-foreground',
   DEV: 'bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300',
   RELEASED: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300',
+  QA_APPROVAL: 'bg-violet-100 text-violet-800 dark:bg-violet-950/40 dark:text-violet-300',
+  QA_APPROVED: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300',
   QA: 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
   QA_PASSED: 'bg-teal-100 text-teal-800 dark:bg-teal-950/40 dark:text-teal-300',
   QA_FAILED: 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300',
@@ -45,6 +49,8 @@ export const TR_TILE: Record<TrStatusOrPending, string> = {
   PENDING: 'text-muted-foreground',
   DEV: 'text-blue-600 dark:text-blue-400',
   RELEASED: 'text-indigo-600 dark:text-indigo-400',
+  QA_APPROVAL: 'text-violet-600 dark:text-violet-400',
+  QA_APPROVED: 'text-cyan-600 dark:text-cyan-400',
   QA: 'text-amber-600 dark:text-amber-400',
   QA_PASSED: 'text-teal-600 dark:text-teal-400',
   QA_FAILED: 'text-red-600 dark:text-red-400',

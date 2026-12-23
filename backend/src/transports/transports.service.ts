@@ -8,7 +8,7 @@ import { categoryLabels, categoryTeam, isFunctionalOwner } from '../tickets/tech
 import { isS4Hana } from '../customer-companies/deployment-model';
 import { TrTaskKind } from './transport-rules';
 import {
-  TR_MOVER, TR_REMARKS_REQUIRED, TR_STATUS_LABELS, TrStatus, trLabel, trNext,
+  TR_AWAITING_CUSTOMER, TR_CUSTOMER_DECISION, TR_MOVER, TR_REMARKS_REQUIRED, TR_STATUS_LABELS, TrStatus, trLabel, trNext,
 } from './transport-status';
 import { AddTransportDto, DecideTransportsDto, MoveTransportDto } from './dto/transport.dto';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -479,11 +479,12 @@ export class TransportsService {
     const basis = await this.basisCategories(viewer.clientId);
     const h = this.helpers(viewer, basis);
     const approval = await h.approval(c);
-    if (to === 'CUSTOMER_APPROVED' || to === 'CUSTOMER_REJECTED') {
+    if (to === 'CUSTOMER_APPROVED' || to === 'CUSTOMER_REJECTED' || to === 'QA_APPROVED') {
       throw new ForbiddenException("Only the client's Customer admin approves or rejects a TR");
     }
     if (!trNext(tr.status, approval).includes(to)) {
-      const why = to === 'PRD' && approval ? ' — this client approves TRs before production' : '';
+      const why = to === 'PRD' && approval ? ' — this client approves TRs before production'
+        : to === 'QA' && approval ? ' — this client approves TRs before QA' : '';
       throw new BadRequestException(`A TR that is ${trLabel(tr.status)} can't move to ${trLabel(to)}${why}`);
     }
     const r = await this.rights(c, viewer, h, tr);
@@ -502,21 +503,23 @@ export class TransportsService {
       throw new BadRequestException(`Give the reason for ${trLabel(to)}`);
     }
     const name = await this.actorName(viewer.id);
-    // Where the client approves TRs, QA passed goes straight on to them (client
-    // request): both steps are kept in the Status history.
-    const sendsForApproval = approval && (to === 'QA_PASSED' || to === 'AWAITING_APPROVAL');
+    // Where the client approves TRs, Released and QA passed go straight on to them
+    // (client request) — before QA and before PRD: both steps are kept in the Status history.
+    const awaiting: TrStatus | null = !approval ? null
+      : to === 'RELEASED' || to === 'QA_APPROVAL' ? 'QA_APPROVAL'
+        : to === 'QA_PASSED' || to === 'AWAITING_APPROVAL' ? 'AWAITING_APPROVAL' : null;
     const events = [{ fromStatus: tr.status, toStatus: to, remarks, actorUserId: viewer.id, actorName: name }];
-    if (approval && to === 'QA_PASSED') {
-      events.push({ fromStatus: 'QA_PASSED', toStatus: 'AWAITING_APPROVAL', remarks: 'Sent for customer approval', actorUserId: viewer.id, actorName: name });
+    if (awaiting && awaiting !== to) {
+      events.push({ fromStatus: to, toStatus: awaiting, remarks: 'Sent for customer approval', actorUserId: viewer.id, actorName: name });
     }
     const updated = await this.prisma.transportRequest.update({
       where: { id },
       data: {
-        status: sendsForApproval ? 'AWAITING_APPROVAL' : to, statusChangedAt: new Date(),
+        status: awaiting ?? to, statusChangedAt: new Date(),
         events: { create: events },
       },
     });
-    if (sendsForApproval) await this.askCustomer(viewer.clientId, c, updated);
+    if (awaiting) await this.askCustomer(viewer.clientId, c, updated, TR_CUSTOMER_DECISION[awaiting].stage);
     // Ready to import (to QA, or to PRD without approval): tell the TR's Basis consultant.
     if (updated.status === 'RELEASED' || updated.status === 'QA_PASSED') {
       await this.bellBasis(viewer.clientId, c, updated, viewer.id);
@@ -531,7 +534,7 @@ export class TransportsService {
     const h = this.helpers({ id: actorId ?? '', clientId, roles: [] }, await this.basisCategories(clientId));
     const basisId = await h.assignedBasis(c, tr.basisUserId);
     if (!basisId || basisId === actorId) return;
-    const where = tr.status === 'RELEASED' ? 'QA' : 'PRD';
+    const where = tr.status === 'RELEASED' || tr.status === 'QA_APPROVED' ? 'QA' : 'PRD';
     await this.notifications.notify({
       clientId, userId: basisId, type: 'TR_READY_FOR_IMPORT',
       title: `TR ${tr.trNumber} — import to ${where}`, body: `${c.source.number} · ${c.title}`, link: '/transport-review',
@@ -556,7 +559,7 @@ export class TransportsService {
     }
     if (!(await h.basisTeam(c)).includes(userId)) throw new BadRequestException("Pick one of this client product's Basis consultants");
     const updated = await this.prisma.transportRequest.update({ where: { id }, data: { basisUserId: userId } });
-    if (updated.status === 'RELEASED' || updated.status === 'CUSTOMER_APPROVED' || updated.status === 'QA_PASSED') {
+    if (['RELEASED', 'QA_APPROVED', 'CUSTOMER_APPROVED', 'QA_PASSED'].includes(updated.status)) {
       await this.bellBasis(viewer.clientId, c, updated, viewer.id);
     }
     return updated;
@@ -564,8 +567,8 @@ export class TransportsService {
 
   // ---- Customer approval -----------------------------------------------------
 
-  /** Bell and email the client's Customer admin(s): a TR waits for their approval. */
-  private async askCustomer(clientId: string, c: TaskCtx, tr: { trNumber: string; description: string | null }) {
+  /** Bell and email the client's Customer admin(s): a TR waits for their approval — before QA or before PRD. */
+  private async askCustomer(clientId: string, c: TaskCtx, tr: { trNumber: string; description: string | null }, stage: 'QA' | 'PRD') {
     if (!c.customerCompanyId) return;
     const admins = await this.prisma.user.findMany({
       where: { clientId, customerCompanyId: c.customerCompanyId, isActive: true, userRoles: { some: { role: { name: 'CustomerAdmin' } } } },
@@ -575,7 +578,7 @@ export class TransportsService {
     const link = '/my-transports';
     await this.notifications.notifyMany(admins.map((a) => a.id), {
       clientId, type: 'TR_APPROVAL_REQUESTED', title: `TR ${tr.trNumber} needs your approval`,
-      body: `${c.source.number} · ${c.title} — ready to move to production`, link,
+      body: `${c.source.number} · ${c.title} — ready to move to ${stage === 'QA' ? 'the QA system' : 'production'}`, link,
     });
     try {
       if (!(await this.mailer.isConfigured(clientId))) return;
@@ -585,7 +588,8 @@ export class TransportsService {
         const email = a.email?.trim();
         if (!email || seen.has(email.toLowerCase())) continue;
         seen.add(email.toLowerCase());
-        const { subject, html, text } = await this.emailTemplates.render(clientId, 'TR_APPROVAL_REQUESTED', 'CUSTOMER_ADMIN', {
+        const event = stage === 'QA' ? 'TR_QA_APPROVAL_REQUESTED' : 'TR_APPROVAL_REQUESTED';
+        const { subject, html, text } = await this.emailTemplates.render(clientId, event, 'CUSTOMER_ADMIN', {
           vars: { trNumber: tr.trNumber, source: c.source.number, taskTitle: c.title, description: tr.description ?? '' },
           greetName: a.name || a.username, linkUrl: portalLink(link), orgName: org?.name ?? null,
         });
@@ -637,7 +641,7 @@ export class TransportsService {
       // The provider's people (consultant, Basis) are not the customer's to see (client request).
       return {
         ...r, task: { ...r.task, assigneeName: null }, basis: null, basisTeam: [], canReassignBasis: false,
-        moves: [], canAdd: false, canDecide: tr.status === 'AWAITING_APPROVAL',
+        moves: [], canAdd: false, canDecide: (TR_AWAITING_CUSTOMER as string[]).includes(tr.status),
       };
     }));
     return { rows, statuses: TR_STATUS_LABELS };
@@ -659,10 +663,12 @@ export class TransportsService {
       });
       const c = tr?.ticketTask ? this.ticketCtx(tr.ticketTask) : tr?.crTask ? this.crCtx(tr.crTask, new Map()) : null;
       if (!tr || !c || c.customerCompanyId !== company) throw new NotFoundException('Transport Request not found');
-      if (tr.status !== 'AWAITING_APPROVAL') {
+      const gate = TR_CUSTOMER_DECISION[tr.status];
+      if (!gate) {
         throw new BadRequestException(`${tr.trNumber} is ${trLabel(tr.status)} — only a TR awaiting your approval can be decided`);
       }
-      const to: TrStatus = approve ? 'CUSTOMER_APPROVED' : 'CUSTOMER_REJECTED';
+      // Before QA a rejection goes straight back to DEV; before PRD it is Customer rejected.
+      const to: TrStatus = approve ? gate.approved : gate.rejected;
       await this.prisma.transportRequest.update({
         where: { id },
         data: {
@@ -679,7 +685,9 @@ export class TransportsService {
         {
           clientId: viewer.clientId,
           type: approve ? 'TR_CUSTOMER_APPROVED' : 'TR_CUSTOMER_REJECTED',
-          title: approve ? `TR ${tr.trNumber} approved by the customer — import to PRD` : `TR ${tr.trNumber} rejected by the customer`,
+          title: approve
+            ? `TR ${tr.trNumber} approved by the customer — import to ${gate.stage}`
+            : `TR ${tr.trNumber} rejected by the customer${gate.stage === 'QA' ? ' — back to DEV' : ''}`,
           body: `${c.source.number} · ${c.title}${reason ? ` — ${reason}` : ''}`,
           link: '/transport-review',
         },

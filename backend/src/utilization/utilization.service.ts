@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { exportWorkbook, type SheetColumn } from '../lib/spreadsheet';
 
@@ -69,7 +69,7 @@ export class UtilizationService {
     return { from, to };
   }
 
-  async report(actor: UtilActor, f: UtilFilters, opts: { all?: boolean } = {}) {
+  async report(actor: UtilActor, f: UtilFilters, opts: { all?: boolean; userId?: string } = {}) {
     const tz = await this.tz(actor.clientId);
     const { from, to } = this.range(f, tz);
     const lo = new Date(`${from}T00:00:00Z`); lo.setUTCDate(lo.getUTCDate() - 1);
@@ -153,9 +153,11 @@ export class UtilizationService {
     };
 
     // ---- who this viewer may see --------------------------------------------------
-    const scope = isAdmin(actor)
+    const scope = (isAdmin(actor)
       ? staff
-      : staff.filter((u) => u.id === actor.id || u.managerId === actor.id);
+      : staff.filter((u) => u.id === actor.id || u.managerId === actor.id))
+      // One person's page asks for their row alone — inside the same visibility rule.
+      .filter((u) => !opts.userId || u.id === opts.userId);
 
     const q = f.q?.trim().toLowerCase();
     const groupBy = f.groupBy === 'department' || f.groupBy === 'manager' ? f.groupBy : '';
@@ -279,5 +281,109 @@ export class UtilizationService {
       ...(rep.groups.length ? [{ name: 'Groups', columns: keep(gcols), rows: rep.groups }] : []),
     ]);
     return { book, from: rep.from, to: rep.to, kind: rep.kind };
+  }
+
+  /**
+   * One employee's work behind their row (client request): every ticket and change
+   * request they booked time on in the period, each with its entries — date, task,
+   * hours, note — following the Tickets / Change requests / All choice. Visibility
+   * and the headline figures come from `report()` itself, so they always match the
+   * main table; someone the viewer can't see there reads as not found.
+   */
+  async employeeWork(actor: UtilActor, userId: string, f: UtilFilters) {
+    const rep = await this.report(actor, { from: f.from, to: f.to, kind: f.kind }, { all: true, userId });
+    const row = (rep.items as UtilRow[])[0];
+    if (!row) throw new NotFoundException('Employee not found');
+    const tz = await this.tz(actor.clientId);
+    const { from, to } = rep;
+    const lo = new Date(`${from}T00:00:00Z`); lo.setUTCDate(lo.getUTCDate() - 1);
+    const hi = new Date(`${to}T00:00:00Z`); hi.setUTCDate(hi.getUTCDate() + 2);
+    const inRange = (d: string) => d >= from && d <= to;
+    const pad = (n: number | null | undefined) => (n == null ? '' : String(n).padStart(3, '0'));
+
+    type Entry = { date: string; task: string; hours: number; note: string | null };
+    type Work = { type: 'ticket' | 'cr'; id: string; number: string; title: string; client: string; hours: number; entries: Entry[] };
+    const work = new Map<string, Work>();
+    const put = (w: Omit<Work, 'hours' | 'entries'>, e: Entry) => {
+      const key = `${w.type}:${w.id}`;
+      const item = work.get(key) ?? { ...w, hours: 0, entries: [] };
+      item.hours += e.hours; item.entries.push(e); work.set(key, item);
+    };
+
+    if (rep.kind !== 'cr') {
+      const logs = await this.prisma.ticketWorklog.findMany({
+        where: { clientId: actor.clientId, userId, workDate: { gte: lo, lt: hi } },
+        select: {
+          hours: true, workDate: true, note: true, taskTitle: true, task: { select: { taskNumber: true } },
+          ticket: { select: { id: true, ticketNumber: true, subject: true, description: true, customerCompany: { select: { name: true } } } },
+        },
+      });
+      for (const w of logs) {
+        const date = this.dayOf(w.workDate, tz, true);
+        if (!inRange(date)) continue;
+        const task = w.task ? `T-${pad(w.task.taskNumber)} ${w.taskTitle ?? ''}`.trim() : w.taskTitle || 'Resolution (no task)';
+        // A ticket reads by its description (client request), the subject only when that is empty.
+        const about = w.ticket.description?.replace(/\s+/g, ' ').trim() || w.ticket.subject;
+        put({ type: 'ticket', id: w.ticket.id, number: w.ticket.ticketNumber, title: about, client: w.ticket.customerCompany?.name ?? 'Internal' },
+          { date, task, hours: Number(w.hours), note: w.note });
+      }
+    }
+    if (rep.kind !== 'ticket') {
+      const cr = { select: { id: true, crNumber: true, title: true, customer: true } } as const;
+      const [tasks, defects] = await Promise.all([
+        this.prisma.changeRequestTaskTime.findMany({
+          where: { userId, task: { clientId: actor.clientId }, createdAt: { gte: lo, lt: hi } },
+          select: { hours: true, createdAt: true, note: true, task: { select: { taskNumber: true, title: true, changeRequest: cr } } },
+        }),
+        this.prisma.changeRequestUatDefectTime.findMany({
+          where: { userId, defect: { clientId: actor.clientId }, createdAt: { gte: lo, lt: hi } },
+          select: { hours: true, createdAt: true, note: true, defect: { select: { defectNumber: true, description: true, changeRequest: cr } } },
+        }),
+      ]);
+      const crItem = (c: { id: string; crNumber: string; title: string; customer: string | null }) =>
+        ({ type: 'cr' as const, id: c.id, number: c.crNumber, title: c.title, client: c.customer ?? 'Internal' });
+      for (const t of tasks) {
+        const date = this.dayOf(t.createdAt, tz, false);
+        if (inRange(date)) put(crItem(t.task.changeRequest), { date, task: `Task ${t.task.taskNumber}: ${t.task.title}`, hours: Number(t.hours), note: t.note });
+      }
+      for (const d of defects) {
+        const date = this.dayOf(d.createdAt, tz, false);
+        if (inRange(date)) put(crItem(d.defect.changeRequest), { date, task: `Defect D-${pad(d.defect.defectNumber)}: ${d.defect.description}`, hours: Number(d.hours), note: d.note });
+      }
+    }
+
+    const leaves = await this.prisma.leaveRequest.findMany({
+      where: { clientId: actor.clientId, userId, status: 'APPROVED', fromDate: { lte: to }, toDate: { gte: from } },
+      select: { requestNumber: true, kind: true, leaveType: true, fromDate: true, toDate: true, dayPart: true, minutes: true, startTime: true, endTime: true },
+      orderBy: { fromDate: 'asc' },
+    });
+    const items = [...work.values()]
+      .map((w) => ({ ...w, hours: r2(w.hours), entries: w.entries.map((e) => ({ ...e, hours: r2(e.hours) })).sort((a, b) => a.date.localeCompare(b.date)) }))
+      .sort((a, b) => b.hours - a.hours || a.number.localeCompare(b.number));
+    return {
+      from, to, countedTo: rep.countedTo, kind: rep.kind, hoursPerDay: rep.hoursPerDay, workingDays: rep.workingDays,
+      employee: row, leaves, items,
+    };
+  }
+
+  async employeeExport(actor: UtilActor, userId: string, f: UtilFilters) {
+    const rep = await this.employeeWork(actor, userId, f);
+    type Line = { date: string; type: string; number: string; client: string; title: string; task: string; hours: number; note: string };
+    const lines: Line[] = rep.items.flatMap((w) => w.entries.map((e) => ({
+      date: e.date, type: w.type === 'ticket' ? 'Ticket' : 'Change request', number: w.number, client: w.client, title: w.title,
+      task: e.task, hours: e.hours, note: e.note ?? '',
+    }))).sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number));
+    const cols: SheetColumn<Line>[] = [
+      { header: 'Date', value: (l) => l.date, width: 12 },
+      { header: 'Type', value: (l) => l.type, width: 16 },
+      { header: 'Ticket / CR', value: (l) => l.number, width: 14 },
+      { header: 'Client', value: (l) => l.client, width: 24 },
+      { header: 'Description / title', value: (l) => l.title, width: 50 },
+      { header: 'Task', value: (l) => l.task, width: 36 },
+      { header: 'Hours', value: (l) => l.hours, width: 8 },
+      { header: 'Note', value: (l) => l.note, width: 40 },
+    ];
+    const book = exportWorkbook([{ name: 'Work', columns: cols, rows: lines }]);
+    return { book, from: rep.from, to: rep.to, name: rep.employee.employeeId || rep.employee.name };
   }
 }

@@ -108,6 +108,12 @@ export default function ResourceUtilizationPage() {
     const to = `/resource-utilization/group?${p.toString()}`;
     if (openTab) openTab(to, { exact: true }); else navigate(to);
   };
+  /** Open one employee's work (every ticket and change request behind their row) in its own tab. */
+  const openEmployee = (r: { userId: string; name: string }) => {
+    const p = new URLSearchParams({ user: r.userId, name: r.name, mode, day, month, from: rangeFrom, to: rangeTo, kind });
+    const to = `/resource-utilization/employee?${p.toString()}`;
+    if (openTab) openTab(to, { exact: true }); else navigate(to);
+  };
   const rows = data?.items ?? [];
   const showTeam = rows.some((r) => r.teamPeople > 0);
   const cols = 7 + (showTicket ? 1 : 0) + (showCr ? 1 : 0) + (showTeam ? 1 : 0);
@@ -264,8 +270,8 @@ export default function ResourceUtilizationPage() {
                         <TableCell colSpan={cols} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{r.group}</TableCell>
                       </TableRow>
                     )}
-                    <TableRow>
-                      <TableCell className="overflow-hidden border-r" title={r.name}>
+                    <TableRow className="cursor-pointer" onClick={() => openEmployee(r)}>
+                      <TableCell className="overflow-hidden border-r" title={`Open ${r.name}'s work`}>
                         <div className="truncate font-medium">{r.name}</div>
                         {r.employeeId && <div className="truncate text-xs text-muted-foreground">{r.employeeId}</div>}
                       </TableCell>

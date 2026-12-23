@@ -50,6 +50,7 @@ import TimesheetPage from './pages/timesheet/TimesheetPage';
 import { ClientVisitsPage } from './pages/client-visits/ClientVisitsPage';
 import AttendancePage from './pages/attendance/AttendancePage';
 import ResourceUtilizationPage from './pages/utilization/ResourceUtilizationPage';
+import EmployeeWorkPage from './pages/utilization/EmployeeWorkPage';
 import LeavePage from './pages/leave/LeavePage';
 import LeaveFormPage from './pages/leave/LeaveFormPage';
 import LeaveDetailPage from './pages/leave/LeaveDetailPage';
@@ -173,6 +174,8 @@ export default function App() {
                           <Route path="/resource-utilization" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ResourceUtilizationPage /></RoleGate>} />
                           {/* One department's or manager's people, opened from a group row (client request). */}
                           <Route path="/resource-utilization/group" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ResourceUtilizationPage /></RoleGate>} />
+                          {/* One employee's tickets and change requests behind their row (client request). */}
+                          <Route path="/resource-utilization/employee" element={<RoleGate allow={isStaff} redirectTo="/tickets"><EmployeeWorkPage /></RoleGate>} />
                           <Route path="/leave" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeavePage /></RoleGate>} />
                           <Route path="/leave/new" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeaveFormPage /></RoleGate>} />
                           <Route path="/leave/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeaveDetailPage /></RoleGate>} />

@@ -1,5 +1,10 @@
 /** Resource Utilization — shared constants and shapes. Mirrors `backend/src/utilization`. */
 export const TICKET_COLOR = '#2563eb';
+/** Which work the report counts (client request): tickets (default), change requests, or both. */
+export type UtilKind = 'ticket' | 'cr' | 'all';
+export const UTIL_KINDS: { value: UtilKind; label: string }[] = [
+  { value: 'ticket', label: 'Tickets' }, { value: 'cr', label: 'Change requests' }, { value: 'all', label: 'All' },
+];
 export const CR_COLOR = '#7c3aed';
 
 export interface UtilRow {
@@ -10,7 +15,7 @@ export interface UtilRow {
 }
 export interface UtilGroup { label: string; people: number; ticketHours: number; crHours: number; booked: number; available: number; utilization: number }
 export interface UtilReport {
-  from: string; to: string; countedTo: string; hoursPerDay: number; workingDays: number; isAdmin: boolean; groupBy: string;
+  from: string; to: string; countedTo: string; kind: UtilKind; hoursPerDay: number; workingDays: number; isAdmin: boolean; groupBy: string;
   summary: { people: number; ticketHours: number; crHours: number; booked: number; available: number; utilization: number; tickets: number };
   groups: UtilGroup[];
   trend: { label: string; ticket: number; cr: number }[];

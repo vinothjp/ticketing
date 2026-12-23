@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { BANDS, CR_COLOR, TICKET_COLOR, bandOf, h1, type UtilGroup, type UtilReport } from './utilizationMeta';
+import { BANDS, CR_COLOR, TICKET_COLOR, bandOf, h1, type UtilGroup, type UtilKind, type UtilReport } from './utilizationMeta';
 
 const Card = ({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) => (
   <div className="rounded-lg border bg-card p-4">
@@ -66,7 +66,7 @@ const Legend = ({ color, label, value }: { color: string; label: string; value: 
 );
 
 /** Hours over the period, a column a day (or a month for a long period). */
-function Trend({ trend, unit }: { trend: UtilReport['trend']; unit: 'day' | 'month' }) {
+function Trend({ trend, unit, sub }: { trend: UtilReport['trend']; unit: 'day' | 'month'; sub: string }) {
   const W = 600, H = 170, padL = 30, padB = 22, padT = 8;
   const max = Math.max(1, ...trend.map((d) => d.ticket + d.cr));
   const bw = trend.length ? Math.min(28, (W - padL) / trend.length - 3) : 0;
@@ -74,7 +74,7 @@ function Trend({ trend, unit }: { trend: UtilReport['trend']; unit: 'day' | 'mon
   const y = (v: number) => padT + (H - padT - padB) * (1 - v / max);
   const every = Math.max(1, Math.ceil(trend.length / 12));
   return (
-    <Card title={unit === 'day' ? 'Hours by day' : 'Hours by month'} sub="Tickets and change requests, stacked">
+    <Card title={unit === 'day' ? 'Hours by day' : 'Hours by month'} sub={sub}>
       {trend.length === 0 ? <Empty /> : (
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
           {[0, 0.5, 1].map((f) => (
@@ -122,19 +122,29 @@ function GroupChart({ groups, by }: { groups: UtilGroup[]; by: string }) {
 }
 
 /** The report's chart set: team makeup, time split, trend and — when grouped — the group comparison. */
-export default function UtilizationCharts({ report }: { report: UtilReport }) {
+export default function UtilizationCharts({ report, kind }: { report: UtilReport; kind: UtilKind }) {
+  // One kind picked (client request): its hours only, so the tickets-vs-CR donut has nothing to compare.
+  const trendSub = kind === 'ticket' ? 'Ticket hours' : kind === 'cr' ? 'Change request hours' : 'Tickets and change requests, stacked';
+  const trend = <Trend trend={report.trend} unit={report.trendUnit} sub={trendSub} />;
+  const groups = report.groups.length > 0 && <GroupChart groups={report.groups} by={report.groupBy} />;
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-2">
-        <PeopleChart people={report.chartPeople} />
-        <div className="grid gap-4">
-          <Donut ticket={report.summary.ticketHours} cr={report.summary.crHours} />
-        </div>
-      </div>
-      <div className={`grid gap-4 ${report.groups.length ? 'lg:grid-cols-2' : ''}`}>
-        <Trend trend={report.trend} unit={report.trendUnit} />
-        {report.groups.length > 0 && <GroupChart groups={report.groups} by={report.groupBy} />}
-      </div>
+      {kind === 'all' ? (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <PeopleChart people={report.chartPeople} />
+            <div className="grid gap-4">
+              <Donut ticket={report.summary.ticketHours} cr={report.summary.crHours} />
+            </div>
+          </div>
+          <div className={`grid gap-4 ${report.groups.length ? 'lg:grid-cols-2' : ''}`}>{trend}{groups}</div>
+        </>
+      ) : (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2"><PeopleChart people={report.chartPeople} />{trend}</div>
+          {groups}
+        </>
+      )}
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
         <span className="font-medium">Utilization:</span>
         {BANDS.map((b, i) => (

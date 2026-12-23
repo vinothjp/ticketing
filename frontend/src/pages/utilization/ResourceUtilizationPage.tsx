@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import UtilizationCharts from './UtilizationCharts';
-import { bandOf, dayKey, h1, monthRange, offDayText, CR_COLOR, TICKET_COLOR, type UtilReport } from './utilizationMeta';
+import { bandOf, dayKey, h1, monthRange, offDayText, CR_COLOR, TICKET_COLOR, UTIL_KINDS, type UtilKind, type UtilReport } from './utilizationMeta';
 
 type Mode = 'day' | 'month' | 'range';
 const selectCls = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
@@ -40,7 +40,12 @@ export default function ResourceUtilizationPage() {
   const [groupBy, setGroupBy] = useState(isAdmin ? 'department' : '');
   const [sort, setSort] = useState('utilization');
   const [pageSize, setPageSize] = useState(25);
-  const [showCharts, setShowCharts] = useState(true);
+  // Charts start hidden; "Show charts" opens them (client request).
+  const [showCharts, setShowCharts] = useState(false);
+  // Tickets / Change requests / All (client request) — Tickets by default; the whole report follows it.
+  const [kind, setKind] = useState<UtilKind>('ticket');
+  const showTicket = kind !== 'cr';
+  const showCr = kind !== 'ticket';
 
   const period = useMemo(
     () => (mode === 'day' ? { from: day, to: day } : mode === 'month' ? monthRange(month || today.slice(0, 7)) : { from: rangeFrom, to: rangeTo }),
@@ -49,8 +54,8 @@ export default function ResourceUtilizationPage() {
   const valid = !!period.from && !!period.to && period.from <= period.to;
   const filters = useMemo(() => ({
     ...period, ...(department ? { department } : {}), ...(managerId ? { managerId } : {}), ...(q.trim() ? { q: q.trim() } : {}),
-    ...(groupBy ? { groupBy } : {}), sort,
-  }), [period, department, managerId, q, groupBy, sort]);
+    ...(groupBy ? { groupBy } : {}), sort, kind,
+  }), [period, department, managerId, q, groupBy, sort, kind]);
 
   // The page belongs to the filters it was picked under: change any and it is page 1 again.
   const pageKey = JSON.stringify([filters, pageSize]);
@@ -74,7 +79,7 @@ export default function ResourceUtilizationPage() {
   const hasFilters = !!(department || managerId || q);
   const rows = data?.items ?? [];
   const showTeam = rows.some((r) => r.teamPeople > 0);
-  const cols = 9 + (showTeam ? 1 : 0);
+  const cols = 7 + (showTicket ? 1 : 0) + (showCr ? 1 : 0) + (showTeam ? 1 : 0);
 
   return (
     <div className="w-full space-y-4">
@@ -82,7 +87,7 @@ export default function ResourceUtilizationPage() {
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Gauge className="size-6 text-muted-foreground" /> Resource Utilization</h1>
           <p className="text-sm text-muted-foreground">
-            Hours booked on tickets and change requests against available hours
+            Hours booked on {kind === 'ticket' ? 'tickets' : kind === 'cr' ? 'change requests' : 'tickets and change requests'} against available hours
             {data && <> ({data.workingDays} working days{data.countedTo < data.to && data.countedTo >= data.from && <> up to {fmtDate(new Date(`${data.countedTo}T00:00:00`))}</>} × {data.hoursPerDay} h, less approved leave) · {fmtDate(new Date(`${data.from}T00:00:00`))}{data.to !== data.from && <> – {fmtDate(new Date(`${data.to}T00:00:00`))}</>}</>}.
             {!isAdmin && ' You see yourself and the people who report to you.'}
           </p>
@@ -90,6 +95,14 @@ export default function ResourceUtilizationPage() {
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => setShowCharts((s) => !s)}><BarChart3 className="size-4" /> {showCharts ? 'Hide charts' : 'Show charts'}</Button>
           <Button variant="outline" disabled={!valid} onClick={() => void exportSheet()}><Download className="size-4" /> Export</Button>
+          <div className="flex overflow-hidden rounded-md border" role="radiogroup" aria-label="Work counted">
+            {UTIL_KINDS.map((k) => (
+              <button key={k.value} type="button" role="radio" aria-checked={kind === k.value} onClick={() => setKind(k.value)}
+                className={`px-3 py-1.5 text-sm ${kind === k.value ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-muted'}`}>
+                {k.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -135,17 +148,17 @@ export default function ResourceUtilizationPage() {
 
       {data && (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className={`grid gap-3 sm:grid-cols-2 ${kind === 'all' ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
             <Kpi icon={Users} label="People" value={String(data.summary.people)} />
             <Kpi icon={Clock} label="Hours booked" value={`${h1(data.summary.booked)} h`} sub={`of ${h1(data.summary.available)} h available`} />
             {offDayText(data.summary.booked, data.summary.available) != null
               ? <Kpi icon={Gauge} label="Utilization" value="—" sub={data.summary.booked > 0 ? `${h1(data.summary.booked)} h on a day off` : 'No working hours in this period'} />
               : <Kpi icon={Gauge} label="Utilization" value={`${h1(data.summary.utilization)}%`} tone={bandOf(data.summary.utilization).text} sub={bandOf(data.summary.utilization).label} />}
-            <Kpi icon={Ticket} label="Ticket hours" value={`${h1(data.summary.ticketHours)} h`} color={TICKET_COLOR} sub={`${data.summary.tickets} tickets worked`} />
-            <Kpi icon={Activity} label="Change request hours" value={`${h1(data.summary.crHours)} h`} color={CR_COLOR} sub="tasks and UAT defects" />
+            {showTicket && <Kpi icon={Ticket} label="Ticket hours" value={`${h1(data.summary.ticketHours)} h`} color={TICKET_COLOR} sub={`${data.summary.tickets} tickets worked`} />}
+            {showCr && <Kpi icon={Activity} label="Change request hours" value={`${h1(data.summary.crHours)} h`} color={CR_COLOR} sub="tasks and UAT defects" />}
           </div>
 
-          {showCharts && <UtilizationCharts report={data} />}
+          {showCharts && <UtilizationCharts report={data} kind={kind} />}
 
           {data.groups.length > 0 && (
             <div className="overflow-hidden rounded-lg border">
@@ -154,8 +167,8 @@ export default function ResourceUtilizationPage() {
                   <TableRow className="bg-muted/50 hover:bg-muted/50">
                     <TableHead className="border-r"><HeadLabel icon={Building2}>{data.groupBy === 'manager' ? 'Manager' : 'Department'}</HeadLabel></TableHead>
                     <TableHead className="border-r"><HeadLabel icon={Users}>People</HeadLabel></TableHead>
-                    <TableHead className="border-r"><HeadLabel icon={Ticket}>Ticket h</HeadLabel></TableHead>
-                    <TableHead className="border-r"><HeadLabel icon={Activity}>CR h</HeadLabel></TableHead>
+                    {showTicket && <TableHead className="border-r"><HeadLabel icon={Ticket}>Ticket h</HeadLabel></TableHead>}
+                    {showCr && <TableHead className="border-r"><HeadLabel icon={Activity}>CR h</HeadLabel></TableHead>}
                     <TableHead className="border-r"><HeadLabel icon={Clock}>Booked</HeadLabel></TableHead>
                     <TableHead className="border-r"><HeadLabel icon={Clock}>Available</HeadLabel></TableHead>
                     <TableHead className="w-48"><HeadLabel icon={Gauge}>Utilization</HeadLabel></TableHead>
@@ -166,8 +179,8 @@ export default function ResourceUtilizationPage() {
                     <TableRow key={g.label}>
                       <TableCell className="border-r font-medium">{g.label}</TableCell>
                       <TableCell className="border-r">{g.people}</TableCell>
-                      <TableCell className="border-r">{h1(g.ticketHours)}</TableCell>
-                      <TableCell className="border-r">{h1(g.crHours)}</TableCell>
+                      {showTicket && <TableCell className="border-r">{h1(g.ticketHours)}</TableCell>}
+                      {showCr && <TableCell className="border-r">{h1(g.crHours)}</TableCell>}
                       <TableCell className="border-r">{h1(g.booked)}</TableCell>
                       <TableCell className="border-r">{h1(g.available)}</TableCell>
                       <TableCell><UtilBar pct={g.utilization} booked={g.booked} available={g.available} /></TableCell>
@@ -185,12 +198,12 @@ export default function ResourceUtilizationPage() {
                   <TableHead className="w-[17%] border-r"><HeadLabel icon={User}>Employee</HeadLabel></TableHead>
                   <TableHead className="w-[12%] border-r"><HeadLabel icon={Building2}>Department</HeadLabel></TableHead>
                   <TableHead className="w-[12%] border-r"><HeadLabel icon={User}>Manager</HeadLabel></TableHead>
-                  <TableHead className="w-[7%] border-r"><HeadLabel icon={Ticket}>Ticket h</HeadLabel></TableHead>
-                  <TableHead className="w-[7%] border-r"><HeadLabel icon={Activity}>CR h</HeadLabel></TableHead>
+                  {showTicket && <TableHead className="w-[7%] border-r"><HeadLabel icon={Ticket}>Ticket h</HeadLabel></TableHead>}
+                  {showCr && <TableHead className="w-[7%] border-r"><HeadLabel icon={Activity}>CR h</HeadLabel></TableHead>}
                   <TableHead className="w-[7%] border-r"><HeadLabel icon={Clock}>Booked</HeadLabel></TableHead>
                   <TableHead className="w-[8%] border-r"><HeadLabel icon={Clock}>Available</HeadLabel></TableHead>
                   <TableHead className="border-r"><HeadLabel icon={Gauge}>Utilization</HeadLabel></TableHead>
-                  <TableHead className={`w-[8%] ${showTeam ? 'border-r' : ''}`}><HeadLabel icon={Hash}>Tickets / CR</HeadLabel></TableHead>
+                  <TableHead className={`w-[8%] ${showTeam ? 'border-r' : ''}`}><HeadLabel icon={Hash}>{kind === 'ticket' ? 'Tickets' : kind === 'cr' ? 'CR tasks' : 'Tickets / CR'}</HeadLabel></TableHead>
                   {showTeam && <TableHead className="w-[9%]"><HeadLabel icon={Users}>Team</HeadLabel></TableHead>}
                 </TableRow>
               </TableHeader>
@@ -213,12 +226,12 @@ export default function ResourceUtilizationPage() {
                       </TableCell>
                       <TableCell className="border-r"><span className="block truncate" title={r.department}>{r.department}</span></TableCell>
                       <TableCell className="border-r"><span className="block truncate" title={r.managerName}>{r.managerName || '—'}</span></TableCell>
-                      <TableCell className="border-r">{h1(r.ticketHours)}</TableCell>
-                      <TableCell className="border-r">{h1(r.crHours)}</TableCell>
+                      {showTicket && <TableCell className="border-r">{h1(r.ticketHours)}</TableCell>}
+                      {showCr && <TableCell className="border-r">{h1(r.crHours)}</TableCell>}
                       <TableCell className="border-r font-medium">{h1(r.booked)}</TableCell>
                       <TableCell className="border-r" title={r.leaveDays ? `${r.leaveDays} leave day(s) deducted` : undefined}>{h1(r.available)}</TableCell>
                       <TableCell className="border-r"><UtilBar pct={r.utilization} booked={r.booked} available={r.available} /></TableCell>
-                      <TableCell className={`whitespace-nowrap ${showTeam ? 'border-r' : ''}`}>{r.tickets} / {r.crTasks}</TableCell>
+                      <TableCell className={`whitespace-nowrap ${showTeam ? 'border-r' : ''}`}>{kind === 'ticket' ? r.tickets : kind === 'cr' ? r.crTasks : `${r.tickets} / ${r.crTasks}`}</TableCell>
                       {showTeam && (
                         <TableCell title={r.teamPeople ? `${r.teamPeople} people in ${r.name}'s team, ${h1(r.teamBooked)} of ${h1(r.teamAvailable)} h` : undefined}>
                           {r.teamUtilization != null
@@ -283,6 +296,8 @@ const HEAD_HINTS: Record<string, string> = {
   Booked: 'Booked hours',
   Available: 'Available hours',
   'Tickets / CR': 'Tickets / CR tasks worked',
+  Tickets: 'Tickets worked',
+  'CR tasks': 'CR tasks / UAT defects worked',
   Team: 'Team utilization',
 };
 

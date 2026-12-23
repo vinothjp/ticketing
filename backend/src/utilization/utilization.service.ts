@@ -6,7 +6,11 @@ export type UtilActor = { id: string; clientId: string; roles: string[] };
 export type UtilFilters = {
   from?: string; to?: string; department?: string; managerId?: string; q?: string;
   groupBy?: string; sort?: string; page?: string; pageSize?: string;
+  /** Which work the report counts (client request): `ticket` (default), `cr`, or `all`. */
+  kind?: string;
 };
+export type UtilKind = 'ticket' | 'cr' | 'all';
+const kindOf = (k?: string): UtilKind => (k === 'cr' || k === 'all' ? k : 'ticket');
 
 /** A working day is Mon–Sat, this many hours (team lead: hard-coded for now — not an Organization setting yet; the screen reads it from the response). */
 export const HOURS_PER_DAY = 9;
@@ -83,8 +87,12 @@ export class UtilizationService {
     type Acc = { t: number; c: number; days: Map<string, { t: number; c: number }>; tickets: Set<string>; crTasks: Set<string> };
     const acc = new Map<string, Acc>();
     const slot = (id: string) => { let a = acc.get(id); if (!a) { a = { t: 0, c: 0, days: new Map(), tickets: new Set(), crTasks: new Set() }; acc.set(id, a); } return a; };
+    // Tickets / Change requests / All (client request): hours of a kind not picked are
+    // never counted, so every figure, table, chart and the export follow the choice.
+    const workKind = kindOf(f.kind);
     const add = (id: string, day: string, kind: 't' | 'c', hours: number, ref: string) => {
       if (day < from || day > to || !byId.has(id)) return;
+      if ((workKind === 'ticket' && kind === 'c') || (workKind === 'cr' && kind === 't')) return;
       const a = slot(id);
       a[kind] += hours;
       const d = a.days.get(day) ?? { t: 0, c: 0 };
@@ -217,7 +225,7 @@ export class UtilizationService {
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(pages, Math.max(1, Number(f.page) || 1));
     return {
-      from, to, countedTo, hoursPerDay: HOURS_PER_DAY, workingDays: workdays.length, isAdmin: isAdmin(actor), groupBy,
+      from, to, countedTo, kind: workKind, hoursPerDay: HOURS_PER_DAY, workingDays: workdays.length, isAdmin: isAdmin(actor), groupBy,
       summary, groups, trend, trendUnit: monthly ? 'month' : 'day', chartPeople, departments, managers,
       items: opts.all ? rows : rows.slice((page - 1) * pageSize, page * pageSize), total, page, pageSize, pages,
     };
@@ -255,10 +263,13 @@ export class UtilizationService {
       { header: 'Available hours', value: (g) => g.available, width: 14 },
       { header: 'Utilization %', value: (g) => util(g), width: 12 },
     ];
+    // The sheet carries only the picked kind's columns, like the screen.
+    const drop = rep.kind === 'ticket' ? ['Change request hours', 'CR tasks / defects'] : rep.kind === 'cr' ? ['Ticket hours', 'Tickets worked'] : [];
+    const keep = <T,>(list: SheetColumn<T>[]) => list.filter((c) => !drop.includes(c.header));
     const book = exportWorkbook([
-      { name: 'Utilization', columns: cols, rows: rep.items as UtilRow[] },
-      ...(rep.groups.length ? [{ name: 'Groups', columns: gcols, rows: rep.groups }] : []),
+      { name: 'Utilization', columns: keep(cols), rows: rep.items as UtilRow[] },
+      ...(rep.groups.length ? [{ name: 'Groups', columns: keep(gcols), rows: rep.groups }] : []),
     ]);
-    return { book, from: rep.from, to: rep.to };
+    return { book, from: rep.from, to: rep.to, kind: rep.kind };
   }
 }

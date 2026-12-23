@@ -17,8 +17,9 @@ export class UtilizationController {
   // Declared before any param route, like every export.
   @Get('export')
   async export(@Request() req: AuthedRequest, @Res() res: Response, @Query() q: UtilFilters) {
-    const { book, from, to } = await this.utilization.exportBook(req.user, q);
-    sendWorkbook(res, `resource-utilization-${from}_to_${to}.xlsx`, book);
+    const { book, from, to, kind } = await this.utilization.exportBook(req.user, q);
+    const label = kind === 'cr' ? 'change-requests' : kind === 'all' ? 'all' : 'tickets';
+    sendWorkbook(res, `resource-utilization-${label}-${from}_to_${to}.xlsx`, book);
   }
 
   @Get()

@@ -12,8 +12,9 @@ export interface UtilRow {
   ticketHours: number; crHours: number; booked: number; available: number; leaveDays: number; utilization: number;
   tickets: number; crTasks: number; teamPeople: number; teamBooked: number; teamAvailable: number; teamUtilization: number | null;
   group: string;
+  groupKey: string;
 }
-export interface UtilGroup { label: string; people: number; ticketHours: number; crHours: number; booked: number; available: number; utilization: number }
+export interface UtilGroup { label: string; key: string; people: number; ticketHours: number; crHours: number; booked: number; available: number; utilization: number }
 export interface UtilReport {
   from: string; to: string; countedTo: string; kind: UtilKind; hoursPerDay: number; workingDays: number; isAdmin: boolean; groupBy: string;
   summary: { people: number; ticketHours: number; crHours: number; booked: number; available: number; utilization: number; tickets: number };

@@ -1,7 +1,8 @@
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useMemo, useState, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Activity, BarChart3, Building2, Clock, Download, Gauge, Hash, Ticket, User, Users, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BarChart3, Building2, ChevronRight, Clock, Download, Gauge, Hash, Ticket, User, Users, type LucideIcon } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -9,6 +10,7 @@ import { downloadFile } from '@/lib/download';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
+import { WorkTabsContext, useTabTitle } from '@/components/workTabsContext';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import UtilizationCharts from './UtilizationCharts';
 import { bandOf, dayKey, h1, monthRange, offDayText, CR_COLOR, TICKET_COLOR, UTIL_KINDS, type UtilKind, type UtilReport } from './utilizationMeta';
@@ -27,23 +29,34 @@ export default function ResourceUtilizationPage() {
   const { user } = useAuth();
   const isAdmin = !!user?.roles?.includes('Admin');
   const { fmtDate } = useDateFormat();
+  const navigate = useNavigate();
+  const { openTab } = useContext(WorkTabsContext);
+
+  // A department's or a manager's own page (client request), opened from a group row:
+  // that group fixed, everything else carried over from the page it was opened on.
+  const [params] = useSearchParams();
+  const groupPage = useLocation().pathname.replace(/\/+$/, '').endsWith('/resource-utilization/group');
+  const fixedBy = groupPage ? params.get('by') : null; // 'department' | 'manager'
+  const fixedLabel = groupPage ? params.get('label') ?? '' : '';
+  useTabTitle(groupPage && fixedLabel ? `Utilization · ${fixedLabel}` : null);
+  const carried = (k: string) => (groupPage ? params.get(k) ?? '' : '');
 
   const today = dayKey(new Date());
-  const [mode, setMode] = useState<Mode>('month');
-  const [day, setDay] = useState(today);
-  const [month, setMonth] = useState(today.slice(0, 7));
-  const [rangeFrom, setRangeFrom] = useState(`${today.slice(0, 8)}01`);
-  const [rangeTo, setRangeTo] = useState(today);
-  const [department, setDepartment] = useState('');
-  const [managerId, setManagerId] = useState('');
-  const [q, setQ] = useState('');
-  const [groupBy, setGroupBy] = useState(isAdmin ? 'department' : '');
-  const [sort, setSort] = useState('utilization');
+  const [mode, setMode] = useState<Mode>(() => (['day', 'month', 'range'].includes(carried('mode')) ? carried('mode') as Mode : 'month'));
+  const [day, setDay] = useState(() => carried('day') || today);
+  const [month, setMonth] = useState(() => carried('month') || today.slice(0, 7));
+  const [rangeFrom, setRangeFrom] = useState(() => carried('from') || `${today.slice(0, 8)}01`);
+  const [rangeTo, setRangeTo] = useState(() => carried('to') || today);
+  const [department, setDepartment] = useState(() => carried('department'));
+  const [managerId, setManagerId] = useState(() => carried('managerId'));
+  const [q, setQ] = useState(() => carried('q'));
+  const [groupBy, setGroupBy] = useState(''); // No grouping by default, for everyone (client request)
+  const [sort, setSort] = useState(() => carried('sort') || 'utilization');
   const [pageSize, setPageSize] = useState(25);
   // Charts start hidden; "Show charts" opens them (client request).
   const [showCharts, setShowCharts] = useState(false);
   // Tickets / Change requests / All (client request) — Tickets by default; the whole report follows it.
-  const [kind, setKind] = useState<UtilKind>('ticket');
+  const [kind, setKind] = useState<UtilKind>(() => (['ticket', 'cr', 'all'].includes(carried('kind')) ? carried('kind') as UtilKind : 'ticket'));
   const showTicket = kind !== 'cr';
   const showCr = kind !== 'ticket';
 
@@ -75,8 +88,26 @@ export default function ResourceUtilizationPage() {
     } catch { toast.error('Could not export'); }
   };
 
-  const clear = () => { setDepartment(''); setManagerId(''); setQ(''); };
-  const hasFilters = !!(department || managerId || q);
+  // On a group's page its own department / manager stays put; Clear drops the rest.
+  const clear = () => {
+    if (fixedBy !== 'department') setDepartment('');
+    if (fixedBy !== 'manager') setManagerId('');
+    setQ('');
+  };
+  const hasFilters = !!((fixedBy !== 'department' && department) || (fixedBy !== 'manager' && managerId) || q);
+
+  /** Open one group's page in its own tab, carrying this page's choices. */
+  const openGroup = (g: { key: string; label: string }) => {
+    if (!data?.groupBy) return;
+    const by = data.groupBy;
+    const p = new URLSearchParams({ by, label: g.label, mode, day, month, from: rangeFrom, to: rangeTo, kind, sort });
+    if (q.trim()) p.set('q', q.trim());
+    // The group's own key, plus whatever the other filter already narrowed to.
+    if (by === 'department') { p.set('department', g.key); if (managerId) p.set('managerId', managerId); }
+    else { p.set('managerId', g.key); if (department) p.set('department', department); }
+    const to = `/resource-utilization/group?${p.toString()}`;
+    if (openTab) openTab(to, { exact: true }); else navigate(to);
+  };
   const rows = data?.items ?? [];
   const showTeam = rows.some((r) => r.teamPeople > 0);
   const cols = 7 + (showTicket ? 1 : 0) + (showCr ? 1 : 0) + (showTeam ? 1 : 0);
@@ -85,7 +116,15 @@ export default function ResourceUtilizationPage() {
     <div className="w-full space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Gauge className="size-6 text-muted-foreground" /> Resource Utilization</h1>
+          {groupPage && (
+            <Link to="/resource-utilization" className="mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+              <ArrowLeft className="size-3.5" /> Resource Utilization
+            </Link>
+          )}
+          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
+            <Gauge className="size-6 text-muted-foreground" />
+            {groupPage ? <>{fixedBy === 'manager' ? 'Manager' : 'Department'}: {fixedLabel}</> : 'Resource Utilization'}
+          </h1>
           <p className="text-sm text-muted-foreground">
             Hours booked on {kind === 'ticket' ? 'tickets' : kind === 'cr' ? 'change requests' : 'tickets and change requests'} against available hours
             {data && <> ({data.workingDays} working days{data.countedTo < data.to && data.countedTo >= data.from && <> up to {fmtDate(new Date(`${data.countedTo}T00:00:00`))}</>} × {data.hoursPerDay} h, less approved leave) · {fmtDate(new Date(`${data.from}T00:00:00`))}{data.to !== data.from && <> – {fmtDate(new Date(`${data.to}T00:00:00`))}</>}</>}.
@@ -125,18 +164,22 @@ export default function ResourceUtilizationPage() {
             <Input type="date" value={rangeTo} min={rangeFrom || undefined} onChange={(e) => setRangeTo(e.target.value)} className="w-40" />
           </div>
         )}
-        <select value={department} onChange={(e) => setDepartment(e.target.value)} className={selectCls} title="Department">
-          <option value="">All departments</option>
-          {(data?.departments ?? []).map((d) => <option key={d} value={d}>{d}</option>)}
-        </select>
-        {(data?.managers.length ?? 0) > 0 && (isAdmin || (data?.managers.length ?? 0) > 1) && (
+        {fixedBy !== 'department' && (
+          <select value={department} onChange={(e) => setDepartment(e.target.value)} className={selectCls} title="Department">
+            <option value="">All departments</option>
+            {(data?.departments ?? []).map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        )}
+        {fixedBy !== 'manager' && (data?.managers.length ?? 0) > 0 && (isAdmin || (data?.managers.length ?? 0) > 1) && (
           <Combobox value={managerId} options={[{ value: '', label: 'All managers' }, ...(data?.managers ?? []).map((m) => ({ value: m.id, label: m.name }))]}
             onChange={(v) => setManagerId(v)} placeholder="All managers" maxRows={6} className="w-48" />
         )}
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search employee" className="w-full max-w-[12rem]" />
-        <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className={selectCls} title="Group by">
-          <option value="">No grouping</option><option value="department">Group by department</option><option value="manager">Group by manager</option>
-        </select>
+        {!groupPage && (
+          <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className={selectCls} title="Group by">
+            <option value="">No grouping</option><option value="department">Group by department</option><option value="manager">Group by manager</option>
+          </select>
+        )}
         <select value={sort} onChange={(e) => setSort(e.target.value)} className={selectCls} title="Sort">
           <option value="utilization">Highest utilization</option><option value="booked">Most hours booked</option>
           <option value="available">Most hours available</option><option value="name">Name</option>
@@ -176,8 +219,10 @@ export default function ResourceUtilizationPage() {
                 </TableHeader>
                 <TableBody>
                   {data.groups.map((g) => (
-                    <TableRow key={g.label}>
-                      <TableCell className="border-r font-medium">{g.label}</TableCell>
+                    <TableRow key={g.label} className="cursor-pointer" title={`Open ${g.label}`} onClick={() => openGroup(g)}>
+                      <TableCell className="border-r font-medium">
+                        <span className="flex items-center justify-between gap-2">{g.label}<ChevronRight className="size-4 shrink-0 text-muted-foreground" /></span>
+                      </TableCell>
                       <TableCell className="border-r">{g.people}</TableCell>
                       {showTicket && <TableCell className="border-r">{h1(g.ticketHours)}</TableCell>}
                       {showCr && <TableCell className="border-r">{h1(g.crHours)}</TableCell>}

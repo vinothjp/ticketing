@@ -14,6 +14,8 @@ const kindOf = (k?: string): UtilKind => (k === 'cr' || k === 'all' ? k : 'ticke
 
 /** A working day is Mon–Sat, this many hours (team lead: hard-coded for now — not an Organization setting yet; the screen reads it from the response). */
 export const HOURS_PER_DAY = 9;
+export const NO_DEPARTMENT = 'No department';
+export const NO_MANAGER = '__none__';
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isAdmin = (a: UtilActor) => a.roles.includes('Admin');
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -27,6 +29,8 @@ export interface UtilRow {
   ticketHours: number; crHours: number; booked: number; available: number; leaveDays: number; utilization: number;
   tickets: number; crTasks: number; teamPeople: number; teamBooked: number; teamAvailable: number; teamUtilization: number | null;
   group: string;
+  /** What opens the group's own page: the department, or the manager's id (NO_MANAGER for none). */
+  groupKey: string;
 }
 
 /**
@@ -157,8 +161,10 @@ export class UtilizationService {
     const groupBy = f.groupBy === 'department' || f.groupBy === 'manager' ? f.groupBy : '';
     let rows: UtilRow[] = scope
       .filter((u) => u.isActive || (acc.get(u.id)?.t ?? 0) + (acc.get(u.id)?.c ?? 0) > 0)
-      .filter((u) => !f.department || (u.department ?? '') === f.department)
-      .filter((u) => !f.managerId || u.managerId === f.managerId)
+      // A group's page (client request) opens on its key: a department, or 'No department';
+      // a manager's id, or NO_MANAGER for people with none.
+      .filter((u) => !f.department || (u.department?.trim() || NO_DEPARTMENT) === f.department.trim())
+      .filter((u) => !f.managerId || (f.managerId === NO_MANAGER ? !u.managerId : u.managerId === f.managerId))
       .filter((u) => !q || [u.name, u.username, u.employeeId].some((x) => x?.toLowerCase().includes(q)))
       .map((u) => {
         const a = acc.get(u.id);
@@ -171,7 +177,7 @@ export class UtilizationService {
         const team = members.some((id) => id !== u.id) ? members : [];
         const teamBooked = team.reduce((n, id) => n + (acc.get(id)?.t ?? 0) + (acc.get(id)?.c ?? 0), 0);
         const teamAvailable = team.reduce((n, id) => n + availableFor(id), 0);
-        const department = u.department?.trim() || 'No department';
+        const department = u.department?.trim() || NO_DEPARTMENT;
         const managerName = nameOf(u.managerId);
         return {
           userId: u.id, name: nameOf(u.id), employeeId: u.employeeId, department, managerId: u.managerId, managerName,
@@ -181,6 +187,7 @@ export class UtilizationService {
           teamPeople: team.length, teamBooked: r2(teamBooked), teamAvailable: r2(teamAvailable),
           teamUtilization: team.length && teamAvailable > 0 ? r2((teamBooked / teamAvailable) * 100) : null,
           group: groupBy === 'department' ? department : groupBy === 'manager' ? managerName || 'No manager' : '',
+          groupKey: groupBy === 'department' ? department : groupBy === 'manager' ? u.managerId ?? NO_MANAGER : '',
         };
       });
 
@@ -200,7 +207,8 @@ export class UtilizationService {
     // Tickets worked inside the period only (the worklog fetch reaches a day either side for time zones).
     const summary = { ...sum(rows), tickets: new Set(rows.flatMap((r) => [...(acc.get(r.userId)?.tickets ?? [])])).size };
     const groups = groupBy
-      ? [...new Set(rows.map((r) => r.group))].sort((a, b) => a.localeCompare(b)).map((g) => ({ label: g, ...sum(rows.filter((r) => r.group === g)) }))
+      ? [...new Set(rows.map((r) => r.group))].sort((a, b) => a.localeCompare(b))
+        .map((g) => { const list = rows.filter((r) => r.group === g); return { label: g, key: list[0].groupKey, ...sum(list) }; })
       : [];
 
     // Trend: a column a day, or a month once the period is long.

@@ -171,6 +171,8 @@ export default function App() {
                           <Route path="/client-visits" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ClientVisitsPage /></RoleGate>} />
                           <Route path="/attendance" element={<RoleGate allow={isStaff} redirectTo="/tickets"><AttendancePage /></RoleGate>} />
                           <Route path="/resource-utilization" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ResourceUtilizationPage /></RoleGate>} />
+                          {/* One department's or manager's people, opened from a group row (client request). */}
+                          <Route path="/resource-utilization/group" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ResourceUtilizationPage /></RoleGate>} />
                           <Route path="/leave" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeavePage /></RoleGate>} />
                           <Route path="/leave/new" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeaveFormPage /></RoleGate>} />
                           <Route path="/leave/:id" element={<RoleGate allow={isStaff} redirectTo="/tickets"><LeaveDetailPage /></RoleGate>} />

@@ -5,36 +5,43 @@ import { exportWorkbook, type SheetColumn } from '../lib/spreadsheet';
 export type UtilActor = { id: string; clientId: string; roles: string[] };
 export type UtilFilters = {
   from?: string; to?: string; department?: string; managerId?: string; q?: string;
-  groupBy?: string; sort?: string; page?: string; pageSize?: string;
+  /** A column key — `tickets`, `crs`, `t:<status label>`, `c:<status label>` — sorted by `dir`; none = by name. */
+  sort?: string; dir?: string;
+  page?: string; pageSize?: string;
+  /** Which work the report counts (client request): `ticket` (default), `cr`, or `all`. */
+  kind?: string;
 };
+export type UtilKind = 'ticket' | 'cr' | 'all';
+const kindOf = (k?: string): UtilKind => (k === 'cr' || k === 'all' ? k : 'ticket');
 
-/** A working day is Mon–Sat, this many hours (team lead: hard-coded for now — not an Organization setting yet; the screen reads it from the response). */
-export const HOURS_PER_DAY = 9;
+export const NO_DEPARTMENT = 'No department';
+/** A ticket / CR finished before the period began is not part of it. */
+const TICKET_FINISHED = ['resolved', 'closed', 'rejected', 'duplicate'];
+const CR_FINISHED = ['completed', 'rejected', 'cancelled', 'canceled'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isAdmin = (a: UtilActor) => a.roles.includes('Admin');
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const dayNo = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / 86_400_000);
-const dayStr = (n: number) => new Date(n * 86_400_000).toISOString().slice(0, 10);
-/** Mon–Sat; only Sunday is off. */
-const isWeekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() !== 0;
 
 export interface UtilRow {
   userId: string; name: string; employeeId: string | null; department: string; managerId: string | null; managerName: string;
-  ticketHours: number; crHours: number; booked: number; available: number; leaveDays: number; utilization: number;
-  tickets: number; crTasks: number; teamPeople: number; teamBooked: number; teamAvailable: number; teamUtilization: number | null;
-  group: string;
+  /** Tickets they are the assigned agent of, open at some point in the period, and how many sit in each current status (by label). */
+  tickets: number; ticketCounts: Record<string, number>;
+  /** CRs they are the functional or FSD approval agent of, the same way. */
+  crs: number; crCounts: Record<string, number>;
 }
 
 /**
- * Resource Utilization (client request): hours each person booked on tickets
- * (`TicketWorklog`) and on change requests (task time + UAT defect time) over a
- * period, against what they could have booked — working days (Mon–Sat) × 9 h,
- * less their approved leave and permission hours. Utilization = booked ÷ available.
+ * Resource Utilization (client request — reworked to counts only): for each staff
+ * member, how many tickets are assigned to them in the period and how many sit in
+ * each status, and the same for change requests. No hours, no charts.
+ *
+ * "In the period" = raised on or before its last day and not finished (a ticket
+ * Resolved / Closed / Rejected / Duplicate, a CR at Close or Completed / Rejected /
+ * Cancelled) before its first — so a ticket closed in October counts in October,
+ * not December. Statuses are read by their current label.
  *
  * Who sees whom follows the Employee Master's manager line: an Admin everyone,
- * anyone else themselves and their IMMEDIATE reportees. A reportee who manages
- * people carries their whole team's roll-up beside their own figures, so a
- * higher level reads the level below without stepping down every branch.
+ * anyone else themselves and their immediate reportees.
  */
 @Injectable()
 export class UtilizationService {
@@ -45,15 +52,13 @@ export class UtilizationService {
     return c?.timeZone || 'Asia/Kolkata';
   }
 
-  private dayOf(d: Date, tz: string, dateOnly: boolean) {
-    // A worklog's workDate is a date typed on a form (UTC midnight); anything else is an instant on the org's clock.
-    if (dateOnly && d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) return d.toISOString().slice(0, 10);
+  private dayOf(d: Date, tz: string) {
     try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); }
     catch { return d.toISOString().slice(0, 10); }
   }
 
   private range(f: UtilFilters, tz: string) {
-    const today = this.dayOf(new Date(), tz, false);
+    const today = this.dayOf(new Date(), tz);
     const from = f.from && DAY.test(f.from) ? f.from : `${today.slice(0, 8)}01`;
     const to = f.to && DAY.test(f.to) ? f.to : today;
     if (to < from) throw new BadRequestException('To date cannot be before From date');
@@ -64,7 +69,7 @@ export class UtilizationService {
   async report(actor: UtilActor, f: UtilFilters, opts: { all?: boolean } = {}) {
     const tz = await this.tz(actor.clientId);
     const { from, to } = this.range(f, tz);
-    const lo = new Date(`${from}T00:00:00Z`); lo.setUTCDate(lo.getUTCDate() - 1);
+    const kind = kindOf(f.kind);
     const hi = new Date(`${to}T00:00:00Z`); hi.setUTCDate(hi.getUTCDate() + 2);
 
     // Internal staff only: a customer admin not linked to a client yet also has no
@@ -78,187 +83,139 @@ export class UtilizationService {
     });
     const byId = new Map(staff.map((u) => [u.id, u]));
     const nameOf = (id?: string | null) => { const u = id ? byId.get(id) : null; return u ? u.name?.trim() || u.username : ''; };
+    const scope = isAdmin(actor) ? staff : staff.filter((u) => u.id === actor.id || u.managerId === actor.id);
 
-    // ---- what was booked ----------------------------------------------------------
-    type Acc = { t: number; c: number; days: Map<string, { t: number; c: number }>; tickets: Set<string>; crTasks: Set<string> };
-    const acc = new Map<string, Acc>();
-    const slot = (id: string) => { let a = acc.get(id); if (!a) { a = { t: 0, c: 0, days: new Map(), tickets: new Set(), crTasks: new Set() }; acc.set(id, a); } return a; };
-    const add = (id: string, day: string, kind: 't' | 'c', hours: number, ref: string) => {
-      if (day < from || day > to || !byId.has(id)) return;
-      const a = slot(id);
-      a[kind] += hours;
-      const d = a.days.get(day) ?? { t: 0, c: 0 };
-      d[kind] += hours; a.days.set(day, d);
-      (kind === 't' ? a.tickets : a.crTasks).add(ref);
-    };
-    const [wl, ct, dt] = await Promise.all([
-      this.prisma.ticketWorklog.findMany({
-        where: { clientId: actor.clientId, userId: { not: null }, workDate: { gte: lo, lt: hi } },
-        select: { userId: true, hours: true, workDate: true, ticketId: true },
-      }),
-      this.prisma.changeRequestTaskTime.findMany({
-        where: { task: { clientId: actor.clientId }, userId: { not: null }, createdAt: { gte: lo, lt: hi } },
-        select: { userId: true, hours: true, createdAt: true, taskId: true },
-      }),
-      this.prisma.changeRequestUatDefectTime.findMany({
-        where: { defect: { clientId: actor.clientId }, userId: { not: null }, createdAt: { gte: lo, lt: hi } },
-        select: { userId: true, hours: true, createdAt: true, defectId: true },
-      }),
+    // The status columns: every status on the tenant's lists, in list order.
+    const [ticketOptions, crOptions] = await Promise.all([
+      this.prisma.picklistOption.findMany({ where: { clientId: actor.clientId, listKey: 'ticketStatus' }, orderBy: { sortOrder: 'asc' }, select: { value: true, label: true, isActive: true } }),
+      this.prisma.changeRequestOption.findMany({ where: { clientId: actor.clientId, listKey: 'status' }, orderBy: { sortOrder: 'asc' }, select: { value: true, label: true, isActive: true } }),
     ]);
-    for (const w of wl) add(w.userId!, this.dayOf(w.workDate, tz, true), 't', Number(w.hours), w.ticketId);
-    for (const w of ct) add(w.userId!, this.dayOf(w.createdAt, tz, false), 'c', Number(w.hours), w.taskId);
-    for (const w of dt) add(w.userId!, this.dayOf(w.createdAt, tz, false), 'c', Number(w.hours), `d:${w.defectId}`);
-
-    // ---- what could have been booked ---------------------------------------------
-    const weekdays: string[] = [];
-    for (let n = dayNo(from); n <= dayNo(to); n++) if (isWeekday(dayStr(n))) weekdays.push(dayStr(n));
-    // Available hours stop at today: days still to come could not have been worked yet,
-    // so a period still running (this month) counts only its days so far.
-    const today = this.dayOf(new Date(), tz, false);
-    const countedTo = to < today ? to : today;
-    const workdays = weekdays.filter((d) => d <= countedTo);
-    const leaves = await this.prisma.leaveRequest.findMany({
-      where: { clientId: actor.clientId, status: 'APPROVED', fromDate: { lte: countedTo }, toDate: { gte: from } },
-      select: { userId: true, kind: true, fromDate: true, toDate: true, dayPart: true, minutes: true },
-    });
-    const leaveDays = new Map<string, number>();
-    const permMinutes = new Map<string, number>();
-    for (const l of leaves) {
-      if (l.kind === 'PERMISSION') { permMinutes.set(l.userId, (permMinutes.get(l.userId) ?? 0) + l.minutes); continue; }
-      const days = workdays.filter((d) => d >= l.fromDate && d <= l.toDate).length * (l.dayPart === 'FULL' ? 1 : 0.5);
-      leaveDays.set(l.userId, (leaveDays.get(l.userId) ?? 0) + days);
-    }
-    const availableFor = (id: string) =>
-      Math.max(0, (workdays.length - (leaveDays.get(id) ?? 0)) * HOURS_PER_DAY - (permMinutes.get(id) ?? 0) / 60);
-
-    // ---- subtree roll-ups (a person plus everyone beneath them) -------------------
-    const kids = new Map<string, string[]>();
-    for (const u of staff) if (u.managerId) kids.set(u.managerId, [...(kids.get(u.managerId) ?? []), u.id]);
-    const subtree = (id: string) => {
-      const out = new Set<string>([id]); const q = [...(kids.get(id) ?? [])];
-      while (q.length) { const n = q.shift()!; if (out.has(n)) continue; out.add(n); q.push(...(kids.get(n) ?? [])); }
-      return out;
-    };
-
-    // ---- who this viewer may see --------------------------------------------------
-    const scope = isAdmin(actor)
-      ? staff
-      : staff.filter((u) => u.id === actor.id || u.managerId === actor.id);
+    const ticketLabel = new Map(ticketOptions.map((o) => [o.value, o.label]));
+    const crLabel = new Map(crOptions.map((o) => [o.value, o.label]));
+    const counts = await this.assignedCounts(actor.clientId, scope.map((u) => u.id), { from, to, hi, tz }, kind, ticketLabel, crLabel);
+    // A status a record still holds after it left the list keeps a column too.
+    const ticketStatuses = [...new Set([...ticketOptions.filter((o) => o.isActive).map((o) => o.label), ...counts.ticketLabelsSeen])];
+    const crStatuses = [...new Set([...crOptions.filter((o) => o.isActive).map((o) => o.label), ...counts.crLabelsSeen])];
 
     const q = f.q?.trim().toLowerCase();
-    const groupBy = f.groupBy === 'department' || f.groupBy === 'manager' ? f.groupBy : '';
     let rows: UtilRow[] = scope
-      .filter((u) => u.isActive || (acc.get(u.id)?.t ?? 0) + (acc.get(u.id)?.c ?? 0) > 0)
-      .filter((u) => !f.department || (u.department ?? '') === f.department)
+      .filter((u) => u.isActive || counts.people.has(u.id))
+      .filter((u) => !f.department || (u.department?.trim() || NO_DEPARTMENT) === f.department.trim())
       .filter((u) => !f.managerId || u.managerId === f.managerId)
       .filter((u) => !q || [u.name, u.username, u.employeeId].some((x) => x?.toLowerCase().includes(q)))
       .map((u) => {
-        const a = acc.get(u.id);
-        const booked = (a?.t ?? 0) + (a?.c ?? 0);
-        const available = availableFor(u.id);
-        // Someone who has left counts in the team only if they booked hours in the period —
-        // otherwise their full available hours would drag the team's figure down.
-        const inTeam = (id: string) => !!byId.get(id)?.isActive || (acc.get(id)?.t ?? 0) + (acc.get(id)?.c ?? 0) > 0;
-        const members = kids.has(u.id) ? [...subtree(u.id)].filter(inTeam) : [];
-        const team = members.some((id) => id !== u.id) ? members : [];
-        const teamBooked = team.reduce((n, id) => n + (acc.get(id)?.t ?? 0) + (acc.get(id)?.c ?? 0), 0);
-        const teamAvailable = team.reduce((n, id) => n + availableFor(id), 0);
-        const department = u.department?.trim() || 'No department';
-        const managerName = nameOf(u.managerId);
+        const c = counts.people.get(u.id);
         return {
-          userId: u.id, name: nameOf(u.id), employeeId: u.employeeId, department, managerId: u.managerId, managerName,
-          ticketHours: r2(a?.t ?? 0), crHours: r2(a?.c ?? 0), booked: r2(booked), available: r2(available),
-          leaveDays: leaveDays.get(u.id) ?? 0, utilization: available > 0 ? r2((booked / available) * 100) : 0,
-          tickets: a?.tickets.size ?? 0, crTasks: a?.crTasks.size ?? 0,
-          teamPeople: team.length, teamBooked: r2(teamBooked), teamAvailable: r2(teamAvailable),
-          teamUtilization: team.length && teamAvailable > 0 ? r2((teamBooked / teamAvailable) * 100) : null,
-          group: groupBy === 'department' ? department : groupBy === 'manager' ? managerName || 'No manager' : '',
+          userId: u.id, name: nameOf(u.id), employeeId: u.employeeId, department: u.department?.trim() || NO_DEPARTMENT,
+          managerId: u.managerId, managerName: nameOf(u.managerId),
+          tickets: c?.tickets ?? 0, ticketCounts: c?.ticketCounts ?? {},
+          crs: c?.crs ?? 0, crCounts: c?.crCounts ?? {},
         };
       });
 
-    const sort = f.sort === 'name' || f.sort === 'booked' || f.sort === 'available' ? f.sort : 'utilization';
-    const key = (r: UtilRow) => (sort === 'name' ? 0 : sort === 'booked' ? -r.booked : sort === 'available' ? -r.available : -r.utilization);
-    rows.sort((a, b) => a.group.localeCompare(b.group) || key(a) - key(b) || a.name.localeCompare(b.name));
-
-    // ---- aggregates over the whole filtered set ----------------------------------
-    const sum = (list: UtilRow[]) => {
-      const booked = list.reduce((n, r) => n + r.booked, 0);
-      const available = list.reduce((n, r) => n + r.available, 0);
-      return {
-        people: list.length, ticketHours: r2(list.reduce((n, r) => n + r.ticketHours, 0)), crHours: r2(list.reduce((n, r) => n + r.crHours, 0)),
-        booked: r2(booked), available: r2(available), utilization: available > 0 ? r2((booked / available) * 100) : 0,
-      };
+    // Sorted by the column heading clicked (client request); by name until one is.
+    const value = (r: UtilRow): number | null => {
+      const s = f.sort ?? '';
+      if (s === 'tickets') return r.tickets;
+      if (s === 'crs') return r.crs;
+      if (s.startsWith('t:')) return r.ticketCounts[s.slice(2)] ?? 0;
+      if (s.startsWith('c:')) return r.crCounts[s.slice(2)] ?? 0;
+      return null;
     };
-    // Tickets worked inside the period only (the worklog fetch reaches a day either side for time zones).
-    const summary = { ...sum(rows), tickets: new Set(rows.flatMap((r) => [...(acc.get(r.userId)?.tickets ?? [])])).size };
-    const groups = groupBy
-      ? [...new Set(rows.map((r) => r.group))].sort((a, b) => a.localeCompare(b)).map((g) => ({ label: g, ...sum(rows.filter((r) => r.group === g)) }))
-      : [];
+    const asc = f.dir === 'asc';
+    rows = rows.sort((a, b) => {
+      const va = value(a), vb = value(b);
+      if (va != null && vb != null && va !== vb) return asc ? va - vb : vb - va;
+      return a.name.localeCompare(b.name);
+    });
 
-    // Trend: a column a day, or a month once the period is long.
-    const monthly = weekdays.length > 62;
-    const bucket = new Map<string, { t: number; c: number }>();
-    for (const r of rows) for (const [d, v] of acc.get(r.userId)?.days ?? []) {
-      const k = monthly ? d.slice(0, 7) : d;
-      const b = bucket.get(k) ?? { t: 0, c: 0 };
-      b.t += v.t; b.c += v.c; bucket.set(k, b);
-    }
-    const trend = [...bucket.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, v]) => ({ label, ticket: r2(v.t), cr: r2(v.c) }));
-    const chartPeople = [...rows].sort((a, b) => b.booked - a.booked).slice(0, 12)
-      .map((r) => ({ name: r.name, ticketHours: r.ticketHours, crHours: r.crHours, available: r.available, utilization: r.utilization }));
-
-    // Filter choices, as far as this viewer may use them.
     const departments = [...new Set(scope.map((u) => u.department?.trim()).filter(Boolean) as string[])].sort();
     const managers = [...new Set(scope.map((u) => u.managerId).filter(Boolean) as string[])]
       .map((id) => ({ id, name: nameOf(id) })).sort((a, b) => a.name.localeCompare(b.name));
 
     const total = rows.length;
-    const pageSize = Math.min(100, Math.max(5, Number(f.pageSize) || 25));
+    const pageSize = Math.min(100, Math.max(5, Number(f.pageSize) || 5));
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(pages, Math.max(1, Number(f.page) || 1));
     return {
-      from, to, countedTo, hoursPerDay: HOURS_PER_DAY, workingDays: workdays.length, isAdmin: isAdmin(actor), groupBy,
-      summary, groups, trend, trendUnit: monthly ? 'month' : 'day', chartPeople, departments, managers,
+      from, to, kind, isAdmin: isAdmin(actor),
+      ticketStatuses: kind !== 'cr' ? ticketStatuses : [], crStatuses: kind !== 'ticket' ? crStatuses : [],
+      departments, managers,
       items: opts.all ? rows : rows.slice((page - 1) * pageSize, page * pageSize), total, page, pageSize, pages,
     };
   }
 
+  /**
+   * Per person: tickets they are the assigned agent of, and CRs they are the
+   * functional / FSD approval agent of, that were open at some point in the period,
+   * counted by current status label.
+   */
+  private async assignedCounts(
+    clientId: string, userIds: string[], p: { from: string; to: string; hi: Date; tz: string }, kind: UtilKind,
+    ticketLabel: Map<string, string>, crLabel: Map<string, string>,
+  ) {
+    type Counts = { tickets: number; ticketCounts: Record<string, number>; crs: number; crCounts: Record<string, number> };
+    const people = new Map<string, Counts>();
+    const ticketLabelsSeen = new Set<string>();
+    const crLabelsSeen = new Set<string>();
+    const slot = (id: string) => { let v = people.get(id); if (!v) { v = { tickets: 0, ticketCounts: {}, crs: 0, crCounts: {} }; people.set(id, v); } return v; };
+    if (!userIds.length) return { people, ticketLabelsSeen, crLabelsSeen };
+    const ids = new Set(userIds);
+    const day = (d: Date) => this.dayOf(d, p.tz);
+    if (kind !== 'cr') {
+      const tickets = await this.prisma.ticket.findMany({
+        where: { clientId, createdAt: { lt: p.hi }, technicians: { some: { userId: { in: userIds } } } },
+        select: { ticketStatus: true, statusChangedAt: true, createdAt: true, technicians: { select: { userId: true } } },
+      });
+      for (const t of tickets) {
+        if (day(t.createdAt) > p.to) continue;
+        const label = ticketLabel.get(t.ticketStatus) ?? t.ticketStatus;
+        if (TICKET_FINISHED.includes(label.trim().toLowerCase()) && day(t.statusChangedAt ?? t.createdAt) < p.from) continue;
+        for (const { userId } of t.technicians) {
+          if (!ids.has(userId)) continue;
+          const v = slot(userId); v.tickets++; v.ticketCounts[label] = (v.ticketCounts[label] ?? 0) + 1;
+          ticketLabelsSeen.add(label);
+        }
+      }
+    }
+    if (kind !== 'ticket') {
+      const crs = await this.prisma.changeRequest.findMany({
+        where: { clientId, createdAt: { lt: p.hi }, OR: [{ functionalAgentUserId: { in: userIds } }, { fsdAgentUserId: { in: userIds } }] },
+        select: { status: true, stage: true, createdAt: true, updatedAt: true, functionalAgentUserId: true, fsdAgentUserId: true },
+      });
+      for (const c of crs) {
+        if (day(c.createdAt) > p.to) continue;
+        const label = crLabel.get(c.status) ?? c.status;
+        const finished = c.stage === 'Close' || CR_FINISHED.includes(label.trim().toLowerCase());
+        if (finished && day(c.updatedAt) < p.from) continue;
+        for (const userId of new Set([c.functionalAgentUserId, c.fsdAgentUserId])) {
+          if (!userId || !ids.has(userId)) continue;
+          const v = slot(userId); v.crs++; v.crCounts[label] = (v.crCounts[label] ?? 0) + 1;
+          crLabelsSeen.add(label);
+        }
+      }
+    }
+    return { people, ticketLabelsSeen, crLabelsSeen };
+  }
+
+  /** The grid as a sheet: every matching person, the screen's columns and order. */
   async exportBook(actor: UtilActor, f: UtilFilters) {
     const rep = await this.report(actor, f, { all: true });
-    const pct = (n: number | null) => (n == null ? '' : `${n}%`);
-    // No working hours in the period (a Sunday, a full-leave day): hours booked then are day-off work, not 0%.
-    const util = (x: { booked: number; available: number; utilization: number }) =>
-      x.available > 0 ? x.utilization : x.booked > 0 ? 'Day off' : '';
     const cols: SheetColumn<UtilRow>[] = [
-      ...(rep.groupBy ? [{ header: rep.groupBy === 'department' ? 'Department group' : 'Manager group', value: (r: UtilRow) => r.group, width: 22 }] : []),
       { header: 'Employee ID', value: (r) => r.employeeId ?? '', width: 14 },
       { header: 'Employee', value: (r) => r.name, width: 24 },
       { header: 'Department', value: (r) => r.department, width: 18 },
       { header: 'Manager', value: (r) => r.managerName, width: 22 },
-      { header: 'Ticket hours', value: (r) => r.ticketHours, width: 12 },
-      { header: 'Change request hours', value: (r) => r.crHours, width: 16 },
-      { header: 'Booked hours', value: (r) => r.booked, width: 12 },
-      { header: 'Available hours', value: (r) => r.available, width: 14 },
-      { header: 'Leave days', value: (r) => r.leaveDays, width: 10 },
-      { header: 'Utilization %', value: (r) => util(r), width: 12 },
-      { header: 'Tickets worked', value: (r) => r.tickets, width: 12 },
-      { header: 'CR tasks / defects', value: (r) => r.crTasks, width: 14 },
-      { header: 'Team size', value: (r) => r.teamPeople || '', width: 10 },
-      { header: 'Team utilization', value: (r) => pct(r.teamUtilization), width: 14 },
+      ...(rep.kind !== 'cr' ? [
+        { header: 'Total tickets', value: (r: UtilRow) => r.tickets, width: 12 },
+        ...rep.ticketStatuses.map((s) => ({ header: `Tickets · ${s}`, value: (r: UtilRow) => r.ticketCounts[s] ?? 0, width: Math.min(30, Math.max(12, s.length + 10)) })),
+      ] : []),
+      ...(rep.kind !== 'ticket' ? [
+        { header: 'Total CRs', value: (r: UtilRow) => r.crs, width: 10 },
+        ...rep.crStatuses.map((s) => ({ header: `CRs · ${s}`, value: (r: UtilRow) => r.crCounts[s] ?? 0, width: Math.min(30, Math.max(12, s.length + 7)) })),
+      ] : []),
     ];
-    const gcols: SheetColumn<(typeof rep.groups)[number]>[] = [
-      { header: rep.groupBy === 'manager' ? 'Manager' : 'Department', value: (g) => g.label, width: 24 },
-      { header: 'People', value: (g) => g.people, width: 8 },
-      { header: 'Ticket hours', value: (g) => g.ticketHours, width: 12 },
-      { header: 'Change request hours', value: (g) => g.crHours, width: 16 },
-      { header: 'Booked hours', value: (g) => g.booked, width: 12 },
-      { header: 'Available hours', value: (g) => g.available, width: 14 },
-      { header: 'Utilization %', value: (g) => util(g), width: 12 },
-    ];
-    const book = exportWorkbook([
-      { name: 'Utilization', columns: cols, rows: rep.items as UtilRow[] },
-      ...(rep.groups.length ? [{ name: 'Groups', columns: gcols, rows: rep.groups }] : []),
-    ]);
-    return { book, from: rep.from, to: rep.to };
+    const book = exportWorkbook([{ name: 'Resource Utilization', columns: cols, rows: rep.items as UtilRow[] }]);
+    return { book, from: rep.from, to: rep.to, kind: rep.kind };
   }
 }

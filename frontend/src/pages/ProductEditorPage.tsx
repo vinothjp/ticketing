@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, Plus, Trash2, X, Upload, Star, Pencil } from 'lucide-react';
 import api from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import ProductIcon from '@/components/ProductIcon';
 import TechConsultantsEditor from '@/components/TechConsultantsEditor';
 import { useTechAssistanceEnabled, useTechCategories } from '@/lib/techAssistance';
@@ -56,6 +57,9 @@ export default function ProductEditorPage() {
   const isNew = !id;
   const navigate = useNavigate();
   const qc = useQueryClient();
+  // A Manager assigns the consultants and technical assistance here (client request);
+  // the product itself — name, code, logo, modules, consultant mode — stays the Admins'.
+  const isAdmin = !!useAuth().user?.roles.includes('Admin');
   const [details, setDetails] = useState({ name: '', code: '', description: '' });
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [newModule, setNewModule] = useState('');
@@ -177,16 +181,16 @@ export default function ProductEditorPage() {
     <div>
       <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 -mt-8 mb-5 flex items-center justify-between border-b bg-background/95 px-8 py-3 backdrop-blur">
         <Button variant="ghost" size="sm" onClick={() => navigate('/admin/products')} className="-ml-2"><ArrowLeft className="size-4" /> All products</Button>
-        <Button disabled={!canSave || saving} onClick={isNew ? createProduct : saveDetails}>{isNew ? (saving ? 'Creating…' : 'Create') : 'Save'}</Button>
+        {isAdmin && <Button disabled={!canSave || saving} onClick={isNew ? createProduct : saveDetails}>{isNew ? (saving ? 'Creating…' : 'Create') : 'Save'}</Button>}
       </div>
 
       <h1 className="mb-5 text-2xl font-bold text-foreground">{isNew ? 'New product' : product?.name ?? 'Product'}</h1>
 
       <div className="space-y-6">
-        <section className="space-y-4">
+        <fieldset disabled={!isAdmin} className="space-y-4">
           <div className="flex items-center gap-4">
             <ProductIcon imageUrl={imageUrl} className="size-16" />
-            <div className="space-y-1.5">
+            {isAdmin && <div className="space-y-1.5">
               <label className="text-sm font-medium">Logo <span className="font-normal text-muted-foreground">(optional)</span></label>
               <div className="flex items-center gap-2">
                 <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-sm hover:bg-muted">
@@ -195,7 +199,7 @@ export default function ProductEditorPage() {
                 </label>
                 {imageUrl && <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={removeImage}>Remove</Button>}
               </div>
-            </div>
+            </div>}
           </div>
           <div className="grid grid-cols-3 gap-4">
             <div className="col-span-2 space-y-1.5">
@@ -211,13 +215,13 @@ export default function ProductEditorPage() {
             <label className="text-sm font-medium">Description <span className="font-normal text-muted-foreground">(optional)</span></label>
             <Textarea rows={2} value={details.description} onChange={(e) => setDetails({ ...details, description: e.target.value })} />
           </div>
-        </section>
+        </fieldset>
 
         {showStructure && (
           <>
             <div className="space-y-2">
               <label className="text-sm font-medium">Assign consultants</label>
-              <RadioGroup value={mode} onValueChange={pickMode} className="flex flex-wrap gap-6">
+              <RadioGroup value={mode} onValueChange={pickMode} disabled={!isAdmin} className="flex flex-wrap gap-6">
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="PRODUCT" /> Whole product</label>
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="MODULES" /> Modules</label>
               </RadioGroup>
@@ -238,7 +242,7 @@ export default function ProductEditorPage() {
             ) : (
               <section className="space-y-3">
                 <h2 className="text-base font-semibold text-foreground">Modules</h2>
-                <p className="text-sm text-muted-foreground">Each module row has its own agents per track. Type a name to assign.</p>
+                <p className="text-sm text-muted-foreground">Each module row has its own agents per track. Type a name to assign.{!isAdmin && ' Modules themselves are added and renamed by an Admin.'}</p>
                 <AgentGrid
                   showModuleCol
                   rows={modules.map((m) => ({ key: m.id, name: m.name, agents: m.consultants, removable: true }))}
@@ -246,9 +250,9 @@ export default function ProductEditorPage() {
                   onAdd={(mid, t, uid) => addModuleAgent(mid, t, uid)}
                   onRemove={(mid, cid) => removeModuleAgent(mid, cid)}
                   onPrimary={(mid, cid) => modulePrimary(mid, cid)}
-                  onRemoveRow={removeModule}
-                  onRenameRow={renameModule}
-                  addRow={{ value: newModule, onChange: setNewModule, onAdd: addModule }}
+                  onRemoveRow={isAdmin ? removeModule : undefined}
+                  onRenameRow={isAdmin ? renameModule : undefined}
+                  addRow={isAdmin ? { value: newModule, onChange: setNewModule, onAdd: addModule } : undefined}
                 />
               </section>
             )}

@@ -246,19 +246,19 @@ export class CustomerCompaniesController {
   }
 
   @Post(':id/consultants')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   addConsultant(@Param('id') id: string, @Body() dto: AddCustomerConsultantDto, @Request() req: AuthedRequest) {
     return this.customerProducts.addCustomerConsultant(id, dto, req.user.clientId);
   }
 
   @Delete('consultants/:ccId')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   removeCustomerConsultant(@Param('ccId') ccId: string, @Request() req: AuthedRequest) {
     return this.customerProducts.removeCustomerConsultant(ccId, req.user.clientId);
   }
 
   @Put('consultants/:ccId/primary')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   setConsultantPrimary(@Param('ccId') ccId: string, @Request() req: AuthedRequest) {
     return this.customerProducts.setCustomerPrimary(ccId, req.user.clientId);
   }
@@ -270,7 +270,7 @@ export class CustomerCompaniesController {
   }
 
   @Put(':id/tech-consultants')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   setTechConsultants(@Param('id') id: string, @Body() dto: SetCustomerTechDto, @Request() req: AuthedRequest) {
     return this.customerProducts.setTechConsultants(id, dto.productId, dto.categories, req.user.clientId);
   }

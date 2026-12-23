@@ -63,25 +63,25 @@ export class ProductsController {
 
   // ---- product-level agents (no module) ----
   @Post(':id/consultants')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   addProductConsultant(@Param('id') id: string, @Body() dto: AddConsultantDto, @Request() req: AuthedRequest) {
     return this.service.addProductConsultant(id, dto, req.user.clientId);
   }
 
   @Delete(':id/consultants/:consultantId')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   removeProductConsultant(@Param('id') id: string, @Param('consultantId') consultantId: string, @Request() req: AuthedRequest) {
     return this.service.removeProductConsultant(id, consultantId, req.user.clientId);
   }
 
   @Put(':id/consultants/:consultantId/primary')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   setProductPrimary(@Param('id') id: string, @Param('consultantId') consultantId: string, @Request() req: AuthedRequest) {
     return this.service.setProductPrimary(id, consultantId, req.user.clientId);
   }
 
   @Put(':id/tech-assistance')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   setTechAssistance(@Param('id') id: string, @Body() dto: SetProductTechDto, @Request() req: AuthedRequest) {
     return this.service.setTechAssistance(id, dto.categories, req.user.clientId);
   }
@@ -123,19 +123,19 @@ export class ProductsController {
   }
 
   @Post('modules/:moduleId/consultants')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   addConsultant(@Param('moduleId') moduleId: string, @Body() dto: AddConsultantDto, @Request() req: AuthedRequest) {
     return this.service.addConsultant(moduleId, dto, req.user.clientId);
   }
 
   @Delete('modules/:moduleId/consultants/:consultantId')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   removeConsultant(@Param('moduleId') moduleId: string, @Param('consultantId') consultantId: string, @Request() req: AuthedRequest) {
     return this.service.removeConsultant(moduleId, consultantId, req.user.clientId);
   }
 
   @Put('modules/:moduleId/consultants/:consultantId/primary')
-  @Roles('Admin')
+  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
   setPrimary(@Param('moduleId') moduleId: string, @Param('consultantId') consultantId: string, @Request() req: AuthedRequest) {
     return this.service.setPrimary(moduleId, consultantId, req.user.clientId);
   }

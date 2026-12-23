@@ -17,7 +17,7 @@ export interface GridConsultant { id: string; userId: string; username: string |
 interface StaffUser { id: string; username: string; name?: string | null }
 
 
-export default function ConsultantGrid({ modules, consultants, staff, onAdd, onRemove, onPrimary, emptyRowLabel = 'Whole product', readOnly = false, inactiveModuleIds, onToggleModule, productSwitchedOff = false, headOf }: {
+export default function ConsultantGrid({ modules, consultants, staff, onAdd, onRemove, onPrimary, emptyRowLabel = 'Whole product', readOnly = false, toggleReadOnly = readOnly, inactiveModuleIds, onToggleModule, productSwitchedOff = false, headOf }: {
   modules: GridModule[];
   consultants: GridConsultant[];
   staff: StaffUser[];
@@ -27,6 +27,8 @@ export default function ConsultantGrid({ modules, consultants, staff, onAdd, onR
   emptyRowLabel?: string;
   /** Consultants read the client screens but may not change routing on them. */
   readOnly?: boolean;
+  /** The module switches alone locked — a Manager assigns consultants but doesn't switch modules (defaults to `readOnly`). */
+  toggleReadOnly?: boolean;
   /**
    * With technical assistance categories on, the primary Functional consultant
    * of a row is the functional head — who that row's tickets go to. Given the
@@ -78,7 +80,7 @@ export default function ConsultantGrid({ modules, consultants, staff, onAdd, onR
                     <span className="mt-0.5" title={productSwitchedOff
                         ? 'The product is switched off for this client — switch it on at the top to change modules'
                         : off ? 'Inactive — click to activate for this client' : 'Active — click to deactivate for this client'}>
-                    <Switch checked={!off} disabled={readOnly || productSwitchedOff}
+                    <Switch checked={!off} disabled={toggleReadOnly || productSwitchedOff}
                       onCheckedChange={(v) => onToggleModule(row.moduleId!, v)} />
                     </span>
                   )}

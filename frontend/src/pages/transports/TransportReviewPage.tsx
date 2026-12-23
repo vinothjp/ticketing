@@ -257,7 +257,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
                         <div className="flex items-center justify-end">
                           {r.canDecide && (
                             <>
-                              <Button size="icon" variant="ghost" className="size-8 text-emerald-700 dark:text-emerald-400" title="Approve — the Basis team can then import it to production"
+                              <Button size="icon" variant="ghost" className="size-8 text-emerald-700 dark:text-emerald-400" title={r.status === 'QA_APPROVAL' ? 'Approve — the Basis team can then import it to QA' : 'Approve — the Basis team can then import it to production'}
                                 onClick={() => setDeciding({ ids: [r.id], approve: true })}><Check className="size-4" /></Button>
                               <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Reject — it goes back to the consultant"
                                 onClick={() => setDeciding({ ids: [r.id], approve: false })}><X className="size-4" /></Button>
@@ -294,8 +294,8 @@ export default function TransportReviewPage({ side = 'provider' }: {
 
       <p className="mt-3 text-xs text-muted-foreground">
         {customer
-          ? 'A TR that has passed testing in QA waits for your approval before it is imported to your production system. Rejecting sends it back to the consultant with your reason.'
-          : 'Path: Created (DEV) → Released → Imported to QA → QA passed → (Awaiting customer approval → Customer approved, where the client approves TRs) → Imported to PRD. QA failed and Customer rejected go back to Created (DEV). The consultant releases, the Basis team imports to QA and PRD, the functional consultant records the QA result; an Admin may make any move but the customer’s approval.'}
+          ? 'A TR waits for your approval twice: once it is released, before it is imported to your QA system, and once it has passed testing in QA, before it is imported to your production system. Rejecting sends it back to the consultant with your reason.'
+          : 'Path: Created (DEV) → Released → (Awaiting customer approval (QA) → Customer approved (QA), where the client approves TRs) → Imported to QA → QA passed → (Awaiting customer approval (PRD) → Customer approved (PRD)) → Imported to PRD. QA failed, a rejection before QA and Customer rejected (PRD) go back to Created (DEV). The consultant releases, the Basis team imports to QA and PRD, the functional consultant records the QA result; an Admin may make any move but the customer’s approval.'}
       </p>
 
       {deciding && (
@@ -323,7 +323,11 @@ function DecideDialog({ ids, approve, rows, onClose, onDone }: {
   ids: string[]; approve: boolean; rows: TrRow[]; onClose: () => void; onDone: () => void;
 }) {
   const [reason, setReason] = useState('');
-  const names = rows.filter((r) => ids.includes(r.id)).map((r) => r.trNumber).join(', ');
+  const picked = rows.filter((r) => ids.includes(r.id));
+  const names = picked.map((r) => r.trNumber).join(', ');
+  // Which approval: before QA, before production, or (several ticked) a mix of both.
+  const stages = new Set(picked.map((r) => (r.status === 'QA_APPROVAL' ? 'QA' : 'PRD')));
+  const target = stages.size > 1 ? 'your QA or production system' : stages.has('QA') ? 'your QA system' : 'your production system';
   const m = useMutation({
     mutationFn: () => api.post('/api/my-transports/decide', { ids, decision: approve ? 'APPROVE' : 'REJECT', reason: reason.trim() || undefined }),
     onSuccess: () => { toast.success(`${names} ${approve ? 'approved' : 'rejected'}`); onDone(); },
@@ -336,14 +340,14 @@ function DecideDialog({ ids, approve, rows, onClose, onDone }: {
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
             {approve
-              ? `${names} will be imported to your production system by our Basis team.`
+              ? `${names} will be imported to ${target} by our Basis team.`
               : `${names} goes back to the consultant to fix.`}
           </p>
           <div className="space-y-1.5">
             <label className="text-sm font-medium">
               {approve ? 'Comment' : 'Reason'} {approve ? <span className="font-normal text-muted-foreground">(optional)</span> : <span className="text-destructive">*</span>}
             </label>
-            <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={approve ? '' : 'Why the TR should not go to production'} />
+            <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={approve ? '' : `Why the TR should not go to ${target.replace('your ', '')}`} />
           </div>
         </div>
         <DialogFooter>

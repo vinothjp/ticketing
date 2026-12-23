@@ -361,6 +361,8 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
   const [mobileAppOpen, setMobileAppOpen] = useState(false);
   const isSuperAdmin = !!user?.roles.includes('SuperAdmin');
   const isAdmin = !!user?.roles.includes('Admin');
+  // A Manager assigns consultants and technical assistance, so gets the Products screen (client request).
+  const isManager = !!user?.roles.includes('Manager');
   const isCustomerAdmin = !!user?.roles.includes('CustomerAdmin');
   // Customer side = a company's own admin + its employees. Restricted portal.
   const isCustomer = (!!user?.roles.includes('Customer') || isCustomerAdmin) && !isAdmin;
@@ -426,6 +428,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
                 items: [
                   ...group.items,
                   { to: '/admin/customer-companies', label: 'Clients', icon: Building2 },
+                  ...(isManager ? [{ to: '/admin/products', label: 'Products', icon: Boxes }] : []),
                   ...(requestsAccess?.allowed ? [{ to: '/admin/product-requests', label: 'Product Requests', icon: PackagePlus }] : []),
                 ],
               };

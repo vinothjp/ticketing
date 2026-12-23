@@ -33,7 +33,7 @@ export interface TrRow {
   moves: TrStatus[];
   /** A "TR pending" row the viewer may add a TR to. */
   canAdd: boolean;
-  /** The client product needs the customer's approval before PRD. */
+  /** The client product needs the customer's approval before QA and before PRD. */
   approvalRequired: boolean;
   /** The customer's own list: Approve / Reject is open on this TR. */
   canDecide: boolean;
@@ -77,7 +77,7 @@ export function MoveTrDialog({ row, onClose }: { row: TrRow; onClose: () => void
   const needsRemarks = TR_REMARKS_REQUIRED.includes(to);
   const m = useMutation({
     mutationFn: () => api.post(`/api/transports/${row.id}/move`, { status: to, remarks: remarks.trim() || undefined }),
-    // The server may take it a step further (QA passed → Awaiting customer approval).
+    // The server may take it a step further (Released / QA passed → Awaiting customer approval).
     onSuccess: (res) => { invalidate(); toast.success(`${row.trNumber} → ${trLabel(res.data?.status ?? to)}`); onClose(); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not move the TR'),
   });

@@ -499,6 +499,7 @@ export class CustomerProductsService {
       activeForClient: !productOffForClient((cp.product?.modules ?? []).map((m) => m.id), cp.inactiveModuleIds, cp.switchedOff),
       productManagerId: cp.productManagerId,
       deploymentModel: cp.deploymentModel,
+      trQaApproval: cp.trQaApproval,
       trPrdApproval: cp.trPrdApproval,
       productManagerName: managerName(cp.productManager),
       // Paid-AMC terms shown so the customer knows what a subscription buys.
@@ -1318,14 +1319,16 @@ export class CustomerProductsService {
   }
 
   /**
-   * Whether this client's TRs need their Customer admin's approval before PRD
-   * (TR Review). S/4HANA only; saves on click. Takes effect on every TR not yet
-   * in PRD — the transports service reads it live.
+   * Whether this client's TRs need their Customer admin's approval before QA or
+   * before PRD (TR Review) — two switches (client request). S/4HANA only; saves
+   * on click. Takes effect on every TR not yet past that step — the transports
+   * service reads it live.
    */
-  async setTrApproval(cpId: string, required: boolean, clientId: string) {
+  async setTrApproval(cpId: string, stage: 'QA' | 'PRD', required: boolean, clientId: string) {
     await this.ownedCp(cpId, clientId);
-    await this.prisma.customerCompanyProduct.update({ where: { id: cpId }, data: { trPrdApproval: required } });
-    return { trPrdApproval: required };
+    const data = stage === 'QA' ? { trQaApproval: required } : { trPrdApproval: required };
+    await this.prisma.customerCompanyProduct.update({ where: { id: cpId }, data });
+    return data;
   }
 
   async removeProduct(cpId: string, clientId: string) {

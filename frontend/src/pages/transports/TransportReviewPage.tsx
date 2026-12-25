@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  AlignLeft, Building2, Check, ChevronLeft, ChevronRight, CircleDot, GitBranch, Hash, History, Layers, PlusCircle, Search, Server, User, X,
+  AlignLeft, Building2, Check, ChevronLeft, ChevronRight, CircleDot, Download, GitBranch, Hash, History, Layers, PlusCircle, Search, Server, User, X,
   type LucideIcon,
 } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { useTrInvalidate } from './trQueries';
 import api from '../../lib/api';
+import { blobErrorMessage, downloadFilePost } from '../../lib/download';
 import { useDateFormat } from '@/lib/dateFormat';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -77,7 +78,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
     (source === 'all' || r.task.kind === source)
     && (client === 'all' || r.clientName === client)
     && (deploy === 'all' || r.deploymentModel === deploy)
-    && (!term || [r.trNumber, r.description, r.source.number, r.source.title, r.task.title, r.task.assigneeName, r.clientName]
+    && (!term || [r.trNumber, r.description, r.source.number, r.source.title, r.task.title, r.task.assigneeName, r.agentName, r.clientName]
       .some((v) => (v ?? '').toLowerCase().includes(term))));
   const filtered = scoped.filter((r) => status === 'all' || r.status === status);
   const count = (s: TrStatusOrPending) => scoped.filter((r) => r.status === s).length;
@@ -96,8 +97,14 @@ export default function TransportReviewPage({ side = 'provider' }: {
   const tickedRows = rows.filter((r) => ticked.has(r.id) && r.canDecide);
   const toggle = (id: string, on: boolean) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; });
   // Provider: TR no · Source · Task · Client · Deployment · Consultant · Basis · Type · Status · actions.
-  // Customer: tick · TR no · Source · Task · Deployment · Type · Status · actions (no provider people).
-  const cols = customer ? 8 : 10;
+  // Customer: tick · TR no · Source · Task · Agent · Deployment · Type · Status · actions — the agent is the
+  // ticket's (or the CR's functional agent), never the task's consultant or Basis (client request).
+  const cols = customer ? 9 : 10;
+  // The customer's export: exactly the rows their filters show.
+  const exportSheet = useMutation({
+    mutationFn: () => downloadFilePost('/api/my-transports/export', { ids: filtered.filter((r) => !r.pending).map((r) => r.id) }, 'tr-review.xlsx'),
+    onError: async (e) => toast.error(await blobErrorMessage(e, 'Could not export the TRs')),
+  });
   // The TR's Basis consultant: an Admin or the starred Basis lead hands it on (client request).
   const setBasis = useMutation({
     mutationFn: (v: { id: string; userId: string }) => api.post(`/api/transports/${v.id}/basis`, { userId: v.userId }),
@@ -155,6 +162,11 @@ export default function TransportReviewPage({ side = 'provider' }: {
           </SelectContent>
         </Select>
         <span className="text-sm text-muted-foreground">{filtered.length} of {rows.length}</span>
+        {customer && (
+          <Button variant="outline" disabled={exportSheet.isPending || filtered.length === 0} onClick={() => exportSheet.mutate()}>
+            <Download className="size-4" /> {exportSheet.isPending ? 'Exporting…' : 'Export'}
+          </Button>
+        )}
         {customer && tickedRows.length > 0 && (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-sm font-medium text-foreground">{tickedRows.length} selected</span>
@@ -194,6 +206,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
                   <TableHead className="border-r"><HeadLabel icon={Hash}>TR no</HeadLabel></TableHead>
                   <TableHead className="border-r"><HeadLabel icon={GitBranch}>Source</HeadLabel></TableHead>
                   <TableHead className="w-full border-r"><HeadLabel icon={AlignLeft}>Task</HeadLabel></TableHead>
+                  {customer && <TableHead className="border-r"><HeadLabel icon={User}>Agent</HeadLabel></TableHead>}
                   {!customer && <TableHead className="border-r"><HeadLabel icon={Building2}>Client</HeadLabel></TableHead>}
                   <TableHead className="border-r"><HeadLabel icon={Server}>Deployment</HeadLabel></TableHead>
                   {!customer && <TableHead className="border-r"><HeadLabel icon={User}>Consultant</HeadLabel></TableHead>}
@@ -231,6 +244,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
                       <span className="block max-w-60 truncate text-foreground" title={r.task.title}>{r.task.title}</span>
                       {r.description && <span className="block max-w-60 truncate text-xs text-muted-foreground" title={r.description}>{r.description}</span>}
                     </TableCell>
+                    {customer && <TableCell className="border-r"><span className="block max-w-40 truncate" title={r.agentName ?? ''}>{r.agentName ?? <span className="text-muted-foreground">Unassigned</span>}</span></TableCell>}
                     {!customer && <TableCell className="border-r"><span className="block max-w-32 truncate" title={r.clientName ?? ''}>{r.clientName ?? <span className="text-muted-foreground">Internal</span>}</span></TableCell>}
                     <TableCell className="border-r whitespace-nowrap">{deploymentModelLabel(r.deploymentModel) ?? <span className="text-muted-foreground">—</span>}</TableCell>
                     {!customer && <TableCell className="border-r"><span className="block max-w-32 truncate" title={r.task.assigneeName ?? ''}>{r.task.assigneeName ?? <span className="text-muted-foreground">Unassigned</span>}</span></TableCell>}

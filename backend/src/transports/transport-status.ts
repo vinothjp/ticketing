@@ -6,11 +6,12 @@
  *
  * A TR's path is SAP's: Created (DEV) → Released → Imported to QA → QA passed →
  * Imported to PRD. QA failed sends it back to DEV for the fix; Cancelled drops it.
- * Where the client product needs customer approval (`trPrdApproval`), the customer
- * approves twice (client request): Released moves straight on to Awaiting customer
+ * The client product sets two customer approvals, each on its own (client request):
+ * before QA (`trQaApproval`) Released moves straight on to Awaiting customer
  * approval (QA) — approved, the Basis team imports it to QA; rejected, it goes
- * straight back to DEV — and QA passed moves on to Awaiting customer approval (PRD),
- * where only Customer approved (PRD) may be imported (Customer rejected goes back to DEV).
+ * straight back to DEV — and before production (`trPrdApproval`) QA passed moves on
+ * to Awaiting customer approval (PRD), where only Customer approved (PRD) may be
+ * imported (Customer rejected goes back to DEV).
  * "TR pending" is not a stored status — it is a task marked TR required with no
  * TR yet.
  */
@@ -48,16 +49,19 @@ export const TR_TYPES = ['WORKBENCH', 'CUSTOMIZING'] as const;
  * Released or at QA passed is sent for approval (it can't be imported); off, a TR
  * still awaiting may be imported straight away.
  */
-export function trNext(status: string, approval: boolean): TrStatus[] {
+/** Which customer approvals the client product asks for: before QA, before production. */
+export interface TrApproval { qa: boolean; prd: boolean }
+
+export function trNext(status: string, approval: TrApproval): TrStatus[] {
   switch (status) {
     case 'DEV': return ['RELEASED', 'CANCELLED'];
-    case 'RELEASED': return approval ? ['QA_APPROVAL', 'CANCELLED'] : ['QA', 'CANCELLED'];
-    case 'QA_APPROVAL': return approval ? ['CANCELLED'] : ['QA', 'CANCELLED'];
+    case 'RELEASED': return approval.qa ? ['QA_APPROVAL', 'CANCELLED'] : ['QA', 'CANCELLED'];
+    case 'QA_APPROVAL': return approval.qa ? ['CANCELLED'] : ['QA', 'CANCELLED'];
     case 'QA_APPROVED': return ['QA', 'CANCELLED'];
     case 'QA': return ['QA_PASSED', 'QA_FAILED'];
     case 'QA_FAILED': return ['DEV', 'CANCELLED'];
-    case 'QA_PASSED': return approval ? ['AWAITING_APPROVAL', 'CANCELLED'] : ['PRD', 'CANCELLED'];
-    case 'AWAITING_APPROVAL': return approval ? ['CANCELLED'] : ['PRD', 'CANCELLED'];
+    case 'QA_PASSED': return approval.prd ? ['AWAITING_APPROVAL', 'CANCELLED'] : ['PRD', 'CANCELLED'];
+    case 'AWAITING_APPROVAL': return approval.prd ? ['CANCELLED'] : ['PRD', 'CANCELLED'];
     case 'CUSTOMER_APPROVED': return ['PRD', 'CANCELLED'];
     case 'CUSTOMER_REJECTED': return ['DEV', 'CANCELLED'];
     default: return [];

@@ -8,13 +8,15 @@ import { categoryLabels, categoryTeam, isFunctionalOwner } from '../tickets/tech
 import { isS4Hana } from '../customer-companies/deployment-model';
 import { TrTaskKind } from './transport-rules';
 import {
-  TR_AWAITING_CUSTOMER, TR_CUSTOMER_DECISION, TR_MOVER, TR_REMARKS_REQUIRED, TR_STATUS_LABELS, TrStatus, trLabel, trNext,
+  TR_AWAITING_CUSTOMER, TR_CUSTOMER_DECISION, TR_MOVER, TR_REMARKS_REQUIRED, TR_STATUS_LABELS, TrApproval, TrStatus, trLabel, trNext,
 } from './transport-status';
 import { AddTransportDto, DecideTransportsDto, MoveTransportDto } from './dto/transport.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MailerService } from '../mail/mailer.service';
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { portalLink } from '../lib/letter-email';
+import { exportSheet } from '../lib/spreadsheet';
+import { TR_SHEET_COLUMNS, type TrSheetRow } from './tr-sheet';
 
 type Viewer = { id: string; clientId: string; roles: string[] };
 /** A customer contact — the TR approvals are their Customer admin's. */
@@ -185,7 +187,7 @@ export class TransportsService {
   private helpers(viewer: Viewer, basis: string[]) {
     const teams = new Map<string, Promise<string[]>>();
     const owners = new Map<string, Promise<boolean>>();
-    const cpInfo = new Map<string, Promise<{ deploymentModel: string | null; approval: boolean }>>();
+    const cpInfo = new Map<string, Promise<{ deploymentModel: string | null; approval: TrApproval }>>();
     const basisTeam = (c: TaskCtx) => {
       const key = `${c.customerCompanyId}|${c.productId}`;
       if (!teams.has(key)) {
@@ -200,15 +202,16 @@ export class TransportsService {
       if (!owners.has(t.id)) owners.set(t.id, isFunctionalOwner(this.prisma, viewer.clientId, t, viewer.id));
       return owners.get(t.id)!;
     };
-    // The client product's deployment model and its "TRs to production need
-    // customer approval" setting. An internal ticket has no client to ask.
-    const product = (c: TaskCtx) => {
-      if (!c.customerCompanyId || !c.productId) return Promise.resolve({ deploymentModel: null, approval: false });
+    // The client product's deployment model and its two "TRs need customer
+    // approval" settings (before QA, before PRD). An internal ticket has no client to ask.
+    const product = (c: TaskCtx): Promise<{ deploymentModel: string | null; approval: TrApproval }> => {
+      if (!c.customerCompanyId || !c.productId) return Promise.resolve({ deploymentModel: null, approval: { qa: false, prd: false } });
       const key = `${c.customerCompanyId}|${c.productId}`;
       if (!cpInfo.has(key)) {
         cpInfo.set(key, this.prisma.customerCompanyProduct.findFirst({
-          where: { customerCompanyId: c.customerCompanyId, productId: c.productId }, select: { deploymentModel: true, trPrdApproval: true },
-        }).then((r) => ({ deploymentModel: r?.deploymentModel ?? null, approval: r ? r.trPrdApproval : false })));
+          where: { customerCompanyId: c.customerCompanyId, productId: c.productId },
+          select: { deploymentModel: true, trQaApproval: true, trPrdApproval: true },
+        }).then((r) => ({ deploymentModel: r?.deploymentModel ?? null, approval: { qa: !!r?.trQaApproval, prd: !!r?.trPrdApproval } })));
       }
       return cpInfo.get(key)!;
     };
@@ -246,7 +249,7 @@ export class TransportsService {
     return (await h.basisTeam(c))[0] === viewer.id;
   }
 
-  private movesFor(status: string, r: { consultant: boolean; functional: boolean; basis: boolean }, approval: boolean): TrStatus[] {
+  private movesFor(status: string, r: { consultant: boolean; functional: boolean; basis: boolean }, approval: TrApproval): TrStatus[] {
     return trNext(status, approval).filter((to) => {
       const mover = TR_MOVER[to as keyof typeof TR_MOVER];
       return mover === 'CONSULTANT' ? r.consultant : mover === 'BASIS' ? r.basis : r.functional;
@@ -297,7 +300,7 @@ export class TransportsService {
       clientName: c.clientName,
       productName: c.productName,
       deploymentModel: await h.deploymentModel(c),
-      approvalRequired: approval,
+      approvalRequired: approval.qa || approval.prd,
       // The TR's Basis consultant, and the team it may be handed to (starred lead first).
       basis: basisId ? { userId: basisId, name: await h.name(basisId) } : null,
       basisTeam: await Promise.all(team.map(async (id) => ({ id, name: await h.name(id) }))),
@@ -483,8 +486,8 @@ export class TransportsService {
       throw new ForbiddenException("Only the client's Customer admin approves or rejects a TR");
     }
     if (!trNext(tr.status, approval).includes(to)) {
-      const why = to === 'PRD' && approval ? ' — this client approves TRs before production'
-        : to === 'QA' && approval ? ' — this client approves TRs before QA' : '';
+      const why = to === 'PRD' && approval.prd ? ' — this client approves TRs before production'
+        : to === 'QA' && approval.qa ? ' — this client approves TRs before QA' : '';
       throw new BadRequestException(`A TR that is ${trLabel(tr.status)} can't move to ${trLabel(to)}${why}`);
     }
     const r = await this.rights(c, viewer, h, tr);
@@ -505,9 +508,8 @@ export class TransportsService {
     const name = await this.actorName(viewer.id);
     // Where the client approves TRs, Released and QA passed go straight on to them
     // (client request) — before QA and before PRD: both steps are kept in the Status history.
-    const awaiting: TrStatus | null = !approval ? null
-      : to === 'RELEASED' || to === 'QA_APPROVAL' ? 'QA_APPROVAL'
-        : to === 'QA_PASSED' || to === 'AWAITING_APPROVAL' ? 'AWAITING_APPROVAL' : null;
+    const awaiting: TrStatus | null = approval.qa && (to === 'RELEASED' || to === 'QA_APPROVAL') ? 'QA_APPROVAL'
+      : approval.prd && (to === 'QA_PASSED' || to === 'AWAITING_APPROVAL') ? 'AWAITING_APPROVAL' : null;
     const events = [{ fromStatus: tr.status, toStatus: to, remarks, actorUserId: viewer.id, actorName: name }];
     if (awaiting && awaiting !== to) {
       events.push({ fromStatus: to, toStatus: awaiting, remarks: 'Sent for customer approval', actorUserId: viewer.id, actorName: name });
@@ -609,7 +611,8 @@ export class TransportsService {
   async customerAccess(viewer: CustomerViewer) {
     if (!viewer.roles.includes('CustomerAdmin') || !viewer.customerCompanyId) return { allowed: false };
     const cps = await this.prisma.customerCompanyProduct.findMany({
-      where: { customerCompanyId: viewer.customerCompanyId, trPrdApproval: true }, select: { product: { select: { name: true } } },
+      where: { customerCompanyId: viewer.customerCompanyId, OR: [{ trQaApproval: true }, { trPrdApproval: true }] },
+      select: { product: { select: { name: true } } },
     });
     return { allowed: cps.some((cp) => isS4Hana(cp.product?.name)) };
   }
@@ -636,15 +639,40 @@ export class TransportsService {
     await this.withProductNames(items.map((x) => x.c));
     const h = this.helpers(viewer, []);
     const names = await this.fullNames(items.map((x) => x.c.assigneeUserId));
+    // The agent the customer already sees on their ticket (client request) — the
+    // ticket's assigned agent, not the task's consultant; a CR's functional agent.
+    const ticketIds = [...new Set(items.map((x) => x.c.ticket?.id).filter((x): x is string => !!x))];
+    const holders = ticketIds.length
+      ? await this.prisma.ticketTechnician.findMany({ where: { ticketId: { in: ticketIds } }, select: { ticketId: true, userId: true } })
+      : [];
+    const agentOf = new Map(holders.map((t) => [t.ticketId, t.userId]));
+    const agentIdOf = (c: TaskCtx) => (c.ticket ? agentOf.get(c.ticket.id) : c.cr?.functionalAgentUserId) ?? null;
+    const agentNames = await this.fullNames(items.map((x) => agentIdOf(x.c)));
     const rows = await Promise.all(items.map(async ({ c, tr }) => {
       const { visible: _v, ...r } = await this.row(c, viewer, h, tr, names);
+      const agentId = agentIdOf(c);
       // The provider's people (consultant, Basis) are not the customer's to see (client request).
       return {
         ...r, task: { ...r.task, assigneeName: null }, basis: null, basisTeam: [], canReassignBasis: false,
+        agentName: agentId ? agentNames.get(agentId) ?? null : null,
         moves: [], canAdd: false, canDecide: (TR_AWAITING_CUSTOMER as string[]).includes(tr.status),
       };
     }));
     return { rows, statuses: TR_STATUS_LABELS };
+  }
+
+  /** The customer's TR Review as a spreadsheet — the rows on their screen (`ids`), else all of them. */
+  async exportForCustomer(viewer: CustomerViewer, ids?: string[]) {
+    const { rows } = await this.listForCustomer(viewer);
+    const wanted = ids?.length ? new Set(ids) : null;
+    const org = await this.prisma.client.findUnique({ where: { id: viewer.clientId }, select: { dateFormat: true } });
+    const sheetRows: TrSheetRow[] = rows.filter((r) => !wanted || wanted.has(r.id)).map((r) => ({
+      trNumber: r.trNumber, source: r.task.kind === 'CR_TASK' ? 'Change Request' : 'Ticket',
+      sourceNumber: r.source.number, taskCode: r.task.code, task: r.task.title, description: r.description,
+      agent: r.agentName, product: r.productName, deployment: r.deploymentModel, trType: r.trType,
+      status: trLabel(r.status), statusChangedAt: r.statusChangedAt, createdAt: r.createdAt,
+    }));
+    return exportSheet('TR Review', TR_SHEET_COLUMNS, sheetRows, org?.dateFormat);
   }
 
   /** The Customer admin approves or rejects TRs awaiting them — several at once, one by one. */

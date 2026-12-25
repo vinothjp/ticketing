@@ -59,6 +59,7 @@ interface Purchased {
   // How the client runs the product — offered for S/4HANA only.
   deploymentModel: string | null;
   /** S/4HANA: TRs to production need the client's approval (TR Review). */
+  trQaApproval?: boolean;
   trPrdApproval?: boolean;
 }
 interface Consultant { id: string; userId: string; username: string | null; name?: string | null; productId: string | null; moduleId: string | null; track: string | null; isPrimary?: boolean }
@@ -216,9 +217,11 @@ export default function ClientProductPage() {
       userId ? 'Project manager assigned' : 'Project manager removed');
   const setDeploymentModel = (model: string) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/deployment-model`, { model }), 'Deployment model saved');
-  const setTrApproval = (required: boolean) =>
-    run(api.patch(`/api/customer-companies/purchased-products/${cpId}/tr-approval`, { required }),
-      required ? 'TRs now need customer approval before QA and production' : 'TRs go to QA and production without customer approval');
+  const setTrApproval = (stage: 'QA' | 'PRD', required: boolean) => {
+    const step = stage === 'QA' ? 'QA' : 'production';
+    return run(api.patch(`/api/customer-companies/purchased-products/${cpId}/tr-approval`, { stage, required }),
+      required ? `TRs now need customer approval before ${step}` : `TRs go to ${step} without customer approval`);
+  };
   const setModuleActive = (moduleId: string, isActive: boolean) =>
     run(api.patch(`/api/customer-companies/purchased-products/${cpId}/modules/${moduleId}`, { isActive }),
       isActive ? 'Module activated for this client' : 'Module deactivated for this client');
@@ -293,7 +296,7 @@ export default function ClientProductPage() {
             <DeploymentModelChoice className="mt-2" required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
           )}
           {showDeployment && customerScoped && (
-            <TrApprovalChoice className="mt-2" value={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
+            <TrApprovalChoice className="mt-2" qa={cp.trQaApproval ?? true} prd={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
           )}
         </div>
         <div className="flex gap-2">
@@ -349,7 +352,7 @@ export default function ClientProductPage() {
               <DeploymentModelChoice required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
             )}
             {showDeployment && (
-              <TrApprovalChoice value={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
+              <TrApprovalChoice qa={cp.trQaApproval ?? true} prd={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
             )}
             <SupportHoursChoice unlimited={terms.supportHoursUnlimited} disabled={!isAdmin} onChange={(u) => setTerms({ ...terms, supportHoursUnlimited: u })} />
             <div className="grid grid-cols-2 gap-2">

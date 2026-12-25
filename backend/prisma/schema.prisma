@@ -779,8 +779,10 @@ model CustomerCompanyProduct {
   // Not a term — saved on pick, kept across scope / client-type switches.
   deploymentModel      String?
   // SAP S/4HANA (client request — TR Review): a Transport Request waits for the
-  // client's Customer admin to approve it after QA passed, before it is imported
-  // to PRD. Default on; an Admin switches it off for clients who don't need it.
+  // client's Customer admin to approve it — once released, before it is imported
+  // to QA (`trQaApproval`), and after QA passed, before PRD (`trPrdApproval`).
+  // Two separate switches (client request); both default on.
+  trQaApproval      Boolean   @default(true)
   trPrdApproval     Boolean   @default(true)
   // Technical assistance categories ticked for THIS client (client product
   // screen) — only these are offered on the client's tickets. A subset of the

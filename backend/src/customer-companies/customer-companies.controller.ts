@@ -219,7 +219,7 @@ export class CustomerCompaniesController {
   @Patch('purchased-products/:cpId/tr-approval')
   @Roles('Admin')
   setTrApproval(@Param('cpId') cpId: string, @Body() dto: SetTrApprovalDto, @Request() req: AuthedRequest) {
-    return this.customerProducts.setTrApproval(cpId, dto.required, req.user.clientId);
+    return this.customerProducts.setTrApproval(cpId, dto.stage, dto.required, req.user.clientId);
   }
 
   @Patch('purchased-products/:cpId/modules/:moduleId')

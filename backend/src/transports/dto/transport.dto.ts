@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { TR_STATUSES, TR_TYPES } from '../transport-status';
 
 export class AddTransportDto {
@@ -26,4 +26,9 @@ export class DecideTransportsDto {
   @IsIn(['APPROVE', 'REJECT']) decision!: 'APPROVE' | 'REJECT';
   /** Required to reject. */
   @IsOptional() @IsString() @MaxLength(1000) reason?: string;
+}
+
+/** The customer's TR Review export: the TRs on their screen (none = all of theirs). */
+export class ExportTransportsDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(5000) @IsUUID('4', { each: true }) ids?: string[];
 }

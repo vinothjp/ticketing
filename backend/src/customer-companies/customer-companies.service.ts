@@ -1,4 +1,6 @@
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
+import { ClientLocationsService } from './client-locations.service';
+import { LOCATION_COLUMNS } from './client-location-sheet';
 import { clientHelpGuides } from './client-help-guides';
 import {
   Injectable,
@@ -61,6 +63,7 @@ export class CustomerCompaniesService {
     private prisma: PrismaService,
     private mailer: MailerService,
     private emailTemplates: EmailTemplatesService,
+    private locations: ClientLocationsService,
   ) {}
 
   /** Find-or-create the tenant's "Customer" role (contact users are assigned to it). */
@@ -235,6 +238,8 @@ export class CustomerCompaniesService {
         columns: [...CONSULTANT_COLUMNS, ...techAssistanceColumns(consultants.categories)],
         rows: consultants.rows,
       },
+      // What the Client locations import reads (by this sheet name), so it can go back too.
+      { name: 'Locations', columns: LOCATION_COLUMNS, rows: await this.locations.sheetRows(clientId) },
     ], await tenantDateFormat(this.prisma, clientId));
   }
 

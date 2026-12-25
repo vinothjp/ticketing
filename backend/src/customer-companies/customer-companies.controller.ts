@@ -9,6 +9,8 @@ import { extname, join } from 'path';
 import { CustomerCompaniesService } from './customer-companies.service';
 import { SupportHoursService } from './support-hours.service';
 import { CustomerProductsService } from './customer-products.service';
+import { ClientLocationsService } from './client-locations.service';
+import { SetLocationsDto } from './dto/client-location.dto';
 import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto, SendWelcomeDto } from './dto/customer-company.dto';
 import {
   AssignProductDto, UpdateProductTermsDto, RenewAmcDto, GrantRequestDto, DeclineRequestDto, SetContractDto,
@@ -62,6 +64,7 @@ export class CustomerCompaniesController {
     private service: CustomerCompaniesService,
     private supportHours: SupportHoursService,
     private customerProducts: CustomerProductsService,
+    private locations: ClientLocationsService,
   ) {}
 
   // ---- Provider: product requests queue (declared before :id routes) ----
@@ -373,6 +376,21 @@ export class CustomerCompaniesController {
     return this.customerProducts.importConsultantsSheet(req.user.clientId, file);
   }
 
+  /** The Clients screen's "Client locations" template — Company code, location name, address, coordinates, radius. */
+  @Get('locations/import-template')
+  @Roles('Admin')
+  locationTemplate(@Res() res: Response) {
+    sendWorkbook(res, 'client-locations-import-template.xlsx', this.locations.importTemplate());
+  }
+
+  /** Adds / updates client locations from one sheet (or the export's Locations sheet). Per-row account. */
+  @Post('locations/import')
+  @Roles('Admin')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  importLocations(@UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.locations.importSheet(req.user.clientId, req.user.id, file);
+  }
+
   /**
    * Send welcome emails (client request): the clients whose customer admin may
    * be sent one — an Admin all, an account manager their own (the service
@@ -417,6 +435,20 @@ export class CustomerCompaniesController {
   @Roles('Admin')
   availableAdmins(@Request() req: AuthedRequest) {
     return this.service.availableAdmins(req.user.clientId);
+  }
+
+  /** A client's locations (client request) — staff read them, for the attendance check to come. */
+  @Get(':id/locations')
+  @Roles('Admin', 'Viewer')
+  listLocations(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.locations.list(id, req.user.clientId);
+  }
+
+  /** Replace a client's locations — the Edit Client page saves its whole list. */
+  @Put(':id/locations')
+  @Roles('Admin')
+  setLocations(@Param('id') id: string, @Body() dto: SetLocationsDto, @Request() req: AuthedRequest) {
+    return this.locations.replace(id, req.user.clientId, req.user.id, dto.locations);
   }
 
   // One client's core details (declared last so it doesn't shadow static routes).

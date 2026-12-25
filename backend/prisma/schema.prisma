@@ -239,6 +239,29 @@ model KbAttachment {
 
 // An external customer company of the tenant (Client). Each has a handful of
 // contact users who log in and raise tickets; agents see and filter by company.
+// A client's site (client request): name, address and coordinates, so a later
+// attendance check-in on a customer visit can be checked against where the
+// client actually is. Several per client, none required. `name` is unique per
+// client ignoring case (checked in ClientLocationsService), the import's key.
+model CustomerLocation {
+  id                String          @id @default(uuid())
+  clientId          String
+  customerCompanyId String
+  customerCompany   CustomerCompany @relation(fields: [customerCompanyId], references: [id], onDelete: Cascade)
+  name              String
+  address           String?
+  latitude          Float
+  longitude         Float
+  radiusMeters      Int             @default(200)
+  sortOrder         Int             @default(0)
+  createdBy         String?
+  updatedBy         String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([customerCompanyId])
+}
+
 model CustomerCompany {
   id           String   @id @default(uuid())
   clientId     String
@@ -373,6 +396,7 @@ model CustomerCompany {
   consultants  CustomerConsultant[]
   clientVisits ClientVisit[]
   galleryAlbums GalleryAlbum[]
+  locations    CustomerLocation[]
 
   // Only the company code identifies a client; names may repeat (client request).
   @@unique([clientId, companyCode])

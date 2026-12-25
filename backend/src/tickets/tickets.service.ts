@@ -1498,7 +1498,8 @@ export class TicketsService {
         technicians: {
           include: { user: { select: { id: true, username: true, name: true } } },
         },
-        customerCompany: { select: { id: true, name: true } },
+        // Region: the ticket list's Region filter (the client's own free text).
+        customerCompany: { select: { id: true, name: true, region: true } },
       },
     });
     // `managedByMe`: the viewer is the project manager of this ticket's client
@@ -1755,7 +1756,7 @@ export class TicketsService {
       include: {
         template: { select: { name: true } },
         technicians: { include: { user: { select: { username: true, name: true } } } },
-        customerCompany: { select: { name: true } },
+        customerCompany: { select: { name: true, region: true } },
       },
     });
 
@@ -1827,6 +1828,7 @@ export class TicketsService {
       department: t.department,
       // An internal ticket reads "Internal Ticket / <provider>", as on every screen.
       customerCompanyName: t.customerCompany?.name ?? t.customerName ?? (providerName ? `Internal Ticket / ${providerName}` : 'Internal Ticket'),
+      region: t.customerCompany?.region ?? null,
       productName: t.productId ? productNames.get(t.productId) ?? '' : '',
       moduleName: t.moduleId ? moduleNames.get(t.moduleId) ?? '' : '',
       consultantType: issueTypeLabel(t.consultantType),

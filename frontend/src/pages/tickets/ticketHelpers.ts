@@ -29,7 +29,7 @@ export interface TicketSummary {
   createdAt: string;
   template: { id: string; name: string; category?: string | null };
   technicians: TicketTechnicianRow[];
-  customerCompany?: { id: string; name: string } | null;
+  customerCompany?: { id: string; name: string; region?: string | null } | null;
   productId?: string | null;
   /** The product's name, resolved by the list endpoint (the dashboard's Product filter). */
   productName?: string | null;

@@ -44,6 +44,8 @@ type SortKey = 'newest' | 'oldest' | 'priority' | 'due';
 // open or settled status at once). The filter itself offers only the option list.
 const OPEN_STATUSES = '__open__';
 const SETTLED_STATUSES = '__settled__';
+// The Region filter's entry for tickets whose client has no region (or no client).
+const NO_REGION = '__none__';
 const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 /** Aging report buckets (client request): whole days since the ticket was raised. */
@@ -123,6 +125,8 @@ export default function TicketListPage() {
   // Any pick on the filter replaces a dashboard's open/settled group.
   const setStatusFilter = (v: string[]) => { setStatusGroup(''); setStatusFilterRaw(v); };
   const [companyFilter, setCompanyFilter] = useState<string>('all');
+  // Region: the client's free-text region, offered exactly as typed (no option list).
+  const [regionFilter, setRegionFilter] = useState<string[]>([]);
   // Aging report (client request): how long since the ticket was raised.
   const [ageFilter, setAgeFilter] = useState<string[]>([]); // several buckets at once; empty = all
   // Queue default: incoming order — newest first, so the latest arrivals lead.
@@ -224,6 +228,15 @@ export default function TicketListPage() {
     return labels.some((l) => l.toLowerCase() === REOPENED_STATUS.toLowerCase()) ? labels : [...labels, REOPENED_STATUS];
   }, [statusOpts]);
 
+  // Every region the listed tickets' clients carry, A–Z, then "No region" for
+  // internal tickets and clients with none. Values are offered exactly as stored.
+  const regions = useMemo(() => {
+    const found = Array.from(new Set(tickets.map((t) => t.customerCompany?.region?.trim()).filter((r): r is string => !!r)))
+      .sort((a, b) => a.localeCompare(b));
+    const opts = found.map((r) => ({ value: r, label: r }));
+    return tickets.some((t) => !t.customerCompany?.region?.trim()) ? [...opts, { value: NO_REGION, label: 'No region' }] : opts;
+  }, [tickets]);
+
   // Months that have tickets, newest first, plus the current month whether or not
   // anything has landed in it yet — the month you are standing in is the one you
   // most want to watch, and deriving purely from the data made it vanish until
@@ -282,9 +295,10 @@ export default function TicketListPage() {
         : t.ticketStatus === s)));
     }
     if (companyFilter !== 'all') list = list.filter((t) => t.customerCompany?.id === companyFilter);
+    if (regionFilter.length) list = list.filter((t) => regionFilter.includes(t.customerCompany?.region?.trim() || NO_REGION));
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
-  }, [byType, view, priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
+  }, [byType, view, priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, regionFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
 
   // Aging report (client request): each bucket's count is over the list as every
   // other filter leaves it, so picking a bucket shows exactly that many rows.
@@ -473,17 +487,39 @@ export default function TicketListPage() {
         ))}
         {/* Aging report (client request): age = days from creation until now, with
             each bucket's ticket count. Tickets only, like the filters below. */}
+        {/* Customer and region sit with the aging filter, right of the tabs (client request). */}
         {view !== 'tasks' && (
-          <MultiFilter
-            allLabel={`All ages (${beforeAge.length})`}
-            noun="ages"
-            selected={ageFilter}
-            onChange={setAgeFilter}
-            options={AGE_BUCKETS.map((b) => ({ value: b.key, label: `${b.label} (${ageCounts[b.key] ?? 0})` }))}
-            icon={<Hourglass className="size-4 shrink-0 text-muted-foreground" />}
-            title="Aging report — days since the ticket was raised"
-            className="ml-auto w-48"
-          />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {!isCustomer && companies.length > 0 && (
+              <SearchableSelect
+                value={companyFilter}
+                onChange={setCompanyFilter}
+                options={companies}
+                allLabel="All customers"
+                className="w-48"
+              />
+            )}
+            {!isCustomer && regions.length > 0 && (
+              <MultiFilter
+                allLabel="All regions"
+                noun="regions"
+                selected={regionFilter}
+                onChange={setRegionFilter}
+                options={regions}
+                className="w-48"
+              />
+            )}
+            <MultiFilter
+              allLabel={`All ages (${beforeAge.length})`}
+              noun="ages"
+              selected={ageFilter}
+              onChange={setAgeFilter}
+              options={AGE_BUCKETS.map((b) => ({ value: b.key, label: `${b.label} (${ageCounts[b.key] ?? 0})` }))}
+              icon={<Hourglass className="size-4 shrink-0 text-muted-foreground" />}
+              title="Aging report — days since the ticket was raised"
+              className="w-48"
+            />
+          </div>
         )}
       </div>
 
@@ -527,15 +563,6 @@ export default function TicketListPage() {
           options={templates.map((t) => ({ value: t.name, label: t.name }))}
           className="min-w-36 flex-1"
         />
-        {!isCustomer && companies.length > 0 && (
-          <SearchableSelect
-            value={companyFilter}
-            onChange={setCompanyFilter}
-            options={companies}
-            allLabel="All customers"
-            className="min-w-36 flex-1"
-          />
-        )}
         <div className="min-w-44 flex-1">
           <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
             <SelectTrigger className="w-full">

@@ -38,6 +38,7 @@ import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto 
 import { CUSTOMER_ADMIN_ROLE, assertNoCustomerAdmin, currentCustomerAdmin } from './customer-admin';
 import { offModules, productOffForClient } from './module-switch';
 import { assertNoOpenWork } from './client-open-work';
+import { AWAITING_SAP_LABEL } from '../tickets/ticket-closers';
 import { TECH_CATEGORY_LIST } from '../tickets/tech-assistance';
 import { assertAssignableManager, managerName, MANAGER_SELECT } from './client-managers';
 import {
@@ -1092,7 +1093,7 @@ export class CustomerCompaniesService {
    * tenant's `ticketStatus` list, since the stored value may differ from them.
    */
   private async assertNoOpenTickets(companyId: string, clientId: string) {
-    const settled = new Set(['resolved', 'closed', 'rejected', 'duplicate']);
+    const settled = new Set(['resolved', 'closed', 'rejected', 'duplicate', AWAITING_SAP_LABEL]);
     const options = await this.prisma.picklistOption.findMany({
       where: { clientId, listKey: 'ticketStatus' },
       select: { value: true, label: true },

@@ -37,7 +37,7 @@ import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedC
 import { logCrActivity } from '../change-requests/cr-activity';
 import { teamIds, teamTicketWhere } from './team-scope';
 import { functionalHead, functionalTeam, headedScopes, isFunctionalOwner, techAssistanceEnabled } from './tech-assistance';
-import { closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
+import { AWAITING_SAP_LABEL, closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
 
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
@@ -84,13 +84,16 @@ const AWAITING_CLIENT_STATUS = 'awaiting end-user response';
 /** Waiting on someone else: pauses escalation too. */
 const ON_HOLD_STATUS = 'on hold';
 /**
- * Waiting on SAP (client request): like On Hold — not the agent's load, never
- * escalated, nothing moves it on but the agent — and the SLA clock pauses, as
- * for the client. The move into it needs a note of what SAP owes (`sapNote`).
+ * Not feasible — awaiting SAP (client request, reworked): **final, like Rejected** —
+ * status, agent, tasks, time and Resolve never change again, Admins included — and
+ * counted with the resolved / closed tickets. The move into it needs a note of
+ * what SAP owes (`sapNote`), nothing else. Its SLA clock stops for good.
  */
-const AWAITING_SAP_STATUS = 'currently not feasible - awaiting from sap';
-/** The statuses that stop the SLA clock while a ticket stands in them. */
-const SLA_PAUSING_STATUSES = [AWAITING_CLIENT_STATUS, AWAITING_SAP_STATUS];
+const AWAITING_SAP_STATUS = AWAITING_SAP_LABEL;
+/** The statuses that stop the SLA clock while a ticket stands in them (and resume it on leaving). */
+const SLA_PAUSING_STATUSES = [AWAITING_CLIENT_STATUS];
+/** Final statuses: the ticket takes no further change of any kind (client request). */
+const FINAL_STATUS_LABELS = ['rejected', DUPLICATE_LABEL, AWAITING_SAP_STATUS];
 /** Being worked on: tells the client so (template 7); where a client's response returns it. */
 const IN_PROGRESS_STATUS = 'in progress';
 
@@ -1679,7 +1682,8 @@ export class TicketsService {
         // one exception is Resolved (SSP's "Solution Provided", client request):
         // it comes in resolved from now, with a note saying where the solution was.
         const resolvedByImport = lower(status.label) === 'resolved';
-        if (FINISHING_STATUS_LABELS.includes(lower(status.label)) && !resolvedByImport) {
+        // An SSP ticket waiting on SAP comes in as it stands — final, with its note.
+        if (FINISHING_STATUS_LABELS.includes(lower(status.label)) && !resolvedByImport && lower(status.label) !== AWAITING_SAP_STATUS) {
           throw new BadRequestException(`Ticket Status: ${status.label} tickets can't be imported`);
         }
 
@@ -2169,8 +2173,8 @@ export class TicketsService {
     if (label === 'resolved' || label === 'closed') {
       throw new BadRequestException(`This ticket is ${label} — reopen it before ${action}`);
     }
-    if (label === DUPLICATE_LABEL || label === 'rejected') {
-      throw new BadRequestException(`This ticket is ${label === 'rejected' ? 'Rejected' : 'marked Duplicate'} — it takes no further work`);
+    if (FINAL_STATUS_LABELS.includes(label)) {
+      throw new BadRequestException(`This ticket is ${await this.statusDisplay(clientId, ticket.ticketStatus)} — it takes no further work`);
     }
   }
 
@@ -2276,9 +2280,9 @@ export class TicketsService {
     let duplicateOf: { id: string; ticketNumber: string } | null = null;
     if (dto.ticketStatus && dto.ticketStatus !== ticket.ticketStatus) {
       const current = await this.statusLabel(clientId, ticket.ticketStatus);
-      // Rejected and Duplicate are final (client request) — for Admins too; the
-      // client raises a new ticket instead.
-      if (current === 'rejected' || current === DUPLICATE_LABEL) {
+      // Rejected, Duplicate and Awaiting from SAP are final (client request) — for
+      // Admins too; the client raises a new ticket instead.
+      if (FINAL_STATUS_LABELS.includes(current)) {
         throw new BadRequestException(
           `This ticket is ${await this.statusDisplay(clientId, ticket.ticketStatus)} — that is final. Raise a new ticket instead.`,
         );
@@ -2793,7 +2797,7 @@ export class TicketsService {
     // changes again only once it is reopened. Read off the live status label,
     // like the status freeze, so it holds again after every reopen → close round.
     const agentLabel = await this.statusLabel(clientId, ticket.ticketStatus);
-    if (agentLabel === 'rejected' || agentLabel === DUPLICATE_LABEL) {
+    if (FINAL_STATUS_LABELS.includes(agentLabel)) {
       throw new BadRequestException('This ticket is finished — its assigned agent can no longer change');
     }
     if (agentLabel === 'closed') {
@@ -3163,7 +3167,7 @@ export class TicketsService {
     // Resolved — the same freeze as the status dropdown.
     {
       const now = await this.statusLabel(clientId, ticket.ticketStatus);
-      if (now === 'rejected' || now === DUPLICATE_LABEL) {
+      if (FINAL_STATUS_LABELS.includes(now)) {
         throw new BadRequestException('This ticket is finished — it cannot be resolved');
       }
     }
@@ -3636,6 +3640,7 @@ export class TicketsService {
       ...byLabel('closed', 'Closed'),
       ...byLabel('rejected', 'Rejected'),
       ...byLabel('duplicate', 'Duplicate'),
+      ...byLabel(AWAITING_SAP_STATUS, 'Currently Not Feasible - Awaiting from SAP'),
       'Rejected',
     ])];
   }
@@ -4861,7 +4866,7 @@ export class TicketsService {
     const ticket = await this.findOne(id, clientId, viewer);
     await this.assertMayResolve(ticket, clientId, viewer);
     if (!(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) await this.assertNotTechTeam(ticket, clientId, viewer);
-    if (['closed', 'rejected', DUPLICATE_LABEL].includes(await this.statusLabel(clientId, ticket.ticketStatus))) {
+    if (['closed', ...FINAL_STATUS_LABELS].includes(await this.statusLabel(clientId, ticket.ticketStatus))) {
       throw new BadRequestException('This ticket is finished — its entries can no longer be edited');
     }
     const wl = await this.prisma.ticketWorklog.findFirst({ where: { id: worklogId, ticketId: id } });

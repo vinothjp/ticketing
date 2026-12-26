@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { teamBelow, teamTicketWhere, type TeamMember } from '../tickets/team-scope';
 import { SETTLED_TASK_STATUSES } from '../tasks/task-status';
+import { AWAITING_SAP_LABEL } from '../tickets/ticket-closers';
 
-const FINISHED_TICKET_LABELS = ['resolved', 'closed', 'rejected', 'duplicate'];
+const FINISHED_TICKET_LABELS = ['resolved', 'closed', 'rejected', 'duplicate', AWAITING_SAP_LABEL];
 
 const num = (v: unknown) => (v == null ? null : Number(v));
 

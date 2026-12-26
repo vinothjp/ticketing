@@ -95,9 +95,15 @@ export function isReopenedTicket(t: Pick<TicketSummary, 'ticketStatus' | 'reopen
 }
 
 /** The work got done: Resolved or Closed. What the ITSM "resolved" figures count. */
+/**
+ * "Currently Not Feasible - Awaiting from SAP" (client request): final like Rejected,
+ * but counted with the resolved / closed tickets. Mirrors backend `AWAITING_SAP_LABEL`.
+ */
+export const AWAITING_SAP_LABEL = 'currently not feasible - awaiting from sap';
+
 export function isTerminalStatus(statusLabel?: string | null) {
   const s = (statusLabel ?? '').toLowerCase();
-  return s === 'resolved' || s === 'closed';
+  return s === 'resolved' || s === 'closed' || s === AWAITING_SAP_LABEL;
 }
 
 /**

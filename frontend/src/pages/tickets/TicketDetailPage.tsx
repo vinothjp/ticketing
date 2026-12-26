@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
-import { getPriorityMeta, formatCountdown, getApprovalMeta, getReopenMeta, SLA_PANEL_CLASS, agentName, type TicketTechnicianRow } from './ticketHelpers';
+import { getPriorityMeta, formatCountdown, getApprovalMeta, getReopenMeta, SLA_PANEL_CLASS, agentName, AWAITING_SAP_LABEL, type TicketTechnicianRow } from './ticketHelpers';
 import type { MergedTemplateField } from './DynamicTicketField';
 import HistoryTab from './detail/HistoryTab';
 import ResolutionTab from './detail/ResolutionTab';
@@ -172,7 +172,7 @@ interface PicklistOption { value: string; label: string; }
 interface UserOption { id: string; username: string; name?: string | null; }
 
 /** Status meanings only the client's configured closers may move a ticket to (backend `FINISHING_STATUS_LABELS`). */
-const FINISHING_MEANINGS = ['resolved', 'rejected', 'duplicate', 'closed'];
+const FINISHING_MEANINGS = ['resolved', 'rejected', 'duplicate', 'closed', AWAITING_SAP_LABEL];
 
 const OMIT_FROM_TEMPLATE_FIELDS = new Set([
   'subject', 'description', 'attachments', 'templateName', 'createdDate', 'closedDate', 'ticketStatus', 'sla',
@@ -606,9 +606,10 @@ export default function TicketDetailPage() {
   // ticket back out of Closed from the status dropdown leaves those in place, and
   // a ticket that is Open again needs its clock back. (A reopen clears them too,
   // so either route brings the card back.)
-  const slaClockRunning = statusMeaning !== 'resolved' && statusMeaning !== 'closed' && statusMeaning !== 'duplicate' && statusMeaning !== 'rejected';
-  // Rejected and Duplicate are final (client request): nothing on the ticket moves again.
-  const finished = statusMeaning === 'rejected' || statusMeaning === 'duplicate';
+  const slaClockRunning = statusMeaning !== 'resolved' && statusMeaning !== 'closed' && statusMeaning !== 'duplicate' && statusMeaning !== 'rejected'
+    && statusMeaning !== AWAITING_SAP_LABEL;
+  // Rejected, Duplicate and Awaiting from SAP are final (client request): nothing on the ticket moves again.
+  const finished = statusMeaning === 'rejected' || statusMeaning === 'duplicate' || statusMeaning === AWAITING_SAP_LABEL;
   // Duplicate closes the ticket; only an Admin may take back a mistaken mark.
   const statusFrozen = statusMeaning === 'closed' || finished;
   // The technical team works from Tasks, Conversation, Approvals and Comments only

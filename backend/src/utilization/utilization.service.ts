@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { exportWorkbook, type SheetColumn } from '../lib/spreadsheet';
+import { AWAITING_SAP_LABEL } from '../tickets/ticket-closers';
 
 export type UtilActor = { id: string; clientId: string; roles: string[] };
 export type UtilFilters = {
@@ -16,7 +17,7 @@ const kindOf = (k?: string): UtilKind => (k === 'cr' || k === 'all' ? k : 'ticke
 
 export const NO_DEPARTMENT = 'No department';
 /** A ticket / CR finished before the period began is not part of it. */
-const TICKET_FINISHED = ['resolved', 'closed', 'rejected', 'duplicate'];
+const TICKET_FINISHED = ['resolved', 'closed', 'rejected', 'duplicate', AWAITING_SAP_LABEL];
 const CR_FINISHED = ['completed', 'rejected', 'cancelled', 'canceled'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isAdmin = (a: UtilActor) => a.roles.includes('Admin');

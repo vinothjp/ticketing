@@ -3,8 +3,16 @@ export interface AttendanceRow {
   id: string;
   userId: string;
   attendanceDate: string;
-  locationType: 'OFFICE' | 'CUSTOMER_VISIT';
+  locationType: LocationType;
   customerName?: string | null;
+  /** The client location the check-in matched (the nearest one when outside). */
+  customerLocationName?: string | null;
+  checkInDistanceM?: number | null;
+  checkOutDistanceM?: number | null;
+  /** Checked in outside the customer's locations: the reason and the Admin's decision. */
+  exceptionReason?: string | null;
+  exceptionStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+  exceptionDecisionNote?: string | null;
   checkInAt: string;
   checkInPhoto: string;
   checkInLat: number;
@@ -34,7 +42,11 @@ export interface MyAttendance {
   missed: AttendanceRow[];
 }
 
-export const LOCATION_LABEL: Record<string, string> = { OFFICE: 'Office', CUSTOMER_VISIT: 'Customer visit' };
+export type LocationType = 'OFFICE' | 'CUSTOMER_VISIT' | 'MARKETING';
+export const LOCATION_LABEL: Record<string, string> = { OFFICE: 'Office', CUSTOMER_VISIT: 'Customer visit', MARKETING: 'Marketing' };
+
+/** "850 m" / "1.4 km". */
+export const distanceText = (m?: number | null) => (m == null ? '' : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
 
 /** "8h 05m". */
 export const durationText = (m?: number | null) => (m == null ? '—' : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`);

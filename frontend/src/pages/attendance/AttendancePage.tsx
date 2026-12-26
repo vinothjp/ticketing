@@ -21,15 +21,17 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import CameraCapture from './CameraCapture';
 import {
-  LOCATION_LABEL, coordsText, dayDate, durationText, mapUrl, readPosition, statusTone, DURATION_BANDS, durationBandMeta,
-  type AttendanceRow, type MyAttendance, type Position,
+  LOCATION_LABEL, coordsText, dayDate, distanceText, durationText, mapUrl, readPosition, statusTone, DURATION_BANDS, durationBandMeta,
+  type AttendanceRow, type LocationType, type MyAttendance, type Position,
 } from './attendanceMeta';
 
 /**
  * Attendance / Field Visit (client request). Every internal staff member checks
  * in once and out once a day, each time with a live photo and their GPS
- * position; the location is Office or Customer visit (then the customer is
- * required). Location is captured, not checked. A day not checked out is still
+ * position; the location is Office, Customer visit (then the customer is
+ * required) or Marketing. A customer visit is checked against the client's
+ * locations: outside them check-in needs an Admin-approved exception and
+ * check-out is refused; Office and Marketing are recorded only. A day not checked out is still
  * attendance: the employee gives the reason and the time they left, an Admin
  * approves. Admins see everyone, Managers their reportees; the duration is never
  * shown to the employee on their own days.
@@ -47,6 +49,11 @@ export default function AttendancePage() {
   const { data: pending = [] } = useQuery<AttendanceRow[]>({
     queryKey: ['attendance', 'missed'],
     queryFn: async () => (await api.get('/api/attendance/missed')).data,
+    enabled: isAdmin,
+  });
+  const { data: exceptions = [] } = useQuery<AttendanceRow[]>({
+    queryKey: ['attendance', 'exceptions'],
+    queryFn: async () => (await api.get('/api/attendance/exceptions')).data,
     enabled: isAdmin,
   });
 
@@ -72,10 +79,16 @@ export default function AttendancePage() {
               Missed check-outs{pending.length ? <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">{pending.length}</span> : null}
             </TabsTrigger>
           )}
+          {isAdmin && (
+            <TabsTrigger value="exceptions">
+              Location exceptions{exceptions.length ? <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">{exceptions.length}</span> : null}
+            </TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="mine" className="mt-4"><AttendanceTable scope="mine" /></TabsContent>
         {hasTeam && <TabsContent value="team" className="mt-4"><AttendanceTable scope="team" members={team} isAdmin={isAdmin} /></TabsContent>}
         {isAdmin && <TabsContent value="missed" className="mt-4"><MissedApprovals rows={pending} /></TabsContent>}
+        {isAdmin && <TabsContent value="exceptions" className="mt-4"><ExceptionApprovals rows={exceptions} /></TabsContent>}
       </Tabs>
     </div>
   );
@@ -91,9 +104,14 @@ function TodayCard() {
     queryFn: async () => (await api.get('/api/attendance/me')).data,
   });
   const record = me?.record ?? null;
-  const step: 'in' | 'out' | 'done' = !record ? 'in' : record.checkOutAt ? 'done' : 'out';
+  // A check-in an Admin rejected may be made again the same day.
+  const rejected = record?.exceptionStatus === 'REJECTED';
+  const step: 'in' | 'out' | 'done' = !record || rejected ? 'in' : record.checkOutAt ? 'done' : 'out';
 
-  const [locationType, setLocationType] = useState<'OFFICE' | 'CUSTOMER_VISIT'>('OFFICE');
+  const [locationType, setLocationType] = useState<LocationType>('OFFICE');
+  // Refused for being outside the customer's locations: the message, and the reason typed for an exception.
+  const [outside, setOutside] = useState<string | null>(null);
+  const [exceptionReason, setExceptionReason] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -101,7 +119,7 @@ function TodayCard() {
   const [posError, setPosError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
 
-  const { data: customers = [] } = useQuery<{ id: string; name: string }[]>({
+  const { data: customers = [] } = useQuery<{ id: string; name: string; locationCount: number }[]>({
     queryKey: ['attendance', 'customers'],
     queryFn: async () => (await api.get('/api/attendance/customers')).data,
     enabled: step === 'in' && locationType === 'CUSTOMER_VISIT',
@@ -116,9 +134,9 @@ function TodayCard() {
   useEffect(() => { if (me && step !== 'done') void locate(); }, [me?.today, step]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
-  const reset = () => { setPhoto(null); setCustomerId(''); setLocationType('OFFICE'); };
+  const reset = () => { setPhoto(null); setCustomerId(''); setLocationType('OFFICE'); setOutside(null); setExceptionReason(''); };
   const submit = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (asException?: boolean) => {
       if (!photo) throw new Error('Take your photo first');
       if (!pos) throw new Error(posError || 'Allow location access first');
       const fd = new FormData();
@@ -129,22 +147,30 @@ function TodayCard() {
       if (step === 'in') {
         fd.append('locationType', locationType);
         if (locationType === 'CUSTOMER_VISIT') fd.append('customerCompanyId', customerId);
+        if (asException) fd.append('exceptionReason', exceptionReason.trim());
       }
       return api.post(`/api/attendance/${step === 'in' ? 'check-in' : 'check-out'}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
     },
-    onSuccess: () => {
-      toast.success(step === 'in' ? 'Checked in' : 'Checked out');
+    onSuccess: (_r, asException) => {
+      toast.success(asException ? 'Checked in — sent to an Admin for approval' : step === 'in' ? 'Checked in' : 'Checked out');
       reset();
       qc.invalidateQueries({ queryKey: ['attendance'] });
     },
-    onError: (e: any) => toast.error(e.response?.data?.message || e.message || 'Could not save'),
+    onError: (e: any) => {
+      // Outside the customer's locations: offer the exception request instead of a toast.
+      if (e.response?.data?.code === 'OUTSIDE_LOCATION') { setOutside(e.response.data.message); return; }
+      toast.error(e.response?.data?.message || e.message || 'Could not save');
+    },
   });
+  const pickedCustomer = customers.find((c) => c.id === customerId);
+  const noLocation = step === 'in' && locationType === 'CUSTOMER_VISIT' && !!pickedCustomer && pickedCustomer.locationCount === 0;
 
   if (isLoading || !me) return <div className="rounded-xl border p-5 text-sm text-muted-foreground">Loading…</div>;
 
   const needsCustomer = step === 'in' && locationType === 'CUSTOMER_VISIT' && !customerId;
-  const blocked = !photo || !pos || needsCustomer || submit.isPending;
-  const why = !pos ? (posError ?? 'Finding your location…') : !photo ? 'Take your photo' : needsCustomer ? 'Choose the customer' : undefined;
+  const blocked = !photo || !pos || needsCustomer || noLocation || submit.isPending;
+  const why = !pos ? (posError ?? 'Finding your location…') : !photo ? 'Take your photo' : needsCustomer ? 'Choose the customer'
+    : noLocation ? 'This customer has no location yet' : undefined;
 
   return (
     <div className="space-y-3">
@@ -160,19 +186,32 @@ function TodayCard() {
 
         <div className="grid gap-4 p-4 md:grid-cols-2">
           {/* What has happened today. */}
-          {record && (
+          {record && !rejected && (
             <div className="space-y-3">
               <Stamp label="Check-in" at={record.checkInAt} photo={record.checkInPhoto} lat={record.checkInLat} lng={record.checkInLng} fmt={fmtDateTime} />
               <p className="text-sm">
                 <span className="text-muted-foreground">Location </span><b>{LOCATION_LABEL[record.locationType]}</b>
                 {record.customerName && <> · <b>{record.customerName}</b></>}
+                {record.customerLocationName && record.checkInDistanceM != null && (
+                  <span className="text-muted-foreground"> · {record.customerLocationName}, {distanceText(record.checkInDistanceM)} away</span>
+                )}
               </p>
+              {record.exceptionStatus === 'PENDING' && (
+                <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  You checked in outside the customer’s location. An Admin will approve or reject it. Reason: {record.exceptionReason}
+                </p>
+              )}
               {record.checkOutAt && (
                 <Stamp label="Check-out" at={record.checkOutAt} photo={record.checkOutPhoto} lat={record.checkOutLat} lng={record.checkOutLng} fmt={fmtDateTime} />
               )}
             </div>
           )}
 
+          {rejected && (
+            <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-900 md:col-span-2 dark:bg-red-950/40 dark:text-red-200">
+              Your check-in at {record?.customerName} was rejected{record?.exceptionDecisionNote ? ` — ${record.exceptionDecisionNote}` : ''}. Check in again from the customer’s location.
+            </p>
+          )}
           {step === 'done' ? (
             <p className="self-center text-sm text-muted-foreground">You have checked out for today.</p>
           ) : (
@@ -181,10 +220,11 @@ function TodayCard() {
                 <>
                   <div className="space-y-1.5">
                     <label className="text-sm font-medium">Check-in location</label>
-                    <RadioGroup value={locationType} onValueChange={(v) => { if (v !== locationType) { setLocationType(v as typeof locationType); setCustomerId(''); } }}>
-                      <div className="flex gap-6">
+                    <RadioGroup value={locationType} onValueChange={(v) => { if (v !== locationType) { setLocationType(v as typeof locationType); setCustomerId(''); setOutside(null); } }}>
+                      <div className="flex flex-wrap gap-x-6 gap-y-2">
                         <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="OFFICE" /> Office</label>
                         <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="CUSTOMER_VISIT" /> Customer visit</label>
+                        <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="MARKETING" /> Marketing</label>
                       </div>
                     </RadioGroup>
                   </div>
@@ -193,7 +233,10 @@ function TodayCard() {
                     <div className="space-y-1.5">
                       <label className="text-sm font-medium">Customer name <span className="text-destructive">*</span></label>
                       <Combobox value={customerId} options={customers.map((c) => ({ value: c.id, label: c.name }))}
-                        onChange={(v) => setCustomerId(v)} placeholder="Choose the customer" emptyText="No customer matches that" maxRows={6} className="w-full" />
+                        onChange={(v) => { setCustomerId(v); setOutside(null); }} placeholder="Choose the customer" emptyText="No customer matches that" maxRows={6} className="w-full" />
+                      {noLocation && (
+                        <p className="text-sm text-destructive">This client does not have any location yet — ask an Admin to add one on the client’s Edit page.</p>
+                      )}
                     </div>
                   )}
                 </>
@@ -222,8 +265,19 @@ function TodayCard() {
                 </div>
               </div>
 
+              {outside && step === 'in' && (
+                <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/40">
+                  <p className="text-sm text-amber-900 dark:text-amber-200">{outside}</p>
+                  <Textarea rows={2} value={exceptionReason} onChange={(e) => setExceptionReason(e.target.value)}
+                    placeholder="If you are at the customer, say why the location doesn't match — an Admin approves or rejects it" />
+                  <Button variant="outline" disabled={!exceptionReason.trim() || !photo || !pos || submit.isPending} onClick={() => submit.mutate(true)}>
+                    Request exception
+                  </Button>
+                </div>
+              )}
+
               <span title={why}>
-                <Button disabled={blocked} onClick={() => submit.mutate()}>
+                <Button disabled={blocked} onClick={() => submit.mutate(false)}>
                   {step === 'in' ? <LogIn className="size-4" /> : <LogOut className="size-4" />}
                   {submit.isPending ? 'Saving…' : step === 'in' ? 'Check in' : 'Check out'}
                 </Button>
@@ -363,7 +417,7 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
           </select>
         )}
         <select value={locationType} onChange={(e) => setLocationType(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
-          <option value="">All locations</option><option value="OFFICE">Office</option><option value="CUSTOMER_VISIT">Customer visit</option>
+          <option value="">All locations</option><option value="OFFICE">Office</option><option value="CUSTOMER_VISIT">Customer visit</option><option value="MARKETING">Marketing</option>
         </select>
         <div className="flex items-center gap-1 text-sm max-md:w-full">
           <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="w-40 max-md:w-auto max-md:min-w-0 max-md:flex-1" />
@@ -405,6 +459,11 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
                 <TableCell className="overflow-hidden border-r">
                   <span className="block truncate">{LOCATION_LABEL[r.locationType]}</span>
                   {r.customerName && <span className="block truncate text-xs text-muted-foreground" title={r.customerName}>{r.customerName}</span>}
+                  {r.customerLocationName && r.checkInDistanceM != null && (
+                    <span className="block truncate text-xs text-muted-foreground" title={`${r.customerLocationName} — check-in ${distanceText(r.checkInDistanceM)} away`}>
+                      {r.customerLocationName} · {distanceText(r.checkInDistanceM)}
+                    </span>
+                  )}
                 </TableCell>
                 <TableCell className="overflow-hidden border-r"><Cell at={r.checkInAt} photo={r.checkInPhoto} lat={r.checkInLat} lng={r.checkInLng} fmt={fmtDateTime} time={fmtTime} sameDay={fmtDate(r.checkInAt) === fmtDate(dayDate(r.attendanceDate))} /></TableCell>
                 <TableCell className="overflow-hidden border-r">
@@ -416,6 +475,7 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
                 <TableCell className="overflow-hidden">
                   <span className={`inline-block max-w-full truncate rounded px-1.5 py-0.5 text-xs font-bold ${statusTone(r.status)}`} title={r.status}>{r.status}</span>
                   {r.missedReason && <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={r.missedReason}>{r.missedReason}</span>}
+                  {r.exceptionReason && <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={r.exceptionReason}>{r.exceptionReason}</span>}
                 </TableCell>
               </TableRow>
             ))}
@@ -513,6 +573,104 @@ function MissedApprovals({ rows }: { rows: AttendanceRow[] }) {
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note to the employee (optional)" />
           <DialogFooter>
             <Button variant="outline" onClick={() => { setDeciding(null); setNote(''); }}>Cancel</Button>
+            <Button variant={deciding?.approve ? 'default' : 'destructive'} disabled={decide.isPending} onClick={() => decide.mutate()}>
+              {deciding?.approve ? 'Approve' : 'Reject'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+// ---- the Admin's location exceptions -----------------------------------------------
+
+function ExceptionApprovals({ rows }: { rows: AttendanceRow[] }) {
+  const qc = useQueryClient();
+  const { fmtDate, fmtDateTime } = useDateFormat();
+  const [deciding, setDeciding] = useState<{ row: AttendanceRow; approve: boolean } | null>(null);
+  const [note, setNote] = useState('');
+  const close = () => { setDeciding(null); setNote(''); };
+  const decide = useMutation({
+    mutationFn: () => api.post(`/api/attendance/${deciding!.row.id}/exception-decision`, { approve: deciding!.approve, note: note.trim() || undefined }),
+    onSuccess: () => {
+      toast.success(deciding!.approve ? 'Approved — the check-in stands' : 'Rejected — no attendance for that check-in');
+      close();
+      qc.invalidateQueries({ queryKey: ['attendance'] });
+    },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save'),
+  });
+
+  return (
+    <div className="overflow-hidden rounded-lg border">
+      <Table className="table-fixed">
+        <TableHeader>
+          <TableRow className="bg-muted/50 hover:bg-muted/50">
+            <TableHead className="w-[16%] border-r"><HeadLabel icon={User}>Employee</HeadLabel></TableHead>
+            <TableHead className="w-[10%] border-r"><HeadLabel icon={Calendar}>Date</HeadLabel></TableHead>
+            <TableHead className="w-[18%] border-r"><HeadLabel icon={Building2}>Customer</HeadLabel></TableHead>
+            <TableHead className="w-[17%] border-r"><HeadLabel icon={LogIn}>Check-in</HeadLabel></TableHead>
+            <TableHead className="border-r"><HeadLabel icon={MessageSquare}>Reason</HeadLabel></TableHead>
+            <TableHead className="w-px" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.length === 0 ? (
+            <TableRow className="hover:bg-transparent"><TableCell colSpan={6} className="text-center text-muted-foreground">Nothing waiting for approval.</TableCell></TableRow>
+          ) : rows.map((r) => {
+            const map = mapUrl(r.checkInLat, r.checkInLng);
+            return (
+              <TableRow key={r.id}>
+                <TableCell className="overflow-hidden border-r">
+                  <span className="block truncate font-medium">{r.employeeName ?? '—'}</span>
+                  {r.employeeId && <span className="block truncate text-xs text-muted-foreground">{r.employeeId}</span>}
+                </TableCell>
+                <TableCell className="border-r whitespace-nowrap">{fmtDate(dayDate(r.attendanceDate))}</TableCell>
+                <TableCell className="overflow-hidden border-r">
+                  <span className="block truncate" title={r.customerName ?? ''}>{r.customerName}</span>
+                  {r.checkInDistanceM != null && (
+                    <span className="block truncate text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      {distanceText(r.checkInDistanceM)} from {r.customerLocationName}
+                    </span>
+                  )}
+                </TableCell>
+                <TableCell className="overflow-hidden border-r">
+                  <div className="flex items-center gap-2">
+                    {r.checkInPhoto && (
+                      <a href={assetUrl(r.checkInPhoto) ?? undefined} target="_blank" rel="noreferrer">
+                        <img src={assetUrl(r.checkInPhoto) ?? undefined} alt="Check-in" className="size-9 rounded border object-cover" />
+                      </a>
+                    )}
+                    <div className="min-w-0 text-sm">
+                      <span className="block whitespace-nowrap">{fmtDateTime(r.checkInAt)}</span>
+                      {map && <a href={map} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">View on map</a>}
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell className="overflow-hidden border-r"><span className="line-clamp-2 whitespace-normal" title={r.exceptionReason ?? ''}>{r.exceptionReason}</span></TableCell>
+                <TableCell className="w-px whitespace-nowrap">
+                  <div className="flex gap-1">
+                    <Button size="sm" onClick={() => setDeciding({ row: r, approve: true })}>Approve</Button>
+                    <Button size="sm" variant="outline" onClick={() => setDeciding({ row: r, approve: false })}>Reject</Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+
+      <Dialog open={!!deciding} onOpenChange={(o) => { if (!o) close(); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{deciding?.approve ? 'Approve check-in' : 'Reject check-in'}</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            {deciding?.approve
+              ? 'The check-in stands as a normal day.'
+              : 'The check-in is not counted as attendance. The employee can check in again today from the customer’s location.'}
+          </p>
+          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note to the employee (optional)" />
+          <DialogFooter>
+            <Button variant="outline" onClick={close}>Cancel</Button>
             <Button variant={deciding?.approve ? 'default' : 'destructive'} disabled={decide.isPending} onClick={() => decide.mutate()}>
               {deciding?.approve ? 'Approve' : 'Reject'}
             </Button>

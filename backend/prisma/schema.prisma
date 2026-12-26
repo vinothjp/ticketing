@@ -2599,6 +2599,21 @@ model Attendance {
   missedDecidedAt     DateTime?
   missedDecisionNote  String?
 
+  // Customer-visit location check (client request): the client location the
+  // check-in matched — the nearest one when it was outside every radius — and
+  // how far away each punch was, in metres.
+  customerLocationId    String?
+  customerLocationName  String?
+  checkInDistanceM      Int?
+  checkOutDistanceM     Int?
+  // Checked in outside every location of the client: the employee's reason, and
+  // an Admin's decision (approved = a normal day; rejected = no attendance).
+  exceptionReason       String?
+  exceptionStatus       String?   // PENDING | APPROVED | REJECTED
+  exceptionDecidedById  String?
+  exceptionDecidedAt    DateTime?
+  exceptionDecisionNote String?
+
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 

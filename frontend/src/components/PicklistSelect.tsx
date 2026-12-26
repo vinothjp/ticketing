@@ -36,7 +36,11 @@ export default function PicklistSelect({
   return (
     <Select
       value={current || NONE}
-      onValueChange={(v) => onChange(v === NONE ? '' : v)}
+      // A bare '' is Radix resetting a value whose option mounted in the same
+      // render (its hidden native <select> has no such option yet) — never a
+      // person, whose "none" arrives as the sentinel. Ignoring it is what keeps
+      // a stored value that is not on the list from being blanked and saved.
+      onValueChange={(v) => { if (v === '') return; onChange(v === NONE ? '' : v); }}
       disabled={disabled}
     >
       <SelectTrigger id={id} className={`${className} [&>span]:min-w-0 [&>span]:truncate`}>

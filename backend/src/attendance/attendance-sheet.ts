@@ -11,6 +11,8 @@ export interface AttendanceSheetRow {
   customerLocationName?: string | null;
   checkInDistanceM?: number | null;
   checkOutDistanceM?: number | null;
+  checkOutCustomerName?: string | null;
+  checkOutLocationName?: string | null;
   exceptionReason?: string | null;
   exceptionDecisionNote?: string | null;
   checkInAt: Date;
@@ -53,6 +55,8 @@ export const ATTENDANCE_COLUMNS = (org: Org): SheetColumn<AttendanceSheetRow>[] 
     { header: 'Check-in GPS', value: (r) => coords(r.checkInLat, r.checkInLng), width: 24 },
     { header: 'Check-out time', value: (r) => time(r.checkOutAt), width: 12 },
     { header: 'Check-out GPS', value: (r) => coords(r.checkOutLat, r.checkOutLng), width: 24 },
+    { header: 'Check-out customer', value: (r) => r.checkOutCustomerName ?? '', width: 24 },
+    { header: 'Check-out location', value: (r) => r.checkOutLocationName ?? '', width: 20 },
     { header: 'Check-out distance (m)', value: (r) => r.checkOutDistanceM ?? '', width: 12 },
     { header: 'Total duration', value: (r) => durationText(r.durationMinutes), width: 12 },
     { header: 'Status', value: (r) => r.status, width: 30 },

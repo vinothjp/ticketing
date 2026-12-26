@@ -9,6 +9,9 @@ export interface AttendanceRow {
   customerLocationName?: string | null;
   checkInDistanceM?: number | null;
   checkOutDistanceM?: number | null;
+  /** Where a customer-visit check-out matched — any client's location (client request). */
+  checkOutCustomerName?: string | null;
+  checkOutLocationName?: string | null;
   /** Checked in outside the customer's locations: the reason and the Admin's decision. */
   exceptionReason?: string | null;
   exceptionStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;

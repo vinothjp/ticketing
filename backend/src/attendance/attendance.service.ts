@@ -44,7 +44,8 @@ export const photoPath = (filename: string) => `/uploads/attendance/${filename}`
  * recorded only. A customer visit is checked (client request): check-in must be
  * within the radius of one of the client's locations — outside them the
  * employee may ask for an exception, which an Admin approves or rejects — and
- * check-out is refused outside them, unless the day already went by exception.
+ * check-out must be at a client's location: any branch of that client, or any
+ * other client's (client request), unless the day already went by exception.
  * It is not linked to Client Visits (client decision).
  *
  * A day left open past its date is "Not checked out": the attendance stands,
@@ -248,16 +249,27 @@ export class AttendanceService {
       if (record.checkOutAt) throw new BadRequestException('You have already checked out today');
       if (record.exceptionStatus === 'REJECTED') throw new BadRequestException('Your check-in was rejected — check in again first');
       if (record.source === TRIP_SOURCE) throw new BadRequestException('Your check-out comes from your trips — end your trip on Travel & Client Visits.');
-      // A customer visit checks out at the customer (client request) — unless the
-      // day already went by exception, where the location could not be matched.
+      // A customer visit checks out at a client's location (client request): any
+      // branch of the check-in client, else any other client's location — unless
+      // the day already went by exception, where the location could not be matched.
       let checkOutDistanceM: number | null = null;
-      if (record.locationType === 'CUSTOMER_VISIT' && record.customerCompanyId && !record.exceptionStatus) {
+      let at: { companyId: string; companyName: string; locationName: string } | null = null;
+      if (record.locationType === 'CUSTOMER_VISIT' && record.customerCompanyId) {
         const company = { id: record.customerCompanyId, name: record.customerName ?? 'the customer' };
-        const check = await this.checkAgainstCustomer(company, latitude, longitude, true);
-        if (check) {
-          checkOutDistanceM = check.distanceM;
-          if (!check.inside) {
-            throw new BadRequestException(`You are about ${distanceText(check.distanceM)} from ${company.name} (${check.locationName}) — check out while you are at the site.`);
+        const own = await this.checkAgainstCustomer(company, latitude, longitude, true);
+        if (own?.inside) {
+          at = { companyId: company.id, companyName: company.name, locationName: own.locationName };
+          checkOutDistanceM = own.distanceM;
+        } else {
+          const other = await this.atAnyCustomer(actor.clientId, latitude, longitude, company.id);
+          if (other) {
+            at = { companyId: other.companyId, companyName: other.companyName, locationName: other.locationName };
+            checkOutDistanceM = other.distanceM;
+          } else {
+            checkOutDistanceM = own?.distanceM ?? null;
+            if (own && !record.exceptionStatus) {
+              throw new BadRequestException(`You are about ${distanceText(own.distanceM)} from ${company.name} (${own.locationName}) and not at any client's location — check out while you are at a client's site.`);
+            }
           }
         }
       }
@@ -268,6 +280,8 @@ export class AttendanceService {
         data: {
           checkOutAt: now, checkOutPhoto: photoPath(file.filename),
           checkOutLat: latitude, checkOutLng: longitude, checkOutAccuracy: accuracy, checkOutDistanceM,
+          checkOutCustomerCompanyId: at?.companyId ?? null, checkOutCustomerName: at?.companyName ?? null,
+          checkOutLocationName: at?.locationName ?? null,
           durationMinutes: Math.max(0, Math.round((now.getTime() - record.checkInAt.getTime()) / 60000)),
         },
       });
@@ -341,6 +355,24 @@ export class AttendanceService {
     if (inside) return { inside: true, distanceM: Math.round(inside.m), locationId: inside.l.id, locationName: inside.l.name };
     const near = nearest(lat, lng, locations)!;
     return { inside: false, distanceM: Math.round(near.meters), locationId: near.point.id, locationName: near.point.name };
+  }
+
+  /**
+   * The nearest location of any other active client whose radius the punch is
+   * inside — a customer-visit check-out may be at another client (client request).
+   */
+  private async atAnyCustomer(clientId: string, lat: number, lng: number, exceptCompanyId: string) {
+    const locations = await this.prisma.customerLocation.findMany({
+      where: { customerCompany: { clientId, status: 'ACTIVE' }, customerCompanyId: { not: exceptCompanyId } },
+      select: { name: true, latitude: true, longitude: true, radiusMeters: true, customerCompany: { select: { id: true, name: true } } },
+    });
+    const hit = locations
+      .map((l) => ({ l, m: distanceMeters(lat, lng, l.latitude, l.longitude) }))
+      .filter((x) => x.m <= x.l.radiusMeters)
+      .sort((a, b) => a.m - b.m)[0];
+    return hit
+      ? { companyId: hit.l.customerCompany.id, companyName: hit.l.customerCompany.name, locationName: hit.l.name, distanceM: Math.round(hit.m) }
+      : null;
   }
 
   private outsideMessage(customer: string, check: { distanceM: number; locationName: string }, accuracy: number | null) {

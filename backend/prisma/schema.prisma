@@ -2653,6 +2653,11 @@ model Attendance {
   customerLocationName  String?
   checkInDistanceM      Int?
   checkOutDistanceM     Int?
+  // Where a customer-visit check-out matched (client request: it may be at any
+  // client's location, not only the check-in client's) — client and location.
+  checkOutCustomerCompanyId String?
+  checkOutCustomerName      String?
+  checkOutLocationName      String?
   // Checked in outside every location of the client: the employee's reason, and
   // an Admin's decision (approved = a normal day; rejected = no attendance).
   exceptionReason       String?

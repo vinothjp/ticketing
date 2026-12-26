@@ -204,6 +204,12 @@ function TodayCard() {
               {record.checkOutAt && (
                 <Stamp label="Check-out" at={record.checkOutAt} photo={record.checkOutPhoto} lat={record.checkOutLat} lng={record.checkOutLng} fmt={fmtDateTime} />
               )}
+              {checkOutElsewhere(record) && (
+                <p className="text-sm">
+                  <span className="text-muted-foreground">Checked out at </span><b>{record.checkOutCustomerName}</b>
+                  <span className="text-muted-foreground"> · {record.checkOutLocationName}</span>
+                </p>
+              )}
             </div>
           )}
 
@@ -477,7 +483,14 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
                 <TableCell className="overflow-hidden border-r"><Cell at={r.checkInAt} photo={r.checkInPhoto} lat={r.checkInLat} lng={r.checkInLng} fmt={fmtDateTime} time={fmtTime} sameDay={fmtDate(r.checkInAt) === fmtDate(dayDate(r.attendanceDate))} /></TableCell>
                 <TableCell className="overflow-hidden border-r">
                   {r.checkOutAt
-                    ? <Cell at={r.checkOutAt} photo={r.checkOutPhoto} lat={r.checkOutLat} lng={r.checkOutLng} fmt={fmtDateTime} time={fmtTime} sameDay={fmtDate(r.checkOutAt) === fmtDate(dayDate(r.attendanceDate))} />
+                    ? <>
+                        <Cell at={r.checkOutAt} photo={r.checkOutPhoto} lat={r.checkOutLat} lng={r.checkOutLng} fmt={fmtDateTime} time={fmtTime} sameDay={fmtDate(r.checkOutAt) === fmtDate(dayDate(r.attendanceDate))} />
+                        {checkOutElsewhere(r) && (
+                          <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={`Checked out at ${r.checkOutCustomerName} — ${r.checkOutLocationName}`}>
+                            at {r.checkOutCustomerName === r.customerName ? r.checkOutLocationName : `${r.checkOutCustomerName} · ${r.checkOutLocationName}`}
+                          </span>
+                        )}
+                      </>
                     : <span className="text-muted-foreground">—</span>}
                 </TableCell>
                 <TableCell className="overflow-hidden border-r"><DurationPill minutes={r.durationMinutes} band={r.durationBand} /></TableCell>
@@ -494,6 +507,10 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
     </div>
   );
 }
+
+/** A customer-visit check-out at another client, or another branch of the check-in client. */
+const checkOutElsewhere = (r: AttendanceRow) =>
+  !!r.checkOutLocationName && (r.checkOutCustomerName !== r.customerName || r.checkOutLocationName !== r.customerLocationName);
 
 /** A check-in or check-out in a grid cell: time, photo and a map link. */
 function Cell({ at, photo, lat, lng, fmt, time, sameDay }: {

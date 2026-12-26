@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Circle, Flag, Hourglass, UserPlus, CheckCircle2, RefreshCw, ListTodo, Stamp, Mail, Paperclip,
-  Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow, Undo2,
+  Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow, Undo2, CalendarRange,
 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -27,6 +27,8 @@ const ICON: Record<string, typeof Circle> = {
   ACKNOWLEDGED: CheckCircle2,
   TASK_ADDED: ListTodo,
   TASK_ASSIGNED: UserPlus,
+  // A task placed or moved on the Resource planner.
+  TASK_PLANNED: CalendarRange,
   TASK_STARTED: Play,
   TASK_COMPLETED: CheckCircle2,
   TASK_CANCELLED: Ban,

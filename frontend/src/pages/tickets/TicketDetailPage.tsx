@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass } from 'lucide-react';
+import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass, CalendarRange } from 'lucide-react';
 import { toast } from 'sonner';
 import { listUrl } from '@/lib/listState';
 import api from '../../lib/api';
@@ -35,6 +35,7 @@ import { ClientVisitsPanel } from '../client-visits/ClientVisitsPanel';
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
+import ResourcePlannerDialog from '@/components/resource-planner/ResourcePlannerDialog';
 import KbSuggest from '@/components/KbSuggest';
 
 interface TicketDetail {
@@ -243,6 +244,8 @@ export default function TicketDetailPage() {
   // employee to the tickets they raised.
   const isCustomerSide = !!user?.roles.some((r) => r === 'Customer' || r === 'CustomerAdmin');
   const [rejectOpen, setRejectOpen] = useState(false);
+  // The Resource planner, opened from the Details tab (client request).
+  const [plannerOpen, setPlannerOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   // The reopen-request Reject dialog is its own — different audience, different words.
   const [reopenRejectOpen, setReopenRejectOpen] = useState(false);
@@ -1076,6 +1079,15 @@ export default function TicketDetailPage() {
                         {ticket.department ? `${ticket.department} · ` : ''}{fmtDateTime(ticket.createdAt)}
                       </div>
                     </div>
+                    {/* Who is working on what, slot by slot (client request) — staff only. */}
+                    {isStaff && (
+                      <>
+                        <Button size="sm" variant="outline" className="ml-3 shrink-0" onClick={() => setPlannerOpen(true)}>
+                          <CalendarRange className="size-4" /> Resource planner
+                        </Button>
+                        <ResourcePlannerDialog open={plannerOpen} onOpenChange={setPlannerOpen} ticketId={ticket.id} />
+                      </>
+                    )}
                     {takesEstimate && (
                       <div className="ml-auto shrink-0 text-right">
                         <div className="mb-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">

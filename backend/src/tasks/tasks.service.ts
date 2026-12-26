@@ -26,6 +26,8 @@ import {
   isFunctionalOwner, leadsTicketCategory,
 } from '../tickets/tech-assistance';
 import { technicalLeadFor } from '../tickets/technical-lead';
+import { placeTask } from '../resource-planner/planner-placement';
+import { hhmm } from '../resource-planner/planner-rules';
 import {
   assertNoLiveTransports, assertTicketTaskTransportsDone, assertTrRequiredChange,
 } from '../transports/transport-rules';
@@ -546,6 +548,19 @@ export class TasksService {
       assigneeUserId ??= lead.id;
     }
     if (dto.trRequired) await assertTrRequiredChange(this.prisma, 'TICKET_TASK', { parentId: ticketId, required: true });
+    // Every task is somebody's (client request): the assignee is required — the
+    // form's pick, or the lead a technical assistance task goes to.
+    if (!assigneeUserId) throw new BadRequestException('Pick an assignee for the task');
+    // Its place on the Resource planner: a whole-hour estimate, dropped on the
+    // assignee's free slots inside the working day.
+    let planned: { start: Date; end: Date } | null = null;
+    if (dto.plan) {
+      const h = Number(dto.estimatedHours ?? 0);
+      if (!Number.isInteger(h) || h < 1) throw new BadRequestException('Estimated hours must be a whole number of hours (1 or more)');
+      planned = await placeTask(this.prisma, {
+        clientId, assigneeUserId, date: dto.plan.date, startMinute: dto.plan.startMinute, estimatedHours: h,
+      });
+    }
     const last = await this.prisma.ticketTask.aggregate({
       where: { ticketId },
       _max: { sortOrder: true, taskNumber: true },
@@ -565,12 +580,18 @@ export class TasksService {
         estimatedHours: dto.estimatedHours ?? null,
         trRequired: !!dto.trRequired,
         sortOrder: (last._max.sortOrder ?? -1) + 1,
+        plannedStart: planned?.start ?? null,
+        plannedEnd: planned?.end ?? null,
         createdBy: actorId,
       },
     });
     await this.activity.log({
       ticketId, actorUserId: actorId, type: 'TASK_ADDED',
-      summary: `${technical ? 'Technical assistance task' : 'Task'} added: ${dto.title}`,
+      summary: `${technical ? 'Technical assistance task' : 'Task'} added: ${dto.title}`
+        // Where it sits on the Resource planner (client request).
+        + (planned && dto.plan
+          ? ` — planned ${dto.plan.date.split('-').reverse().join('/')} ${hhmm(dto.plan.startMinute)}–${hhmm(dto.plan.startMinute + Number(dto.estimatedHours) * 60)}`
+          : ''),
     });
     if (assigneeUserId) await this.logAssignment(ticketId, actorId, task.title, assigneeUserId, null);
     // A task is often raised unassigned and picked up later; only an assignment
@@ -820,6 +841,9 @@ export class TasksService {
           assigneeUserId: dto.assigneeUserId || null,
           assigneeName: await this.assigneeName(dto.assigneeUserId),
         }),
+        // The planned slot was the old assignee's (client request): a handover
+        // clears it, and the task window asks for it to be planned again.
+        ...(handingOver && { plannedStart: null, plannedEnd: null, overrunMinutes: null }),
         ...(dueChanges && { dueDate: dto.dueDate ? new Date(dto.dueDate) : null }),
         ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
         ...(trRequiredChanges && { trRequired: !!dto.trRequired }),
@@ -835,6 +859,12 @@ export class TasksService {
           // A task that moves again — a reopen above all — has to be acknowledged afresh.
           acknowledgedAt: null,
           acknowledgedById: null,
+          // The planner's inefficiency record (client request): how far past its
+          // planned end the work was finished — the assignee's Resolved, or a
+          // Completed that wasn't preceded by one.
+          ...(existing.plannedEnd && !handingOver && (movingTo === RESOLVED_TASK_STATUS
+            || (movingTo === COMPLETED_TASK_STATUS && existing.status !== RESOLVED_TASK_STATUS))
+            && { overrunMinutes: Math.max(0, Math.round((Date.now() - existing.plannedEnd.getTime()) / 60_000)) }),
         }),
         ...((unfinished || cancelling) && { outcomeNote }),
       },

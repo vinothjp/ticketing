@@ -383,13 +383,24 @@ describe('TasksService — creating a task', () => {
 
     await service.create(
       TICKET_ID, CLIENT_ID,
-      { title: 'Swap the drive', estimatedHours: 1.5 },
+      { title: 'Swap the drive', estimatedHours: 1.5, assigneeUserId: assignee.id },
       assignee.id, assignee,
     );
 
     const { data } = prisma.ticketTask.create.mock.calls[0][0];
     expect(data.taskNumber).toBe(3);
     expect(data.estimatedHours).toBe(1.5);
+  });
+
+  it('refuses a task with nobody to hold it, writing nothing', async () => {
+    // The assignee is required (client request): every task sits on someone's
+    // row of the Resource planner.
+    const { service, prisma } = build(taskRow());
+
+    await expect(
+      service.create(TICKET_ID, CLIENT_ID, { title: 'Nobody' }, assignee.id, assignee),
+    ).rejects.toThrow('Pick an assignee for the task');
+    expect(prisma.ticketTask.create).not.toHaveBeenCalled();
   });
 
   it('refuses a task on a resolved or closed ticket, writing nothing', async () => {

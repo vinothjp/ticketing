@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -27,6 +27,7 @@ import { useTechAssistance } from './TechAssistancePanel';
 import { staffLabel } from '@/lib/staffLabel';
 import { TaskTransportsDialog } from '../../transports/TaskTransports';
 import { trPill, trSummary } from '../../transports/transportMeta';
+import ResourcePlannerDialog, { type PlannerDraft } from '@/components/resource-planner/ResourcePlannerDialog';
 
 export interface Task {
   id: string;
@@ -62,6 +63,11 @@ export interface Task {
   trRequired?: boolean;
   /** Each of its TRs' statuses — the TR column. */
   transportStatuses?: string[];
+  /** Its slot on the Resource planner (client request) — read-only on the task window. */
+  plannedStart?: string | null;
+  plannedEnd?: string | null;
+  /** Minutes past the planned end it was finished — the planner's inefficiency record. */
+  overrunMinutes?: number | null;
 }
 export interface UserOption { id: string; username: string; name?: string | null; }
 
@@ -122,6 +128,12 @@ export default function TasksTab({
   // functional, else a category on the ticket), and the task it takes over from.
   const [forEntry, setForEntry] = useState('');
   const [followsTask, setFollowsTask] = useState<Task | null>(null);
+  // Add task's planner step (client request): the task waits here, the Add
+  // dialog hidden with its fields kept, until it is dropped on the assignee's
+  // free slots and confirmed — only then is it created.
+  const [planFor, setPlanFor] = useState<PlannerDraft | null>(null);
+  // Set once the planned task is created, so closing the planner doesn't reopen the form.
+  const planCreated = useRef(false);
   const { data: tech } = useTechAssistance(ticketId);
   const enforced = !!tech?.enabled;
   const frozen = settled || viewOnly;
@@ -296,7 +308,7 @@ export default function TasksTab({
   const addTeam = (addsAsLead && !forEntry ? leadTeam : teamFor(forEntry))
     .filter((u) => u.id !== followsTask?.assigneeUserId);
   const create = useMutation({
-    mutationFn: () => api.post(`/api/tickets/${ticketId}/tasks`, {
+    mutationFn: (plan: { date: string; startMinute: number }) => api.post(`/api/tickets/${ticketId}/tasks`, {
       title,
       description: description.trim() || undefined,
       // Sent as a number or not at all — an empty box means "no estimate", not zero.
@@ -307,10 +319,37 @@ export default function TasksTab({
       techAssistanceId: forEntry || undefined,
       followsTaskId: followsTask?.id,
       trRequired: (usesTransports && trRequired) || undefined,
+      plan,
     }),
-    onSuccess: () => { invalidate(); qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] }); closeAdd(); },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Error adding task'),
+    onSuccess: () => {
+      invalidate();
+      qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
+      planCreated.current = true;
+      closeAdd();
+      toast.success('Task created and planned');
+    },
+    // The planner shows the refusal and stays open on the slot.
   });
+  /**
+   * Add task's **Assign** (client request): assignee and a whole-hour estimate
+   * are required, and the task goes to the Resource planner to be dropped on
+   * the assignee's free slots — it is created when that slot is confirmed.
+   */
+  const startPlanning = () => {
+    if (!title.trim()) return toast.error('A task needs a title');
+    if (!assignee) return toast.error('Pick an assignee — every task is planned on someone’s row');
+    const h = Number(estimate);
+    if (!estimate.trim() || !Number.isInteger(h) || h < 1) {
+      return toast.error('Estimated hours must be a whole number of hours (1 or more)');
+    }
+    const who = addTeam.find((u) => u.id === assignee) ?? (techLead.data?.lead?.id === assignee ? techLead.data.lead : null);
+    setPlanFor({
+      kind: 'new', title: title.trim(), description: description.trim() || null, hours: h,
+      assigneeUserId: assignee, assigneeName: who ? (who.name?.trim() || who.username) : 'the assignee', label: 'New task',
+    });
+    planCreated.current = false;
+    setAddOpen(false);
+  };
 
   // The head's sign-off on a completed technical task.
   const closeTask = useMutation({
@@ -484,9 +523,9 @@ export default function TasksTab({
                   the usual case is a confirm rather than a figure typed twice. */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium">Estimated hours</label>
+                  <label className="text-sm font-medium">Estimated hours <span className="text-destructive">*</span></label>
                   <Input
-                    type="number" min="0" step="0.25" inputMode="decimal"
+                    type="number" min="1" step="1" inputMode="numeric"
                     value={estimate}
                     onChange={(e) => setEstimate(e.target.value)}
                     placeholder="e.g. 2"
@@ -498,19 +537,16 @@ export default function TasksTab({
                 </div>
               </div>
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">Assignee</label>
+                <label className="text-sm font-medium">Assignee <span className="text-destructive">*</span></label>
                 {/* Type-to-search, like the edit screen's — the agent list is
                     long enough that scrolling it to find one name is the slow
                     way round. Unassigned is a real option here rather than just
                     the empty state, so a pick can be taken back. */}
                 <Combobox
                   value={assignee}
-                  options={[
-                    { value: '', label: 'Unassigned' },
-                    ...addTeam.map((u) => ({ value: u.id, label: staffLabel(u) })),
-                  ]}
+                  options={addTeam.map((u) => ({ value: u.id, label: staffLabel(u) }))}
                   onChange={setAssignee}
-                  placeholder="Unassigned"
+                  placeholder="Select assignee"
                   emptyText="No agent matches that"
                   maxRows={5}
                 />
@@ -550,10 +586,24 @@ export default function TasksTab({
               )}
             </div>
             <DialogFooter>
-              <Button onClick={() => create.mutate()} disabled={!title.trim() || create.isPending}>Add</Button>
+              <Button variant="ghost" onClick={closeAdd}>Cancel</Button>
+              <Button onClick={startPlanning} disabled={!title.trim()}>Assign → plan in resource planner</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        <ResourcePlannerDialog
+          open={!!planFor}
+          onOpenChange={(o) => {
+            if (o) return;
+            // Cancelled: nothing was created — back to the form, fields kept.
+            if (!planCreated.current) setAddOpen(true);
+            planCreated.current = false;
+            setPlanFor(null);
+          }}
+          ticketId={ticketId}
+          draft={planFor}
+          onConfirm={(slot) => create.mutateAsync(slot)}
+        />
 
         {/* Only present while something is ticked, so the grid is uncluttered at
             rest and the actions appear exactly when they can be used. */}

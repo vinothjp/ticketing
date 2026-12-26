@@ -100,6 +100,14 @@ model Client {
   // open tickets is busy and is skipped by auto-routing; null = no limit.
   // Manual assignment is never limited by it.
   ticketMaxOpenPerAgent Int? @default(10)
+  // Resource planner template (Organization screen's Resource planner template
+  // button, client request): the working day ("HH:mm", on `timeZone`), the slot
+  // length in minutes and the breaks ([{ name, from, to }], "HH:mm"). The
+  // planner's columns are built from these (`resource-planner/planner-rules.ts`).
+  plannerDayStart    String @default("10:00")
+  plannerDayEnd      String @default("18:00")
+  plannerSlotMinutes Int    @default(60)
+  plannerBreaks      Json   @default("[{\"name\":\"Lunch\",\"from\":\"13:00\",\"to\":\"14:00\"}]")
   // The issue type a ticket routes on when it carries none — its template has
   // no Issue type field, or the field was left blank. TECHNICAL | FUNCTIONAL |
   // OTHERS. Routing only: it is never written onto the ticket.
@@ -1251,6 +1259,18 @@ model TicketTask {
   // it before the ticket can be resolved; any later status move clears it.
   acknowledgedAt   DateTime?
   acknowledgedById String?
+  // Where the task sits on the Resource planner (client request): placed by
+  // dragging it onto its assignee's free slots when it is raised, moved there
+  // later (a bump by an Admin or a ticket's agent). Read-only on the task
+  // window. Cleared when the task changes hands — the slot was the old
+  // assignee's. Null = not planned (older tasks, technical assistance tasks
+  // until their lead plans them).
+  plannedStart   DateTime?
+  plannedEnd     DateTime?
+  // The inefficiency the planner records: how many minutes past `plannedEnd`
+  // the assignee finished it (resolved, or completed directly). 0 = on time,
+  // null = never finished against a plan.
+  overrunMinutes Int?
   sortOrder      Int       @default(0)
   completedAt    DateTime?
   // Time the task stood in IN_PROGRESS, summed from its status trail. Audit only

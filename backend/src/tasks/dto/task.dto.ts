@@ -1,7 +1,10 @@
 import {
   ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, IsNotEmpty, Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ValidateNested } from 'class-validator';
 import { TASK_STATUSES } from '../task-status';
+import { NewTaskPlanDto } from '../../resource-planner/dto/planner.dto';
 
 export class CreateTaskDto {
   @IsString() @IsNotEmpty() title: string;
@@ -23,6 +26,10 @@ export class CreateTaskDto {
   @IsOptional() @IsString() followsTaskId?: string;
   // SAP S/4HANA only: the task needs Transport Requests (the TR Review screen).
   @IsOptional() @IsBoolean() trRequired?: boolean;
+  // Its block on the Resource planner (client request): Add task opens the
+  // planner and the task is created only once it is dropped on the assignee's
+  // free slots. Needs a whole-hour estimate; checked by `placeTask`.
+  @IsOptional() @ValidateNested() @Type(() => NewTaskPlanDto) plan?: NewTaskPlanDto;
 }
 
 export class UpdateTaskDto {

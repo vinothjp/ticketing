@@ -33,6 +33,7 @@ import { AttendanceModule } from './attendance/attendance.module';
 import { TravelModule } from './travel/travel.module';
 import { LeaveModule } from './leave/leave.module';
 import { UtilizationModule } from './utilization/utilization.module';
+import { ResourcePlannerModule } from './resource-planner/resource-planner.module';
 import { BugReportsModule } from './bug-reports/bug-reports.module';
 import { SspTicketsModule } from './ssp-tickets/ssp-tickets.module';
 import { TransportsModule } from './transports/transports.module';
@@ -83,6 +84,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
     TravelModule,
     LeaveModule,
     UtilizationModule,
+    ResourcePlannerModule,
     BugReportsModule,
     SspTicketsModule,
     TransportsModule,

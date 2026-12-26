@@ -36,6 +36,7 @@ export const MODULES = [
   { value: 'EMPLOYEE_MASTER', label: 'Employee Master', source: 'PICKLIST' },
   { value: 'ASSET_MASTER', label: 'Asset Master', source: 'PICKLIST' },
   { value: 'LEAVE', label: 'Leave & Permission', source: 'PICKLIST' },
+  { value: 'TRAVEL', label: 'Travel & Client Visits', source: 'PICKLIST' },
 ] as const;
 export type OptionModule = (typeof MODULES)[number]['value'];
 
@@ -200,6 +201,11 @@ export const DEFAULT_LISTS: DefaultList[] = [
     description: 'The leave type on a leave request (Leave & Permission), e.g. Casual. Permission requests take none.',
     // Must match DEFAULT_LEAVE_TYPES (leave/leave-meta.ts) — requests made before this list existed store these.
     defaultValues: ['Casual', 'Sick', 'Earned', 'Loss of pay', 'Other'],
+  },
+  {
+    code: 'TRAVEL_VEHICLE', name: 'Travel Vehicle', source: 'PICKLIST', module: 'TRAVEL', listKey: 'travelVehicle',
+    description: 'Travel by on a trip (Travel & Client Visits). Must match DEFAULT_VEHICLES (travel/travel.service.ts), which applies while the list is empty.',
+    defaultValues: ['Car', 'Bike'],
   },
 
   // ---- Asset Master (PicklistOption, Asset Master module) ----

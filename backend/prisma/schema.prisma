@@ -2567,6 +2567,50 @@ model NotificationRule {
  * checked (client request — no office geofence); a customer visit names the
  * customer only and is not linked to Client Visits.
  */
+// Travel & Client Visits (client request): one leg of a staff member's travel —
+// start odometer + photo + GPS, then end odometer + photo + GPS; distance is the
+// odometer difference. GPS is captured, never checked. Several a day; at most
+// one open per person. Separate from Client Visits on purpose (client decision).
+model TravelTrip {
+  id                String    @id @default(uuid())
+  clientId          String
+  userId            String
+  // The day the trip started, in the organization's time zone, "YYYY-MM-DD".
+  travelDate        String
+  // A value of the travelVehicle option list (Car, Bike, …).
+  vehicle           String
+  // Where it is going: CLIENT (then the customer) | OFFICE | HOME.
+  destinationType   String
+  customerCompanyId String?
+  customerName      String?
+
+  startAt           DateTime
+  startOdometer     Float
+  startPhoto        String
+  startLat          Float
+  startLng          Float
+  startAccuracy     Float?
+
+  endAt             DateTime?
+  endOdometer       Float?
+  endPhoto          String?
+  endLat            Float?
+  endLng            Float?
+  endAccuracy       Float?
+  distanceKm        Float?
+
+  // Toll, given when the trip ends: No by default; Yes needs the amount, the receipt is optional.
+  toll              Boolean   @default(false)
+  tollAmount        Float?
+  tollReceipt       String?
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([clientId, travelDate])
+  @@index([userId, endAt])
+}
+
 model Attendance {
   id                  String    @id @default(uuid())
   clientId            String

@@ -70,6 +70,7 @@ const MODULES = [
   { value: 'EMPLOYEE_MASTER', label: 'Employee Master' },
   { value: 'ASSET_MASTER', label: 'Asset Master' },
   { value: 'LEAVE', label: 'Leave & Permission' },
+  { value: 'TRAVEL', label: 'Travel & Client Visits' },
 ];
 
 const emptyList = {

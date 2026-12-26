@@ -29,7 +29,7 @@ import {
   Inbox,
   Wallet,
   Clock3,
-  MapPinCheckInside, CalendarClock,
+  MapPinCheckInside, CalendarClock, Car,
   Bug,
   GitPullRequestArrow,
   Boxes,
@@ -147,6 +147,8 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/timesheet', label: 'Timesheet', icon: Clock3 },
       // Every internal staff member checks in and out here (client request); customers never get it.
       { to: '/attendance', label: 'Attendance / Field Visit', icon: MapPinCheckInside },
+      // Trips with odometer readings and photos (client request) — every staff member; separate from Client Visits.
+      { to: '/travel', label: 'Travel & Client Visits', icon: Car },
       // Leave and permission requests, approved by the reporting manager (client request) — staff only.
       { to: '/leave', label: 'Leave & Permission', icon: CalendarClock },
       // Booked vs available hours per person from tickets and change requests (client request) — staff only.

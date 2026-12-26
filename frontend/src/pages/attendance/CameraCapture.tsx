@@ -5,11 +5,12 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 
 /**
  * A live photo from the device camera (client request: no upload, no gallery).
- * The front camera opens in the dialog; Capture freezes a frame, Retake goes
- * back to the live view, Use photo hands the JPEG over.
+ * The front camera opens in the dialog (`facing="environment"` asks for the
+ * back one — an odometer photo); Capture freezes a frame, Retake goes back to
+ * the live view, Use photo hands the JPEG over.
  */
-export default function CameraCapture({ open, title, onClose, onCaptured }: {
-  open: boolean; title: string; onClose: () => void; onCaptured: (photo: Blob) => void;
+export default function CameraCapture({ open, title, onClose, onCaptured, facing = 'user' }: {
+  open: boolean; title: string; onClose: () => void; onCaptured: (photo: Blob) => void; facing?: 'user' | 'environment';
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -31,7 +32,7 @@ export default function CameraCapture({ open, title, onClose, onCaptured }: {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false,
+        video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false,
       });
       streamRef.current = stream;
       if (videoRef.current) {
@@ -80,7 +81,7 @@ export default function CameraCapture({ open, title, onClose, onCaptured }: {
         <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-black">
           {shot
             ? <img src={shot.url} alt="Your photo" className="size-full object-cover" />
-            : <video ref={videoRef} playsInline muted className="size-full -scale-x-100 object-cover" />}
+            : <video ref={videoRef} playsInline muted className={`size-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`} />}
           {error && (
             <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-white">{error}</div>
           )}

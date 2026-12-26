@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpDown, Plus, Search } from 'lucide-react';
 import api from '@/lib/api';
@@ -22,12 +24,28 @@ type SortKey = 'newest' | 'oldest' | 'severity';
  * A reporter sees their own bugs; the developer and Admins see every one.
  */
 export default function BugListPage() {
+  return <FreshOnNavigate><BugList /></FreshOnNavigate>;
+}
+
+const VIEWS: View[] = ['open', 'OPEN', 'IN_PROGRESS', 'FIXED', 'CLOSED', 'all'];
+
+// The view, search, severity and sort live in the address (useSyncListParams),
+// so coming back from a bug restores them.
+function BugList() {
   const navigate = useNavigate();
+  const [sp] = useSearchParams();
   const { fmtDateTime } = useDateFormat();
-  const [view, setView] = useState<View>('open');
-  const [q, setQ] = useState('');
-  const [severity, setSeverity] = useState('all');
-  const [sort, setSort] = useState<SortKey>('newest');
+  const [view, setView] = useState<View>(() => (VIEWS.includes(sp.get('view') as View) ? sp.get('view') as View : 'open'));
+  const [q, setQ] = useState(() => sp.get('q') ?? '');
+  const [severity, setSeverity] = useState(() => sp.get('severity') || 'all');
+  const [sort, setSort] = useState<SortKey>(() => {
+    const v = sp.get('sort');
+    return v === 'oldest' || v === 'severity' ? v : 'newest';
+  });
+  useSyncListParams(
+    { view, q: q.trim() ? q : '', severity, sort },
+    { view: 'open', severity: 'all', sort: 'newest' },
+  );
 
   const { data: bugs = [], isLoading } = useQuery<BugListItem[]>({
     queryKey: ['bug-reports'],

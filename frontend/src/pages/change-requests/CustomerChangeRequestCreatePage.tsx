@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
+import { listUrl } from '@/lib/listState';
 
 const emptyDraft = {
   productId: '', title: '', description: '', priority: '', requiredByDate: '',
@@ -65,7 +66,7 @@ export default function CustomerChangeRequestCreatePage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <Button variant="ghost" size="sm" onClick={() => navigate('/my-change-requests')} className="mb-3 -ml-2">
+      <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/my-change-requests'))} className="mb-3 -ml-2">
         <ArrowLeft className="size-4" /> Change Request
       </Button>
 
@@ -112,7 +113,7 @@ export default function CustomerChangeRequestCreatePage() {
           {!canSave && (
             <span className="mr-auto text-xs text-muted-foreground">Fill all <Req /> fields to continue</span>
           )}
-          <Button variant="outline" onClick={() => navigate('/my-change-requests')} disabled={create.isPending}>
+          <Button variant="outline" onClick={() => navigate(listUrl('/my-change-requests'))} disabled={create.isPending}>
             Cancel
           </Button>
           <Button disabled={!canSave || create.isPending} onClick={() => create.mutate()}>

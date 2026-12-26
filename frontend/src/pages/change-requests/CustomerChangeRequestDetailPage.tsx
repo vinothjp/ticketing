@@ -18,6 +18,7 @@ import CrDetailsView from './detail/CrDetailsView';
 import CrHistory from './detail/CrHistory';
 import ApprovalHistoryGrid, { type ApprovalKind } from './detail/ApprovalHistoryGrid';
 import UatPanel from './detail/UatPanel';
+import { listUrl } from '@/lib/listState';
 
 // What the server returns to a customer (CUSTOMER_SELECT, cr-activity.ts): the
 // fields of the New Change Request form — the same ones a Change Request ticket
@@ -239,12 +240,12 @@ export default function CustomerChangeRequestDetailPage() {
   };
   const approve = useMutation({
     mutationFn: () => api.post(`/api/my-change-requests/${id}/approve`),
-    onSuccess: () => { invalidate(); toast.success('Change request approved'); navigate('/my-change-requests'); },
+    onSuccess: () => { invalidate(); toast.success('Change request approved'); navigate(listUrl('/my-change-requests')); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error'),
   });
   const reject = useMutation({
     mutationFn: () => api.post(`/api/my-change-requests/${id}/reject`, { reason: reason.trim() }),
-    onSuccess: () => { invalidate(); toast.success('Change request rejected'); navigate('/my-change-requests'); },
+    onSuccess: () => { invalidate(); toast.success('Change request rejected'); navigate(listUrl('/my-change-requests')); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error'),
   });
 
@@ -259,7 +260,7 @@ export default function CustomerChangeRequestDetailPage() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* The way back sits beside the CR number (client request) — no row of its own. */}
-          <Button variant="ghost" size="icon" className="-ml-2 size-8" title="Back to Change Requests" aria-label="Back to Change Requests" onClick={() => navigate('/my-change-requests')}>
+          <Button variant="ghost" size="icon" className="-ml-2 size-8" title="Back to Change Requests" aria-label="Back to Change Requests" onClick={() => navigate(listUrl('/my-change-requests'))}>
             <ArrowLeft className="size-4" />
           </Button>
           <span className="text-sm text-muted-foreground">{cr.crNumber}</span>

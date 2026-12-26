@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTabTitle } from '@/components/workTabsContext';
 import { sspStatusPill, useSspDate, type SspTicket } from './sspTicketMeta';
+import { listUrl } from '@/lib/listState';
 
 /**
  * One ticket closed in the previous system (SSP), laid out as a ticket's own
@@ -178,7 +179,7 @@ export default function SspTicketDetailPage() {
 function BackLink() {
   return (
     <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-      <Link to="/ssp-closed-tickets"><ArrowLeft className="size-4" /> SSP closed tickets</Link>
+      <Link to={listUrl('/ssp-closed-tickets')}><ArrowLeft className="size-4" /> SSP closed tickets</Link>
     </Button>
   );
 }

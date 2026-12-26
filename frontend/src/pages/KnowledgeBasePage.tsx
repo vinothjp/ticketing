@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { Plus, Search } from 'lucide-react';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -41,11 +43,19 @@ export interface KbArticle {
 }
 
 export default function KnowledgeBasePage() {
+  return <FreshOnNavigate><KnowledgeBase /></FreshOnNavigate>;
+}
+
+// Search and category live in the address (useSyncListParams), so coming back
+// from an article restores them.
+function KnowledgeBase() {
+  const [sp] = useSearchParams();
   const { fmtDate } = useDateFormat();
   const { user } = useAuth();
   const isStaff = !!user?.roles.some((r) => r === 'Admin' || r === 'Viewer' || r === 'Manager');
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('all');
+  const [search, setSearch] = useState(() => sp.get('q') ?? '');
+  const [category, setCategory] = useState(() => sp.get('category') || 'all');
+  useSyncListParams({ q: search.trim() ? search : '', category }, { category: 'all' });
 
   const { data: articles = [], isLoading } = useQuery<KbArticle[]>({
     queryKey: ['kb-articles'],

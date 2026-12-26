@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useOnChange, useSyncListParams } from '@/lib/listState';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Plus, Search, ChevronLeft, ChevronRight, Download,
@@ -58,22 +60,33 @@ function StatCard({ label, value, active, onClick, tone }: { label: string; valu
   );
 }
 
+// Search, filters, tile and page live in the address (useSyncListParams), so
+// coming back from a CR restores them.
 export default function ChangeRequestListPage() {
+  return <FreshOnNavigate><ChangeRequestList /></FreshOnNavigate>;
+}
+
+const BUCKETS: CrBucket[] = ['OPEN', 'AWAITING', 'COMPLETED', 'REJECTED'];
+
+function ChangeRequestList() {
   const navigate = useNavigate();
   const { user } = useAuth();
   // Commercial is the Admins' only — anyone else reads Planning (client request).
   const hideCab = hidesCab(user?.roles);
-  const [search, setSearch] = useState('');
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get('q') ?? '');
   // Filters on the stage as this viewer sees it, so a non-Admin's "Planning"
   // also finds CRs sitting at Commercial (hidden from them).
   // A dashboard tile opens the list on its stage and month (?stage=&month=).
-  const [params] = useSearchParams();
   const [stageFilter, setStageFilter] = useState(() => params.get('stage') || 'all');
   // The month the CR was created in ('all' = every month).
   const [monthFilter, setMonthFilter] = useState(() => (/^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : 'all'));
   // The summary tile picked, if any — applied on top of the Stage dropdown.
-  const [bucket, setBucket] = useState<CrBucket | 'all'>('all');
-  const [page, setPage] = useState(1);
+  const [bucket, setBucket] = useState<CrBucket | 'all'>(() => {
+    const v = params.get('tile') as CrBucket;
+    return BUCKETS.includes(v) ? v : 'all';
+  });
+  const [page, setPage] = useState(() => Math.max(1, Number(params.get('page')) || 1));
 
   const { data: crs = [], isLoading } = useQuery<ChangeRequestSummary[]>({
     queryKey: ['change-requests', 'all'],
@@ -81,7 +94,7 @@ export default function ChangeRequestListPage() {
   });
   const stageOpts = stagesFor(null, hideCab);
 
-  useEffect(() => { setPage(1); }, [search, stageFilter, monthFilter, bucket]);
+  useOnChange(JSON.stringify([search, stageFilter, monthFilter, bucket]), () => setPage(1));
 
   // Months that have CRs, newest first, plus the current one.
   const monthOptions = Array.from(new Set([monthKey(new Date()), ...crs.map((c) => monthKey(new Date(c.createdAt)))]))
@@ -119,6 +132,10 @@ export default function ChangeRequestListPage() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useSyncListParams(
+    { q: search.trim() ? search : '', stage: stageFilter, month: monthFilter, tile: bucket, page: isLoading ? page : currentPage },
+    { stage: 'all', month: 'all', tile: 'all', page: 1 },
+  );
 
   const isAdmin = !!user?.roles.includes('Admin');
   const qc = useQueryClient();

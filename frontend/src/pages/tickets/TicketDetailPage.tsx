@@ -3,6 +3,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass } from 'lucide-react';
 import { toast } from 'sonner';
+import { listUrl } from '@/lib/listState';
 import api from '../../lib/api';
 import { ticketSourceLabel } from '@/lib/ticketSource';
 import { useAuth } from '../../context/AuthContext';
@@ -693,7 +694,7 @@ export default function TicketDetailPage() {
   return (
     <div>
       <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/tickets"><ArrowLeft className="size-4" /> All tickets</Link>
+        <Link to={listUrl('/tickets')}><ArrowLeft className="size-4" /> All tickets</Link>
       </Button>
 
       {/* Ticket identity, the contract pool and Reply stay put while the body

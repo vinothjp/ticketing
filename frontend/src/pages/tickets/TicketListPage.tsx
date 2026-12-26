@@ -8,6 +8,8 @@ import { taskStatusLabel } from './detail/taskMeta';
 import { ticketSourceLabel, useProviderName } from '@/lib/ticketSource';
 import { downloadFilePost, blobErrorMessage } from '../../lib/download';
 import { useAuth } from '../../context/AuthContext';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -61,7 +63,13 @@ function ageBucket(createdAt: string, now: number): string {
   return AGE_BUCKETS.find((b) => days <= b.max)!.key;
 }
 
+// The list's filters live in the address (useSyncListParams), so Back from a
+// ticket restores them; the menu item or a dashboard tile starts afresh.
 export default function TicketListPage() {
+  return <FreshOnNavigate><TicketList /></FreshOnNavigate>;
+}
+
+function TicketList() {
   const clientInactive = useClientInactive();
   const providerName = useProviderName();
   const { fmtDateTime } = useDateFormat();
@@ -69,7 +77,7 @@ export default function TicketListPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const isAdmin = !!user?.roles.includes('Admin');
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   // Admins can reassign technicians inline from the list; each row's menu loads
   // that ticket's own agents when opened (AssignedTo).
@@ -98,9 +106,10 @@ export default function TicketListPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['tickets'] }),
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error updating ticket'),
   });
-  // Templates live in the URL (?type=A&type=B) so a link can open on them.
-  const typeFilter = searchParams.getAll('type').filter(Boolean);
-  const setTypeFilter = (names: string[]) => setSearchParams(names.length ? { type: names } : {});
+  // Every filter below starts from the address — a dashboard tile's link, or the
+  // list as it was left when Back returns to it — and is written back to it by
+  // useSyncListParams further down.
+  const [typeFilter, setTypeFilter] = useState<string[]>(() => searchParams.getAll('type').filter(Boolean));
 
   // Initial view/status/priority/category/created range can be deep-linked from the
   // dashboards (?view=, ?status=, ?priority=, ?category=, ?from=&to=), so a tile
@@ -108,7 +117,7 @@ export default function TicketListPage() {
   // OPEN_STATUSES / SETTLED_STATUSES, since a tile counts every open status at once.
   const initialView = (searchParams.get('view') ?? 'all') as ViewKey;
   const [view, setView] = useState<ViewKey>(
-    (['all', 'mine', 'today', 'overdue', 'unassigned', 'tasks', 'pending'] as string[]).includes(initialView) ? initialView : 'all',
+    (['all', 'mine', 'today', 'overdue', 'unassigned', 'tasks', 'pending', 'team'] as string[]).includes(initialView) ? initialView : 'all',
   );
   // Status, priority and template are multi-select (client request): empty = all.
   const [priorityFilter, setPriorityFilter] = useState<string[]>(
@@ -124,23 +133,30 @@ export default function TicketListPage() {
   );
   // Any pick on the filter replaces a dashboard's open/settled group.
   const setStatusFilter = (v: string[]) => { setStatusGroup(''); setStatusFilterRaw(v); };
-  const [companyFilter, setCompanyFilter] = useState<string>('all');
+  const [companyFilter, setCompanyFilter] = useState<string>(searchParams.get('company') ?? 'all');
   // Region: the client's free-text region, offered exactly as typed (no option list).
-  const [regionFilter, setRegionFilter] = useState<string[]>([]);
+  const [regionFilter, setRegionFilter] = useState<string[]>(() => searchParams.getAll('region').filter(Boolean));
   // Aging report (client request): how long since the ticket was raised.
-  const [ageFilter, setAgeFilter] = useState<string[]>([]); // several buckets at once; empty = all
+  // several buckets at once; empty = all
+  const [ageFilter, setAgeFilter] = useState<string[]>(() => searchParams.getAll('age').filter((a) => AGE_BUCKETS.some((b) => b.key === a)));
   // Queue default: incoming order — newest first, so the latest arrivals lead.
-  const [sort, setSort] = useState<SortKey>('newest');
-  // Local state like the other filters, not a URL param: the template dropdown
-  // below owns the query string and rewrites it wholesale, so a ?month= would be
-  // wiped the moment a template is picked.
-  //
+  const [sort, setSort] = useState<SortKey>(() => {
+    const v = searchParams.get('sort') ?? '';
+    return (['newest', 'oldest', 'priority', 'due'] as string[]).includes(v) ? v as SortKey : 'newest';
+  });
   // The month and the date range are one filter, not two: the range is what
   // applies, and picking a month just fills it in. Typing a date by hand turns
   // the dropdown to 'custom', so the two can never disagree about what is shown.
-  const linkedFrom = /^\d{4}-\d{2}-\d{2}$/.test(searchParams.get('from') ?? '') ? searchParams.get('from')! : '';
-  const linkedTo = /^\d{4}-\d{2}-\d{2}$/.test(searchParams.get('to') ?? '') ? searchParams.get('to')! : '';
-  const [month, setMonth] = useState(linkedFrom || linkedTo ? 'custom' : 'all');
+  // Read once, as the screen opened: the address follows the range from then on.
+  const [{ linkedFrom, linkedTo }] = useState(() => {
+    const day = (v: string | null) => (/^\d{4}-\d{2}-\d{2}$/.test(v ?? '') ? v! : '');
+    return { linkedFrom: day(searchParams.get('from')), linkedTo: day(searchParams.get('to')) };
+  });
+  const [month, setMonth] = useState(() => {
+    const m = searchParams.get('month') ?? '';
+    if (/^\d{4}-\d{2}$/.test(m)) return m;
+    return linkedFrom || linkedTo ? 'custom' : 'all';
+  });
   const [dateFrom, setDateFrom] = useState(linkedFrom);
   const [dateTo, setDateTo] = useState(linkedTo);
   const badRange = !!dateFrom && !!dateTo && dateFrom > dateTo;
@@ -195,7 +211,27 @@ export default function TicketListPage() {
     const v = searchParams.get('taskStatus') ?? '';
     return v === 'RESOLVED' || v === 'DONE' ? v : '';
   });
-  const taskAssignee = isAdmin ? searchParams.get('assignee') ?? '' : '';
+  const [taskAssignee] = useState(() => (isAdmin ? searchParams.get('assignee') ?? '' : ''));
+
+  useSyncListParams(
+    {
+      view,
+      taskStatus,
+      assignee: taskStatus ? taskAssignee : '',
+      from: dateFrom,
+      to: dateTo,
+      month: /^\d{4}-\d{2}$/.test(month) ? month : '',
+      status: statusGroup ? [statusGroup] : statusFilter,
+      priority: priorityFilter,
+      category: categoryFilter,
+      type: typeFilter,
+      company: companyFilter,
+      region: regionFilter,
+      age: ageFilter,
+      sort,
+    },
+    { view: 'all', category: 'all', company: 'all', sort: 'newest' },
+  );
   const { data: statusTasks = [] } = useQuery<MyTask[]>({
     queryKey: ['my-tasks', taskAssignee || 'me', taskStatus],
     queryFn: async () => (await api.get('/api/my-tasks', {

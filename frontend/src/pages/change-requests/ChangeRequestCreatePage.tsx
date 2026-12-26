@@ -11,6 +11,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { CR_LIST_ROWS } from './OptionSelect';
 import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
+import { listUrl } from '@/lib/listState';
 
 const emptyDraft = {
   changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '', productId: '',
@@ -66,7 +67,7 @@ export default function ChangeRequestCreatePage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <Button variant="ghost" size="sm" onClick={() => navigate('/change-requests')} className="mb-3 -ml-2">
+      <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/change-requests'))} className="mb-3 -ml-2">
         <ArrowLeft className="size-4" /> Change Request
       </Button>
 
@@ -124,7 +125,7 @@ export default function ChangeRequestCreatePage() {
           {!canSave && (
             <span className="mr-auto text-xs text-muted-foreground">Fill all <Req /> fields to continue</span>
           )}
-          <Button variant="outline" onClick={() => navigate('/change-requests')} disabled={createMutation.isPending}>
+          <Button variant="outline" onClick={() => navigate(listUrl('/change-requests'))} disabled={createMutation.isPending}>
             Cancel
           </Button>
           <Button

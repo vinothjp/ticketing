@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { staffLabel, staffMatches } from '@/lib/staffLabel';
+import { listUrl } from '@/lib/listState';
 
 type Track = 'TECHNICAL' | 'FUNCTIONAL' | 'OTHERS';
 const COLS: { key: Track; label: string }[] = [
@@ -151,7 +152,7 @@ export default function ProductEditorPage() {
       }
       qc.invalidateQueries({ queryKey: ['products'] });
       toast.success('Product created');
-      navigate('/admin/products');
+      navigate(listUrl('/admin/products'));
     } catch (e: any) { toast.error(e.response?.data?.message || 'Error'); setSaving(false); }
   };
 
@@ -180,7 +181,7 @@ export default function ProductEditorPage() {
   return (
     <div>
       <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 -mt-8 mb-5 flex items-center justify-between border-b bg-background/95 px-8 py-3 backdrop-blur">
-        <Button variant="ghost" size="sm" onClick={() => navigate('/admin/products')} className="-ml-2"><ArrowLeft className="size-4" /> All products</Button>
+        <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/admin/products'))} className="-ml-2"><ArrowLeft className="size-4" /> All products</Button>
         {isAdmin && <Button disabled={!canSave || saving} onClick={isNew ? createProduct : saveDetails}>{isNew ? (saving ? 'Creating…' : 'Create') : 'Save'}</Button>}
       </div>
 

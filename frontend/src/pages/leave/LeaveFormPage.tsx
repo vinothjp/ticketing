@@ -15,6 +15,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useOptionValues } from '@/lib/optionLists';
 import { DAY_PARTS, LEAVE_TYPES, hoursText, minutesText, monthName, type LeaveDetail, type PermissionBalance } from './leaveMeta';
 import { BalancePanel } from './BalancePanel';
+import { listUrl } from '@/lib/listState';
 
 interface Person { id: string; name: string; employeeId?: string | null; isActive: boolean }
 
@@ -110,14 +111,14 @@ export default function LeaveFormPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1">
           <Button asChild variant="ghost" size="icon" className="-ml-2 shrink-0" title="Back to Leave & Permission">
-            <Link to="/leave"><ChevronLeft className="size-5" /></Link>
+            <Link to={listUrl('/leave')}><ChevronLeft className="size-5" /></Link>
           </Button>
           <h1 className="flex items-center gap-2 truncate text-2xl font-bold tracking-tight">
             <CalendarClock className="size-6 shrink-0 text-muted-foreground" /> New {kind === 'LEAVE' ? 'leave' : 'permission'} request
           </h1>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => navigate('/leave')}>Cancel</Button>
+          <Button variant="outline" onClick={() => navigate(listUrl('/leave'))}>Cancel</Button>
           <Button disabled={!!problem || save.isPending || over} title={problem ?? undefined} onClick={() => save.mutate()}>
             {isAdmin && recordApproved ? 'Record' : 'Submit request'}
           </Button>

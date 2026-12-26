@@ -1,5 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlignLeft, ChevronLeft, ChevronRight, Hash, Milestone, Plus, Search, type LucideIcon } from 'lucide-react';
@@ -57,13 +59,25 @@ function StatCard({ label, value, active, onClick, tone }: { label: string; valu
   );
 }
 
+// Search, filters and page live in the address (useSyncListParams), so coming
+// back from a CR restores them.
 export default function CustomerChangeRequestsPage() {
+  return <FreshOnNavigate><CustomerChangeRequests /></FreshOnNavigate>;
+}
+
+const STATE_FILTERS = ['all', 'NONE', 'PENDING', 'APPROVED', 'REJECTED'] as const;
+
+function CustomerChangeRequests() {
+  const [params] = useSearchParams();
   const clientInactive = useClientInactive();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [rejectFor, setRejectFor] = useState<CR | null>(null);
   const [reason, setReason] = useState('');
-  const [filter, setFilter] = useState<'all' | 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED'>('all');
+  const [filter, setFilter] = useState<(typeof STATE_FILTERS)[number]>(() => {
+    const v = params.get('tile') as (typeof STATE_FILTERS)[number];
+    return STATE_FILTERS.includes(v) ? v : 'all';
+  });
 
   const { data: crs = [], isLoading } = useQuery<CR[]>({
     queryKey: ['my-change-requests'],
@@ -85,11 +99,10 @@ export default function CustomerChangeRequestsPage() {
   }, [crs]); // eslint-disable-line react-hooks/exhaustive-deps
   // The provider's list layout (client request), less Client and Functional agent.
   // A dashboard tile opens this list on one stage and month (?stage=&month=).
-  const [params] = useSearchParams();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => params.get('q') ?? '');
   const [stageFilter, setStageFilter] = useState(() => params.get('stage') || 'all');
   const [monthFilter, setMonthFilter] = useState(() => (/^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : 'all'));
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => Math.max(1, Number(params.get('page')) || 1));
   // Any filter change starts again from the first page.
   const reset = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(1); };
   const stageOpts = stagesFor(null);
@@ -102,6 +115,10 @@ export default function CustomerChangeRequestsPage() {
   const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paged = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useSyncListParams(
+    { q: search.trim() ? search : '', tile: filter, stage: stageFilter, month: monthFilter, page: isLoading ? page : currentPage },
+    { tile: 'all', stage: 'all', month: 'all', page: 1 },
+  );
   // An older CR (sent for approval before the commercial flow) is decided from the list.
   const decides = (cr: CR) => cr.approvalStatus === 'PENDING' && !cr.billing;
   const showActions = paged.some(decides);

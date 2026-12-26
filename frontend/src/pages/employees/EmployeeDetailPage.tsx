@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { listUrl } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, UserRound, PackageX, Upload } from 'lucide-react';
@@ -133,7 +134,7 @@ export default function EmployeeDetailPage() {
 
   return (
     <div className="w-full">
-      <Button variant="ghost" size="sm" className="mb-2 -ml-2" onClick={() => navigate('/admin/employees')}>
+      <Button variant="ghost" size="sm" className="mb-2 -ml-2" onClick={() => navigate(listUrl('/admin/employees'))}>
         <ArrowLeft className="size-4" /> All employees
       </Button>
 

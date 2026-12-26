@@ -14,6 +14,7 @@ import AssetAllocationGrid from '@/components/AssetAllocationGrid';
 import AssetActivityTimeline from '@/components/AssetActivityTimeline';
 import { ASSET_CONDITIONS, dateInputValue } from '../employees/employeeMeta';
 import type { Asset } from './assetMeta';
+import { listUrl } from '@/lib/listState';
 
 /**
  * The form's own fields. Free text apart from the three dates and the two
@@ -144,7 +145,7 @@ export default function AssetFormPage() {
 
   return (
     <div className="w-full">
-      <Button variant="ghost" size="sm" className="mb-2 -ml-2" onClick={() => navigate('/admin/assets')}>
+      <Button variant="ghost" size="sm" className="mb-2 -ml-2" onClick={() => navigate(listUrl('/admin/assets'))}>
         <ArrowLeft className="size-4" /> All assets
       </Button>
 
@@ -196,7 +197,7 @@ export default function AssetFormPage() {
         </div>
 
         <div className="flex justify-end gap-2 border-t pt-3">
-          <Button type="button" variant="outline" onClick={() => navigate('/admin/assets')}>Cancel</Button>
+          <Button type="button" variant="outline" onClick={() => navigate(listUrl('/admin/assets'))}>Cancel</Button>
           <Button type="submit" disabled={mutation.isPending}>
             {mutation.isPending ? 'Saving…' : 'Save asset'}
           </Button>

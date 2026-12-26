@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Plus, Pencil, Download,
@@ -43,10 +45,16 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
   );
 }
 
+// The filters live in the address (useSyncListParams), so coming back from a
+// visit restores them.
 export function ClientVisitsPage() {
+  return <FreshOnNavigate><ClientVisits /></FreshOnNavigate>;
+}
+
+function ClientVisits() {
   const { fmtDate } = useDateFormat();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   // Admins plan visits for everyone; a consultant only ever sees their own and
   // reports back on them, so the whole toolbar collapses to a status filter.
@@ -54,16 +62,25 @@ export function ClientVisitsPage() {
 
   // Arriving from a client / product / ticket screen: those screens link here
   // with their own id, which stays applied until it's cleared.
-  const openVisitId = searchParams.get('visit');   // deep link from the bell
-  const contextProductId = searchParams.get('productId');
-  const contextTicketId = searchParams.get('ticketId');
+  const [openVisitId, setOpenVisitId] = useState(() => searchParams.get('visit'));   // deep link from the bell
+  const [contextProductId, setContextProductId] = useState(() => searchParams.get('productId') ?? '');
+  const [contextTicketId, setContextTicketId] = useState(() => searchParams.get('ticketId') ?? '');
   const hasContext = !!(contextProductId || contextTicketId);
 
   const [filterCompany, setFilterCompany] = useState<string>(searchParams.get('customerCompanyId') ?? 'all');
-  const [filterConsultant, setFilterConsultant] = useState<string>('all');
-  const [filterStatus, setFilterStatus] = useState<string>('all');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [filterConsultant, setFilterConsultant] = useState<string>(searchParams.get('consultantId') ?? 'all');
+  const [filterStatus, setFilterStatus] = useState<string>(searchParams.get('status') ?? 'all');
+  const day = (v: string | null) => (/^\d{4}-\d{2}-\d{2}$/.test(v ?? '') ? v! : '');
+  const [dateFrom, setDateFrom] = useState(() => day(searchParams.get('from')));
+  const [dateTo, setDateTo] = useState(() => day(searchParams.get('to')));
+  // The bell's ?visit= is dropped from the address here: it is read once above.
+  useSyncListParams(
+    {
+      customerCompanyId: filterCompany, consultantId: filterConsultant, status: filterStatus,
+      from: dateFrom, to: dateTo, productId: contextProductId, ticketId: contextTicketId,
+    },
+    { customerCompanyId: 'all', consultantId: 'all', status: 'all' },
+  );
 
   // Both only feed the admin-only filters, and `/api/customer-companies` is
   // Admin-guarded — a consultant must not fire them at all.
@@ -108,11 +125,7 @@ export function ClientVisitsPage() {
   useEffect(() => {
     if (!openVisitId || !visits.length) return;
     if (visits.some((v) => v.id === openVisitId)) setReportVisitId(openVisitId);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('visit');
-      return next;
-    }, { replace: true });
+    setOpenVisitId(null);
   }, [openVisitId, visits]);
   const reportVisit = visits.find((v) => v.id === reportVisitId) ?? null;
 
@@ -214,7 +227,7 @@ export function ClientVisitsPage() {
         </div>
 
         {hasContext && (
-          <Button variant="ghost" size="sm" onClick={() => setSearchParams({})}>
+          <Button variant="ghost" size="sm" onClick={() => { setContextProductId(''); setContextTicketId(''); }}>
             Clear {contextProductId ? 'product' : 'ticket'} filter
           </Button>
         )}

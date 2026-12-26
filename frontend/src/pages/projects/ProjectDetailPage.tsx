@@ -28,6 +28,7 @@ import DocumentsTab from './detail/DocumentsTab';
 import FinancialsTab from './detail/FinancialsTab';
 import CalendarTab from './detail/CalendarTab';
 import { staffLabel } from '@/lib/staffLabel';
+import { listUrl } from '@/lib/listState';
 
 const NONE = '__none__';
 const fmtDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString() : '—');
@@ -70,7 +71,7 @@ export default function ProjectDetailPage() {
   return (
     <div>
       <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/projects"><ArrowLeft className="size-4" /> All projects</Link>
+        <Link to={listUrl('/projects')}><ArrowLeft className="size-4" /> All projects</Link>
       </Button>
 
       <div className="mb-6 flex flex-wrap items-center gap-3">

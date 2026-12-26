@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { BUG_SEVERITIES, BUG_SEVERITY_LABEL, type BugAccess } from './bugMeta';
+import { listUrl } from '@/lib/listState';
 
 const MAX_FILES = 5;
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -72,7 +73,7 @@ export default function BugCreatePage() {
   return (
     <div>
       <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/bug-reports"><ArrowLeft className="size-4" /> All bug reports</Link>
+        <Link to={listUrl('/bug-reports')}><ArrowLeft className="size-4" /> All bug reports</Link>
       </Button>
       <h1 className="mb-1 text-2xl font-bold text-foreground">Report a bug</h1>
       <p className="mb-5 flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -132,7 +133,7 @@ export default function BugCreatePage() {
             <p className="text-xs text-muted-foreground">Images only, up to {MAX_FILES}, 10 MB each.</p>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" asChild><Link to="/bug-reports">Cancel</Link></Button>
+            <Button variant="outline" asChild><Link to={listUrl('/bug-reports')}>Cancel</Link></Button>
             <Button onClick={submit} disabled={create.isPending}>{create.isPending ? 'Reporting…' : 'Report bug'}</Button>
           </div>
         </CardContent>

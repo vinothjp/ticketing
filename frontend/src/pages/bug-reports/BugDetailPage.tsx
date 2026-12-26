@@ -20,6 +20,7 @@ import {
   BUG_SEVERITY_LABEL, BUG_SEVERITY_META, BUG_STATUS_LABEL, BUG_STATUS_PILL, DEVELOPER_STATUSES, isImage,
   type BugDetail, type BugFile,
 } from './bugMeta';
+import { listUrl } from '@/lib/listState';
 
 const HISTORY_ICON: Record<string, typeof CircleDot> = {
   REPORTED: BugIcon, STATUS_CHANGED: CircleDot, FIXED: Wrench, CLOSED: CheckCircle2, REOPENED: RotateCcw, COMMENT_ADDED: MessageSquare,
@@ -95,7 +96,7 @@ export default function BugDetailPage() {
   return (
     <div>
       <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/bug-reports"><ArrowLeft className="size-4" /> All bug reports</Link>
+        <Link to={listUrl('/bug-reports')}><ArrowLeft className="size-4" /> All bug reports</Link>
       </Button>
 
       {/* One row: identity on the left, Save on the right. */}

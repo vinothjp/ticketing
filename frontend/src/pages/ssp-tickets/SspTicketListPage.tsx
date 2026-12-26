@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useOnChange, useSyncListParams } from '@/lib/listState';
 import { ArrowRight, ArrowUpDown, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Download, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
@@ -36,6 +38,14 @@ const PAGE_SIZES = [25, 50, 100];
  * Tickets closed in this app are never here — they stay on Tickets.
  */
 export default function SspTicketListPage() {
+  return <FreshOnNavigate><SspTicketList /></FreshOnNavigate>;
+}
+
+// The view, filters, sort and page live in the address (useSyncListParams), so
+// coming back from a ticket restores them.
+function SspTicketList() {
+  const [sp] = useSearchParams();
+  const pick = (k: string, fallback: string) => sp.get(k) || fallback;
   const { user } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -43,14 +53,14 @@ export default function SspTicketListPage() {
   const isCustomer = (!!user?.roles.includes('Customer') || !!user?.roles.includes('CustomerAdmin')) && !isAdmin;
   const { fmtDay } = useSspDate();
 
-  const [view, setView] = useState<ViewKey>('all');
-  const [customer, setCustomer] = useState('all');
-  const [product, setProduct] = useState('all');
-  const [employee, setEmployee] = useState('all');
-  const [status, setStatus] = useState('all');
-  const [sort, setSort] = useState<SortKey>('newest');
-  const [search, setSearch] = useState('');
-  const [q, setQ] = useState('');
+  const [view, setView] = useState<ViewKey>(() => (pick('view', 'all') === 'mine' ? 'mine' : 'all'));
+  const [customer, setCustomer] = useState(() => pick('customer', 'all'));
+  const [product, setProduct] = useState(() => pick('product', 'all'));
+  const [employee, setEmployee] = useState(() => pick('employee', 'all'));
+  const [status, setStatus] = useState(() => pick('status', 'all'));
+  const [sort, setSort] = useState<SortKey>(() => (pick('sort', 'newest') === 'oldest' ? 'oldest' : 'newest'));
+  const [search, setSearch] = useState(() => pick('q', ''));
+  const [q, setQ] = useState(() => pick('q', '').trim());
   useEffect(() => {
     const t = setTimeout(() => setQ(search.trim()), 300);
     return () => clearTimeout(t);
@@ -58,9 +68,14 @@ export default function SspTicketListPage() {
 
   // The month and the date range are one filter, as on the Tickets screen: the
   // range applies, picking a month fills it, typing a date makes it "custom".
-  const [month, setMonth] = useState('all');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const day = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+  const [dateFrom, setDateFrom] = useState(() => day(pick('from', '')));
+  const [dateTo, setDateTo] = useState(() => day(pick('to', '')));
+  const [month, setMonth] = useState(() => {
+    const m = pick('month', '');
+    if (/^\d{4}-\d{2}$/.test(m)) return m;
+    return dateFrom || dateTo ? 'custom' : 'all';
+  });
   const badRange = !!dateFrom && !!dateTo && dateFrom > dateTo;
   const pickMonth = (v: string) => {
     if (!v || v === 'custom' || v === month) return;
@@ -75,8 +90,11 @@ export default function SspTicketListPage() {
     setMonth(from || to ? 'custom' : 'all');
   };
 
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [page, setPage] = useState(() => Math.max(1, Number(pick('page', '1')) || 1));
+  const [pageSize, setPageSize] = useState(() => {
+    const n = Number(pick('size', '50'));
+    return PAGE_SIZES.includes(n) ? n : 50;
+  });
 
   const params = useMemo(() => {
     const p: Record<string, string> = { view, sort };
@@ -91,7 +109,15 @@ export default function SspTicketListPage() {
   }, [view, sort, q, dateFrom, dateTo, badRange, customer, product, employee, status]);
   // Any filter change starts again at page one.
   const paramsKey = JSON.stringify(params);
-  useEffect(() => setPage(1), [paramsKey, pageSize]);
+  useOnChange(JSON.stringify([paramsKey, pageSize]), () => setPage(1));
+  useSyncListParams(
+    {
+      view, sort, q: search.trim() ? search : '', from: dateFrom, to: dateTo,
+      month: /^\d{4}-\d{2}$/.test(month) ? month : '',
+      customer, product, employee, status, page, size: pageSize,
+    },
+    { view: 'all', sort: 'newest', customer: 'all', product: 'all', employee: 'all', status: 'all', page: 1, size: 50 },
+  );
 
   const { data: facets } = useQuery<Facets>({
     queryKey: ['ssp-tickets', 'facets'],

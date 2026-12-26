@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import type { KbArticle } from '../KnowledgeBasePage';
 import { useDateFormat } from '@/lib/dateFormat';
+import { listUrl } from '@/lib/listState';
 
 function Block({ title, text }: { title: string; text?: string | null }) {
   if (!text) return null;
@@ -42,7 +43,7 @@ export default function KbArticlePage() {
 
   const deleteMutation = useMutation({
     mutationFn: () => api.delete(`/api/kb-articles/${id}`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['kb-articles'] }); toast.success('Article deleted'); navigate('/knowledge-base'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['kb-articles'] }); toast.success('Article deleted'); navigate(listUrl('/knowledge-base')); },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error deleting article'),
   });
 

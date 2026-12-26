@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useOnChange, useSyncListParams } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, ArrowUp, ArrowDown, ArrowUpDown, ChevronLeft, ChevronRight, BarChart3,
   Hash, FolderKanban, CircleDot, Flag, AtSign, ToggleRight } from 'lucide-react';
@@ -72,34 +74,46 @@ function SortableHead({
   );
 }
 
+// Search, filters, sort and page live in the address (useSyncListParams), so
+// coming back from a project restores them.
 export default function ProjectListPage() {
+  return <FreshOnNavigate><ProjectList /></FreshOnNavigate>;
+}
+
+function ProjectList() {
+  const [searchParams] = useSearchParams();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { confirm, ConfirmDialog } = useConfirm();
   const isAdmin = !!user?.roles.includes('Admin');
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [activeFilter, setActiveFilter] = useState<ActiveFilter>('all');
-  // Health arrives from the dashboard's tiles (?health=at-risk) and stays in the address,
-  // so a refresh or a shared link keeps it; picking "All health" clears it.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const healthFilter: ProjectHealth | 'all' = (HEALTH_PARAM[searchParams.get('health') ?? ''] as ProjectHealth | undefined) ?? 'all';
-  const setHealthFilter = (v: string) => {
-    const next = new URLSearchParams(searchParams);
-    const param = Object.entries(HEALTH_PARAM).find(([, h]) => h === v)?.[0];
-    if (param) next.set('health', param); else next.delete('health');
-    setSearchParams(next, { replace: true });
-  };
-  const [sortField, setSortField] = useState<SortField>('name');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => {
+    const v = searchParams.get('status') ?? '';
+    return (PROJECT_STATUSES as readonly string[]).includes(v) ? v as StatusFilter : 'all';
+  });
+  const [activeFilter, setActiveFilter] = useState<ActiveFilter>(() => {
+    const v = searchParams.get('active');
+    return v === 'active' || v === 'inactive' ? v : 'all';
+  });
+  // Health arrives from the dashboard's tiles (?health=at-risk); picking "All health" clears it.
+  const [healthFilter, setHealthRaw] = useState<ProjectHealth | 'all'>(
+    () => (HEALTH_PARAM[searchParams.get('health') ?? ''] as ProjectHealth | undefined) ?? 'all',
+  );
+  const setHealthFilter = (v: string) => setHealthRaw(v === 'all' ? 'all' : v as ProjectHealth);
+  const healthParam = Object.entries(HEALTH_PARAM).find(([, h]) => h === healthFilter)?.[0] ?? '';
+  const [sortField, setSortField] = useState<SortField>(() => {
+    const v = searchParams.get('sort');
+    return v === 'status' || v === 'progress' ? v : 'name';
+  });
+  const [sortDir, setSortDir] = useState<SortDir>(() => (searchParams.get('dir') === 'desc' ? 'desc' : 'asc'));
+  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1));
 
   const { data: projects = [], isLoading } = useQuery<ProjectSummary[]>({
     queryKey: ['projects', 'all'],
     queryFn: async () => (await api.get('/api/projects')).data,
   });
-  useEffect(() => { setPage(1); }, [search, statusFilter, activeFilter, healthFilter]);
+  useOnChange(JSON.stringify([search, statusFilter, activeFilter, healthFilter]), () => setPage(1));
 
   // Projects are never deleted (like tickets) — an Admin deactivates one instead.
   const toggleActive = useMutation({
@@ -143,6 +157,13 @@ export default function ProjectListPage() {
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paged = sorted.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useSyncListParams(
+    {
+      q: search.trim() ? search : '', status: statusFilter, active: activeFilter, health: healthParam,
+      sort: sortField, dir: sortDir, page: isLoading ? page : currentPage,
+    },
+    { status: 'all', active: 'all', sort: 'name', dir: 'asc', page: 1 },
+  );
 
   return (
     <div>

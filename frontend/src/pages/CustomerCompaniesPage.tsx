@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { listUrl, useOnChange, useSyncListParams } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, Pencil, Trash2, Building2, Boxes, Search, Upload, ShieldCheck, Unlink,
   FileText, MessageSquare, CircleDot, ChevronLeft, ChevronRight,
@@ -236,7 +238,15 @@ function Field({ label, required, hint, children, className = '' }: {
  * `editPage` the Edit Client page (/admin/customer-companies/:companyId/edit);
  * neither renders the list. Both share one form, so they can never drift apart.
  */
-export default function CustomerCompaniesPage({ createPage = false, editPage = false }: { createPage?: boolean; editPage?: boolean }) {
+// The list's search, filters and page live in the address (useSyncListParams),
+// so coming back from a client restores them; the menu item starts afresh.
+export default function CustomerCompaniesPage(props: { createPage?: boolean; editPage?: boolean }) {
+  return <FreshOnNavigate><CustomerCompanies {...props} /></FreshOnNavigate>;
+}
+
+function CustomerCompanies({ createPage = false, editPage = false }: { createPage?: boolean; editPage?: boolean }) {
+  const [searchParams] = useSearchParams();
+  const param = (k: string, fallback: string) => searchParams.get(k) || fallback;
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
   const { widthOf, minTableWidth, startResize, resetWidth } = useColumnWidths();
@@ -248,13 +258,16 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   const [locations, setLocations] = useState<LocationRow[]>([]);
   const savedLocations = useRef('[]');
   const [admin, setAdmin] = useState<AdminInput>(emptyAdmin);
-  const [q, setQ] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | ClientType>('all');
+  const [q, setQ] = useState(() => param('q', ''));
+  const [typeFilter, setTypeFilter] = useState<'all' | ClientType>(() => param('type', 'all') as 'all' | ClientType);
   // The list's other filters (client request): account manager (Admins only),
   // status and product. 'none' = clients with no account manager / no product.
-  const [managerFilter, setManagerFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'ACTIVE' | 'INACTIVE'>('all');
-  const [productFilter, setProductFilter] = useState('all');
+  const [managerFilter, setManagerFilter] = useState(() => param('manager', 'all'));
+  const [statusFilter, setStatusFilter] = useState<'all' | 'ACTIVE' | 'INACTIVE'>(() => {
+    const v = param('status', 'all');
+    return v === 'ACTIVE' || v === 'INACTIVE' ? v : 'all';
+  });
+  const [productFilter, setProductFilter] = useState(() => param('product', 'all'));
   // A client-type change on Edit waits here for its confirmation: going to
   // Implementation clears every AMC term, so it is never applied on Save alone.
   const [confirmType, setConfirmType] = useState<ClientType | null>(null);
@@ -305,13 +318,21 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   // Client-side paging (the whole list is one query). The page in play is clamped,
   // since narrowing the filters can leave it past the end, and every filter or
   // page-size change returns to the first page.
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [page, setPage] = useState(() => Math.max(1, Number(param('page', '1')) || 1));
+  const [pageSize, setPageSize] = useState(() => {
+    const n = Number(param('size', '5'));
+    return [5, 10, 25, 50, 100].includes(n) ? n : 5;
+  });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageNow = Math.min(page, pageCount);
   const pageStart = (pageNow - 1) * pageSize;
   const paged = filtered.slice(pageStart, pageStart + pageSize);
-  useEffect(() => { setPage(1); }, [q, typeFilter, managerFilter, statusFilter, productFilter, pageSize]);
+  useOnChange(JSON.stringify([q, typeFilter, managerFilter, statusFilter, productFilter, pageSize]), () => setPage(1));
+  useSyncListParams(
+    { q: q.trim() ? q : '', type: typeFilter, manager: managerFilter, status: statusFilter, product: productFilter, page: pageNow, size: pageSize },
+    { type: 'all', manager: 'all', status: 'all', product: 'all', page: 1, size: 5 },
+    !formPage,
+  );
 
   // The edited client, read from the list query so the logo refreshes after upload.
   const editing = editPage ? companies.find((c) => c.id === editId) ?? null : null;
@@ -470,7 +491,7 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
 
   const closeForm = () => {
     clearPending();
-    navigate('/admin/customer-companies');
+    navigate(listUrl('/admin/customer-companies'));
   };
   const openCreate = () => navigate('/admin/customer-companies/new');
   const openEdit = (c: Company) => navigate(`/admin/customer-companies/${c.id}/edit`);

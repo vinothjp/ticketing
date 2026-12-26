@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -34,14 +36,20 @@ const selectCls = 'h-9 rounded-md border border-input bg-background px-2 text-sm
  * paging and the export run on the server; the export carries the filters on
  * screen. Import is the Admin's.
  */
+// The tab, filters and page live in the address (useSyncListParams), so coming
+// back from a request restores them.
 export default function LeavePage() {
+  return <FreshOnNavigate><LeaveList /></FreshOnNavigate>;
+}
+
+function LeaveList() {
   const { user } = useAuth();
   const isAdmin = !!user?.roles?.includes('Admin');
   const { fmtDate } = useDateFormat();
   const navigate = useNavigate();
   const leaveTypes = useOptionValues('leaveType', LEAVE_TYPES);
   const qc = useQueryClient();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
 
   const { data: summary } = useQuery<LeaveSummary>({
     queryKey: ['leave', 'summary'],
@@ -53,21 +61,27 @@ export default function LeavePage() {
   });
   const hasTeam = isAdmin || (summary?.teamSize ?? 0) > 0;
 
-  const tab = params.get('tab') ?? 'mine';
+  const [tab, setTabRaw] = useState(() => params.get('tab') ?? 'mine');
   const scope = tab === 'approvals' ? 'approvals' : tab === 'team' && hasTeam ? 'team' : tab === 'all' && isAdmin ? 'all' : 'mine';
   const wide = scope !== 'mine';
 
-  const [q, setQ] = useState('');
-  const [debounced, setDebounced] = useState('');
-  const [status, setStatus] = useState('');
-  const [kind, setKind] = useState('');
-  const [leaveType, setLeaveType] = useState('');
-  const [userId, setUserId] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const p = (k: string) => params.get(k) ?? '';
+  const [q, setQ] = useState(() => p('q'));
+  const [debounced, setDebounced] = useState(() => p('q').trim());
+  const [status, setStatus] = useState(() => p('status'));
+  const [kind, setKind] = useState(() => p('kind'));
+  const [leaveType, setLeaveType] = useState(() => p('leaveType'));
+  const [userId, setUserId] = useState(() => p('userId'));
+  const [from, setFrom] = useState(() => p('from'));
+  const [to, setTo] = useState(() => p('to'));
+  const [pageSize, setPageSize] = useState(() => {
+    const n = Number(p('size'));
+    return [10, 25, 50, 100].includes(n) ? n : 25;
+  });
   // The page belongs to the filters it was picked under: change any and it is page 1 again.
-  const [pageAt, setPageAt] = useState<{ key: string; page: number }>({ key: '', page: 1 });
-  const [pageSize, setPageSize] = useState(25);
+  // Until it is first set it is the page the address arrived with.
+  const [urlPage] = useState(() => Math.max(1, Number(p('page')) || 1));
+  const [pageAt, setPageAt] = useState<{ key: string; page: number } | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q.trim()), 300);
@@ -80,7 +94,8 @@ export default function LeavePage() {
   }), [scope, debounced, status, kind, leaveType, userId, wide, from, to]);
 
   const pageKey = JSON.stringify([filters, pageSize]);
-  const page = pageAt.key === pageKey ? pageAt.page : 1;
+  if (!pageAt) setPageAt({ key: pageKey, page: urlPage });
+  const page = !pageAt ? urlPage : pageAt.key === pageKey ? pageAt.page : 1;
   const setPage = (fn: (p: number) => number) => setPageAt({ key: pageKey, page: fn(page) });
 
   const { data, isLoading } = useQuery<Page>({
@@ -97,11 +112,13 @@ export default function LeavePage() {
   };
 
   const setTab = (v: string) => {
-    const next = new URLSearchParams(params);
-    if (v === 'mine') next.delete('tab'); else next.set('tab', v);
-    setParams(next, { replace: true });
+    setTabRaw(v);
     setUserId('');
   };
+  useSyncListParams(
+    { tab, q: q.trim() ? q : '', status, kind, leaveType, userId, from, to, size: pageSize, page },
+    { tab: 'mine', size: 25, page: 1 },
+  );
   const hasFilters = !!(q || status || kind || leaveType || userId || from || to);
   const clear = () => { setQ(''); setStatus(''); setKind(''); setLeaveType(''); setUserId(''); setFrom(''); setTo(''); };
   const cols = wide ? 8 : 7;

@@ -12,6 +12,7 @@ import {
   type LeaveDetail,
 } from './leaveMeta';
 import { BalancePanel } from './BalancePanel';
+import { listUrl } from '@/lib/listState';
 
 const errText = (e: { response?: { data?: { message?: string | string[] } } }, fallback: string) => {
   const m = e.response?.data?.message;
@@ -65,7 +66,7 @@ export default function LeaveDetailPage() {
     return (
       <div className="space-y-3">
         <p className="text-sm text-muted-foreground">This request was not found, or you cannot see it.</p>
-        <Button variant="outline" onClick={() => navigate('/leave')}>Back to the list</Button>
+        <Button variant="outline" onClick={() => navigate(listUrl('/leave'))}>Back to the list</Button>
       </div>
     );
   }
@@ -76,7 +77,7 @@ export default function LeaveDetailPage() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Button asChild variant="ghost" size="sm" className="-ml-2"><Link to="/leave"><ChevronLeft className="size-4" /> Leave &amp; Permission</Link></Button>
+        <Button asChild variant="ghost" size="sm" className="-ml-2"><Link to={listUrl('/leave')}><ChevronLeft className="size-4" /> Leave &amp; Permission</Link></Button>
         <h1 className="text-2xl font-bold tracking-tight">{r.requestNumber}</h1>
         <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold">{KIND_LABEL[r.kind]}</span>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_PILL[r.status] ?? ''}`}>{STATUS_LABEL[r.status] ?? r.status}</span>

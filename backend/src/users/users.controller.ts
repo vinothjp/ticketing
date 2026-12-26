@@ -1,9 +1,12 @@
 import {
   Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards, Request, Res,
-  UseInterceptors, UploadedFile,
+  UseInterceptors, UploadedFile, BadRequestException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'path';
+import { randomUUID } from 'crypto';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -101,6 +104,29 @@ export class UsersController {
   @Roles('Admin')
   remove(@Param('id') id: string, @Request() req: AuthedRequest) {
     return this.usersService.remove(id, req.user.clientId);
+  }
+
+  /** The Employee Master photo (client request) — an image, 5 MB at most; replaces any earlier one. */
+  @Post(':id/photo')
+  @Roles('Admin')
+  @UseInterceptors(FileInterceptor('photo', {
+    storage: diskStorage({
+      destination: join(process.cwd(), 'uploads/employees'),
+      filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname).toLowerCase() || '.jpg'}`),
+    }),
+    limits: { fileSize: 5 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => (file.mimetype.startsWith('image/')
+      ? cb(null, true)
+      : cb(new BadRequestException('The photo must be an image'), false)),
+  }))
+  setPhoto(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    return this.usersService.setPhoto(id, file, req.user.clientId, req.user.id);
+  }
+
+  @Delete(':id/photo')
+  @Roles('Admin')
+  removePhoto(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.usersService.removePhoto(id, req.user.clientId, req.user.id);
   }
 
   @Post(':id/roles')

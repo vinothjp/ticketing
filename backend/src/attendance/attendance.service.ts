@@ -9,6 +9,7 @@ import { ATTENDANCE_COLUMNS, type AttendanceSheetRow } from './attendance-sheet'
 import type { CheckInDto, CheckOutDto, ExceptionDecisionDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
 import { LOCATION_TYPES } from './dto/attendance.dto';
 import { distanceMeters, distanceText, nearest } from '../lib/geo';
+import { isMarketingDepartment, TRIP_SOURCE } from './marketing';
 
 export type AttendanceActor = { id: string; clientId: string; roles: string[] };
 export type AttendanceFilters = { scope?: string; from?: string; to?: string; userId?: string; locationType?: string; durationBand?: string };
@@ -93,7 +94,7 @@ export class AttendanceService {
   private async staffMember(actor: AttendanceActor) {
     const user = await this.prisma.user.findFirst({
       where: { id: actor.id, clientId: actor.clientId, customerCompanyId: null, isActive: true },
-      select: { id: true, name: true, username: true, employeeId: true },
+      select: { id: true, name: true, username: true, employeeId: true, department: true },
     });
     if (!user) throw new ForbiddenException('Attendance is for internal staff only');
     return user;
@@ -157,6 +158,8 @@ export class AttendanceService {
     const missed = open;
     return {
       employee: { id: user.id, name: user.name?.trim() || user.username, employeeId: user.employeeId },
+      // Marketing staff's attendance comes from their trips — the screen shows that instead of check-in.
+      fromTrips: isMarketingDepartment(user.department),
       today,
       record: record ? this.view(record, actor, today) : null,
       missed: missed.map((r) => this.view(r, actor, today)),
@@ -166,7 +169,10 @@ export class AttendanceService {
   async checkIn(actor: AttendanceActor, dto: CheckInDto, file?: Express.Multer.File) {
     try {
       if (!file) throw new BadRequestException('Take your photo to check in');
-      await this.staffMember(actor);
+      const user = await this.staffMember(actor);
+      if (isMarketingDepartment(user.department)) {
+        throw new BadRequestException('Your attendance comes from your trips — start a trip on Travel & Client Visits.');
+      }
       const { latitude, longitude, accuracy } = this.coords(dto.latitude, dto.longitude, dto.accuracy);
       let customerCompanyId: string | null = null;
       let customerName: string | null = null;
@@ -241,6 +247,7 @@ export class AttendanceService {
       if (!record) throw new BadRequestException('You have not checked in today');
       if (record.checkOutAt) throw new BadRequestException('You have already checked out today');
       if (record.exceptionStatus === 'REJECTED') throw new BadRequestException('Your check-in was rejected — check in again first');
+      if (record.source === TRIP_SOURCE) throw new BadRequestException('Your check-out comes from your trips — end your trip on Travel & Client Visits.');
       // A customer visit checks out at the customer (client request) — unless the
       // day already went by exception, where the location could not be matched.
       let checkOutDistanceM: number | null = null;

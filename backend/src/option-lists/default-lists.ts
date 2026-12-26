@@ -182,6 +182,9 @@ export const DEFAULT_LISTS: DefaultList[] = [
     defaultValues: [
       'Delivery', 'Support', 'Quality Assurance', 'Infrastructure',
       'Finance', 'Human Resources', 'Sales', 'Administration',
+      // Marketing's attendance comes from their trips (client request); added to
+      // existing tenants by manual/marketing_department_and_employee_photo.sql.
+      'Marketing',
     ],
   },
   {

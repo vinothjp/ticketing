@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, UserRound, PackageX } from 'lucide-react';
+import { ArrowLeft, UserRound, PackageX, Upload } from 'lucide-react';
 import api from '../../lib/api';
+import { assetUrl } from '@/lib/assetUrl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -104,6 +105,27 @@ export default function EmployeeDetailPage() {
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error saving employee'),
   });
 
+  // The photo saves on its own, like a client logo — not with Save employee.
+  const photo = useMutation({
+    mutationFn: (file: File | null) => {
+      if (!file) return api.delete(`/api/users/${userId}/photo`);
+      const fd = new FormData();
+      fd.append('photo', file);
+      return api.post(`/api/users/${userId}/photo`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+    },
+    onSuccess: (_r, file) => {
+      qc.invalidateQueries({ queryKey: ['employee', userId] });
+      toast.success(file ? 'Photo saved' : 'Photo removed');
+    },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the photo'),
+  });
+  const pickPhoto = (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { toast.error('Choose an image file'); return; }
+    if (file.size > 5 * 1024 * 1024) { toast.error('The photo must be under 5 MB'); return; }
+    photo.mutate(file);
+  };
+
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
   if (!employee) return <p className="text-sm text-muted-foreground">Employee not found.</p>;
 
@@ -116,14 +138,33 @@ export default function EmployeeDetailPage() {
       </Button>
 
       <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-            <UserRound className="size-6 shrink-0 text-muted-foreground" />
-            <span className="truncate" title={personName(employee)}>{personName(employee)}</span>
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {[employee.employeeId, employee.designation, employee.email].filter(Boolean).join(' · ')}
-          </p>
+        <div className="flex min-w-0 items-center gap-4">
+          {/* Employee photo (client request) — Marketing staff's trip-made attendance shows it. */}
+          <div className="flex shrink-0 flex-col items-center gap-1">
+            {employee.photoUrl
+              ? <a href={assetUrl(employee.photoUrl) ?? undefined} target="_blank" rel="noreferrer">
+                  <img src={assetUrl(employee.photoUrl) ?? undefined} alt={personName(employee)} className="size-16 rounded-full border object-cover" />
+                </a>
+              : <span className="flex size-16 items-center justify-center rounded-full border bg-muted"><UserRound className="size-7 text-muted-foreground" /></span>}
+            <div className="flex items-center gap-2 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-1 text-primary hover:underline">
+                <Upload className="size-3" /> {photo.isPending ? 'Saving…' : employee.photoUrl ? 'Change' : 'Add photo'}
+                <input type="file" accept="image/*" className="hidden" disabled={photo.isPending}
+                  onChange={(e) => { pickPhoto(e.target.files?.[0]); e.target.value = ''; }} />
+              </label>
+              {employee.photoUrl && (
+                <button type="button" className="text-destructive hover:underline" disabled={photo.isPending} onClick={() => photo.mutate(null)}>Remove</button>
+              )}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
+              <span className="truncate" title={personName(employee)}>{personName(employee)}</span>
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {[employee.employeeId, employee.designation, employee.email].filter(Boolean).join(' · ')}
+            </p>
+          </div>
         </div>
         <Button onClick={() => save.mutate()} disabled={save.isPending}>
           {save.isPending ? 'Saving…' : 'Save employee'}

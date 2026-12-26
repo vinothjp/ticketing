@@ -517,6 +517,9 @@ model User {
   // in Postgres, so users without one never collide. The manager is another user
   // of the same tenant carrying the Admin role (enforced in UsersService).
   employeeId     String?
+  // The employee's photo (Employee Master, client request) — served path under
+  // uploads/employees. Marketing staff's trip-made attendance shows it.
+  photoUrl       String?
   department     String?
   designation    String?
   phone          String?
@@ -2657,6 +2660,9 @@ model Attendance {
   exceptionDecidedById  String?
   exceptionDecidedAt    DateTime?
   exceptionDecisionNote String?
+  // TRIP: written by the Travel & Client Visits trips of a Marketing employee
+  // (client request) — first trip start = check-in, last trip end = check-out.
+  source                String?
 
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt

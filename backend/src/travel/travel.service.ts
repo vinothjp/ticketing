@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { exportSheet } from '../lib/spreadsheet';
 import { TRAVEL_COLUMNS, type TravelSheetRow } from './travel-sheet';
 import type { EndTripDto, StartTripDto } from './dto/travel.dto';
+import { isMarketingDepartment, TRIP_SOURCE } from '../attendance/marketing';
 
 export type TravelActor = { id: string; clientId: string; roles: string[] };
 export type TravelFilters = { scope?: string; from?: string; to?: string; userId?: string; vehicle?: string; customerCompanyId?: string };
@@ -165,6 +166,7 @@ export class TravelService {
           startLat: latitude, startLng: longitude, startAccuracy: accuracy,
         },
       });
+      await this.syncMarketingAttendance(actor, created.id);
       return created;
     } catch (e) {
       await this.discard(photo);
@@ -205,10 +207,49 @@ export class TravelService {
         },
       });
       if (!done.count) throw new BadRequestException('This trip has already ended');
+      await this.syncMarketingAttendance(actor, id);
       return this.prisma.travelTrip.findUniqueOrThrow({ where: { id } });
     } catch (e) {
       await this.discard(photo, receipt);
       throw e;
+    }
+  }
+
+  // ---- Marketing staff's attendance ----------------------------------------------------
+
+  /**
+   * A Marketing employee's attendance is written by their trips (client
+   * request): the first trip start of the day is the check-in, each trip end
+   * moves the check-out later. The photo is their Employee Master photo (the
+   * odometer photo when they have none). A day they checked in to by hand is
+   * left alone. Best-effort — a trip is never refused because this failed.
+   */
+  private async syncMarketingAttendance(actor: TravelActor, tripId: string) {
+    try {
+      const user = await this.prisma.user.findUnique({ where: { id: actor.id }, select: { department: true, photoUrl: true } });
+      if (!isMarketingDepartment(user?.department)) return;
+      const trip = await this.prisma.travelTrip.findUniqueOrThrow({ where: { id: tripId } });
+      const day = await this.prisma.attendance.findUnique({ where: { userId_attendanceDate: { userId: actor.id, attendanceDate: trip.travelDate } } });
+      if (day && day.source !== TRIP_SOURCE) return;
+      const checkIn = day ?? await this.prisma.attendance.create({
+        data: {
+          clientId: actor.clientId, userId: actor.id, attendanceDate: trip.travelDate, locationType: 'MARKETING', source: TRIP_SOURCE,
+          checkInAt: trip.startAt, checkInPhoto: user!.photoUrl ?? trip.startPhoto,
+          checkInLat: trip.startLat, checkInLng: trip.startLng, checkInAccuracy: trip.startAccuracy,
+        },
+      });
+      if (trip.endAt && (!checkIn.checkOutAt || trip.endAt > checkIn.checkOutAt)) {
+        await this.prisma.attendance.update({
+          where: { id: checkIn.id },
+          data: {
+            checkOutAt: trip.endAt, checkOutPhoto: user!.photoUrl ?? trip.endPhoto,
+            checkOutLat: trip.endLat, checkOutLng: trip.endLng, checkOutAccuracy: trip.endAccuracy,
+            durationMinutes: Math.max(0, Math.round((trip.endAt.getTime() - checkIn.checkInAt.getTime()) / 60000)),
+          },
+        });
+      }
+    } catch (e) {
+      this.logger.warn(`Marketing attendance from trip ${tripId} failed: ${e}`);
     }
   }
 

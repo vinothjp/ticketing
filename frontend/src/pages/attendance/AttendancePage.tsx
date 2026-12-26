@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  Building2, Calendar, Camera, CircleDot, Clock, Download, LogIn, LogOut, MapPin, MapPinCheckInside, MessageSquare,
+  Building2, Calendar, Camera, Car, CircleDot, Clock, Download, LogIn, LogOut, MapPin, MapPinCheckInside, MessageSquare,
   RefreshCw, Timer, User, type LucideIcon,
 } from 'lucide-react';
 import api from '../../lib/api';
@@ -212,7 +212,16 @@ function TodayCard() {
               Your check-in at {record?.customerName} was rejected{record?.exceptionDecisionNote ? ` — ${record.exceptionDecisionNote}` : ''}. Check in again from the customer’s location.
             </p>
           )}
-          {step === 'done' ? (
+          {me.fromTrips ? (
+            <div className="self-center space-y-2 text-sm">
+              <p>
+                Your attendance comes from your trips: the first trip you start each day is your check-in, and the last trip you end is your check-out.
+              </p>
+              <Link to="/travel" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                <Car className="size-4" /> Go to Travel &amp; Client Visits
+              </Link>
+            </div>
+          ) : step === 'done' ? (
             <p className="self-center text-sm text-muted-foreground">You have checked out for today.</p>
           ) : (
             <div className="space-y-4">

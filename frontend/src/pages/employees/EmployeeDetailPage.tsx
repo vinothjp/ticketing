@@ -15,6 +15,7 @@ import AssetAllocationGrid from '@/components/AssetAllocationGrid';
 import AssetActivityTimeline from '@/components/AssetActivityTimeline';
 import { personName, isManager, retentionLabel } from './employeeMeta';
 import type { Employee, AssetAllocation } from './employeeMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /** No manager. Radix cannot hold an empty SelectItem value, so it needs a sentinel. */
 const NO_MANAGER = '__none__';
@@ -134,9 +135,12 @@ export default function EmployeeDetailPage() {
 
   return (
     <div className="w-full">
-      <Button variant="ghost" size="sm" className="mb-2 -ml-2" onClick={() => navigate(listUrl('/admin/employees'))}>
-        <ArrowLeft className="size-4" /> All employees
-      </Button>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" className="-ml-2" onClick={() => navigate(listUrl('/admin/employees'))}>
+          <ArrowLeft className="size-4" /> All employees
+        </Button>
+        <ScreenHelp />
+      </div>
 
       <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-center gap-4">

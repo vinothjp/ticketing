@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from '@/components/ui/form';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface SmtpConfigResponse {
   host: string | null;
@@ -107,7 +108,10 @@ export default function SmtpConfigPage({
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-foreground">SMTP Configuration</h1>
+      <div className="mb-6 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">SMTP Configuration</h1>
+        <ScreenHelp />
+      </div>
 
       <Form {...form}>
         <form className="max-w-2xl space-y-6">

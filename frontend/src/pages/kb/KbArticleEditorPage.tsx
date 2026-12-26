@@ -13,6 +13,7 @@ import type { KbArticle, KbAttachment } from '../KnowledgeBasePage';
 import { staffLabel } from '@/lib/staffLabel';
 import { Combobox } from '@/components/ui/combobox';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 // The typeable dropdowns (module, category, sub-category, owner) show at most
 // this many rows before the list scrolls.
@@ -222,9 +223,12 @@ export default function KbArticleEditorPage() {
   return (
     <div className="max-w-3xl space-y-4">
       <div className="mb-1">
-        <Button variant="ghost" size="sm" asChild className="mb-2 -ml-2">
-          <Link to={listUrl('/knowledge-base')}><ArrowLeft className="size-4" /> Knowledge Base</Link>
-        </Button>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <Button variant="ghost" size="sm" asChild className="-ml-2">
+            <Link to={listUrl('/knowledge-base')}><ArrowLeft className="size-4" /> Knowledge Base</Link>
+          </Button>
+          <ScreenHelp />
+        </div>
         <h1 className="text-2xl font-bold text-foreground">{isEdit ? 'Edit article' : 'New article'}</h1>
       </div>
 

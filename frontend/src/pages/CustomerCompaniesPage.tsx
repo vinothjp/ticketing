@@ -27,6 +27,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * A column heading: its icon, then its label. Muted and small, so the headings
@@ -597,7 +598,10 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
           <Button variant="ghost" size="sm" onClick={closeForm} className="-ml-2 text-muted-foreground">
             <ArrowLeft className="size-4" /> All clients
           </Button>
-          {editing && actions}
+          <div className="flex items-center gap-2">
+            <ScreenHelp />
+            {editing && actions}
+          </div>
         </div>
 
         {/* Heading: the client as it will read in the list; on Edit, the way out
@@ -773,7 +777,10 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
           <h1 className="text-2xl font-bold text-foreground">Clients</h1>
           <p className="text-sm text-muted-foreground">External clients whose contacts can log in and raise tickets.</p>
         </div>
-        {isAdmin && <Button onClick={openCreate}><Plus className="size-4" /> New Client</Button>}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isAdmin && <Button onClick={openCreate}><Plus className="size-4" /> New Client</Button>}
+        </div>
       </div>
 
       {/* Search and every action on one row, the shape both masters use. The

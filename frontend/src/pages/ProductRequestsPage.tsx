@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface ProductRequest {
   id: string;
@@ -90,9 +91,12 @@ export default function ProductRequestsPage() {
 
   return (
     <div>
-      <div className="mb-5">
+      <div className="mb-5 flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="text-2xl font-bold text-foreground">Product Requests</h1>
         <p className="text-sm text-muted-foreground">Customers asking to start using your products. Grant a request to set its warranty and AMC terms.</p>
+      </div>
+        <ScreenHelp />
       </div>
 
       {isLoading ? (

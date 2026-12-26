@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import ProductIcon from '@/components/ProductIcon';
 import ImportExportBar from '@/components/ImportExportBar';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Product { id: string; name: string; code: string; description?: string | null; imageUrl?: string | null }
 
@@ -46,7 +47,10 @@ function Products() {
           <h1 className="text-2xl font-bold text-foreground">Products</h1>
           <p className="text-sm text-muted-foreground">The products you support. Click one to {isAdmin ? 'edit its modules and agents' : 'assign its agents'}.</p>
         </div>
-        {isAdmin && <Button onClick={() => navigate('/admin/products/new')}><Plus className="size-4" /> Add product</Button>}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isAdmin && <Button onClick={() => navigate('/admin/products/new')}><Plus className="size-4" /> Add product</Button>}
+        </div>
       </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-2">

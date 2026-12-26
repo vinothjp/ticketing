@@ -36,6 +36,7 @@ import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
 import ResourcePlannerDialog from '@/components/resource-planner/ResourcePlannerDialog';
+import ScreenHelp from '@/components/ScreenHelp';
 import KbSuggest from '@/components/KbSuggest';
 
 interface TicketDetail {
@@ -714,6 +715,7 @@ export default function TicketDetailPage() {
               ticket={{ subject: ticket.subject, description: ticket.description, productName: ticket.productName, moduleName: ticket.moduleName }}
             />
           )}
+          <ScreenHelp />
         </div>
       </div>
 

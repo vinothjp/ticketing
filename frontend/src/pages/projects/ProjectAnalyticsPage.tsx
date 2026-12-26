@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import api from '../../lib/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * A column heading: its icon, then its label. Muted and small, so the headings
@@ -105,7 +106,10 @@ export default function ProjectAnalyticsPage() {
       <Link to="/projects" className="mb-3 -ml-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" /> All projects
       </Link>
-      <h1 className="mb-6 text-2xl font-bold text-foreground">Project health</h1>
+      <div className="mb-6 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">Project health</h1>
+        <ScreenHelp />
+      </div>
 
       <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Card><CardContent className="py-4"><div className="text-xl font-bold text-foreground">{money(data.portfolio.revenue)}</div><div className="text-xs text-muted-foreground">Portfolio revenue</div></CardContent></Card>

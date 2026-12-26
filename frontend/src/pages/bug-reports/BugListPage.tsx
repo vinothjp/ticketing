@@ -14,6 +14,7 @@ import {
   BUG_SEVERITIES, BUG_SEVERITY_LABEL, BUG_SEVERITY_META, BUG_STATUS_LABEL, BUG_STATUS_PILL,
   type BugAccess, type BugListItem,
 } from './bugMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 type View = 'open' | 'OPEN' | 'IN_PROGRESS' | 'FIXED' | 'CLOSED' | 'all';
 type SortKey = 'newest' | 'oldest' | 'severity';
@@ -90,9 +91,12 @@ function BugList() {
             {access && !access.seesAll ? 'Bugs you reported · ' : ''}{shown.length} of {bugs.length}
           </p>
         </div>
-        <Button asChild>
-          <Link to="/bug-reports/new"><Plus className="size-4" /> Report a bug</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button asChild>
+            <Link to="/bug-reports/new"><Plus className="size-4" /> Report a bug</Link>
+          </Button>
+        </div>
       </div>
 
       {/* Views (segmented), as the ticket list's. */}

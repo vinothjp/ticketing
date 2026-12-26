@@ -7,6 +7,7 @@ import api from '@/lib/api';
 import { dailyLoad, workItems, type TeamData } from './teamPlan';
 import { CapacityView, HierarchyView, ResourcePlanView, TeamGanttView, TimelineView } from './TeamViews';
 import { ClientTicketsView } from './ClientTicketsView';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * A manager's line: everyone reporting to them, their open work, and how loaded
@@ -37,7 +38,10 @@ export default function TeamPage() {
 
   return (
     <div>
-      <h1 className="mb-1 text-2xl font-bold text-foreground">My Team</h1>
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">My Team</h1>
+        <ScreenHelp />
+      </div>
       <p className="mb-4 text-sm text-muted-foreground">
         {hasTeam
           ? `${data.members.length - 1} people report to you, directly or indirectly. Open tickets and ticket tasks only.`

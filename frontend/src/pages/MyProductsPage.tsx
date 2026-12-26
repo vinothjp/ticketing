@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Coverage { end: string | null; daysLeft: number | null; label: string; pct: number; active: boolean }
 interface AmcCoverage extends Coverage { type: 'FREE' | 'PAID'; freeMonths: number }
@@ -332,9 +333,12 @@ export default function MyProductsPage() {
             The products you use from your provider, with their coverage and what is left of your support.
           </p>
         </div>
-        <Button onClick={() => setRequestOpen(true)} disabled={catalogue.length === 0}>
-          <Plus className="size-4" /> Request product
-        </Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={() => setRequestOpen(true)} disabled={catalogue.length === 0}>
+            <Plus className="size-4" /> Request product
+          </Button>
+        </div>
       </div>
 
       {pendingRequests.length > 0 && (

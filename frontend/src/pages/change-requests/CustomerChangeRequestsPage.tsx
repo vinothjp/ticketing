@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { INACTIVE_CLIENT_HINT, useClientInactive } from '@/lib/clientStatus';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const PAGE_SIZE = 10;
 
@@ -145,16 +146,19 @@ function CustomerChangeRequests() {
           <h1 className="text-2xl font-bold text-foreground">Change Request</h1>
           <p className="text-sm text-muted-foreground">Raise a change request, and review and approve the ones sent to you.</p>
         </div>
-        {clientInactive ? (
-          // A disabled button swallows hover, so the hint sits on a wrapper.
-          <span title={INACTIVE_CLIENT_HINT} className="cursor-not-allowed">
-            <Button disabled><Plus className="size-4" /> New change request</Button>
-          </span>
-        ) : (
-          <Button onClick={() => navigate('/my-change-requests/new')}>
-            <Plus className="size-4" /> New change request
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {clientInactive ? (
+            // A disabled button swallows hover, so the hint sits on a wrapper.
+            <span title={INACTIVE_CLIENT_HINT} className="cursor-not-allowed">
+              <Button disabled><Plus className="size-4" /> New change request</Button>
+            </span>
+          ) : (
+            <Button onClick={() => navigate('/my-change-requests/new')}>
+              <Plus className="size-4" /> New change request
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Summary tiles (click to filter) */}

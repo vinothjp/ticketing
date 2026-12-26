@@ -19,6 +19,7 @@ import CrHistory from './detail/CrHistory';
 import ApprovalHistoryGrid, { type ApprovalKind } from './detail/ApprovalHistoryGrid';
 import UatPanel from './detail/UatPanel';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 // What the server returns to a customer (CUSTOMER_SELECT, cr-activity.ts): the
 // fields of the New Change Request form — the same ones a Change Request ticket
@@ -272,12 +273,15 @@ export default function CustomerChangeRequestDetailPage() {
           {/* The details open from here, as on the provider's screen (client request). */}
           <DetailsToggle open={detailsOpen} onToggle={toggleDetails} />
         </div>
-        {cr.approvalStatus === 'PENDING' && !cr.billing && (
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => { setRejectOpen(true); setReason(''); }}>Reject</Button>
-            <Button onClick={() => approve.mutate()} disabled={approve.isPending}>Approve</Button>
-          </div>
-        )}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {cr.approvalStatus === 'PENDING' && !cr.billing && (
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => { setRejectOpen(true); setReason(''); }}>Reject</Button>
+              <Button onClick={() => approve.mutate()} disabled={approve.isPending}>Approve</Button>
+            </div>
+          )}
+        </div>
       </div>
 
       {cr.approvalStatus === 'REJECTED' && cr.approvalReason && (

@@ -14,6 +14,7 @@ import { Combobox } from '@/components/ui/combobox';
 import DynamicTicketField, { type MergedTemplateField } from './DynamicTicketField';
 import { useDateFormat } from '@/lib/dateFormat';
 import { INACTIVE_PRODUCT_HINT, inactiveModuleHint } from '@/lib/clientStatus';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface TemplateSummary {
   id: string;
@@ -461,6 +462,7 @@ export default function CreateTicketPage() {
       <div className="mb-3 flex items-center justify-between gap-4">
         <h1 className="text-2xl font-bold text-foreground">New Ticket</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <ScreenHelp />
           {!isCustomerSide && companies.length > 0 && (
             <>
               <label className="text-sm font-medium text-muted-foreground">Client</label>

@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import ImportExportBar from '@/components/ImportExportBar';
 import { monthLabel, monthRange } from '../tickets/ticketHelpers';
 import { useSspDate, type SspTicket, sspStatusPill } from './sspTicketMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 type ViewKey = 'all' | 'mine';
 type SortKey = 'newest' | 'oldest';
@@ -155,6 +156,7 @@ function SspTicketList() {
           </p>
         </div>
         <div className="flex items-center gap-2 max-md:flex-wrap">
+          <ScreenHelp />
           {isAdmin && (
             <ImportExportBar
               noun="SSP closed tickets"

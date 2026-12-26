@@ -16,6 +16,7 @@ import {
   type WeekResponse, type GridRow,
 } from './timesheetMeta';
 import { staffLabel } from '@/lib/staffLabel';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface UserOption { id: string; username: string; name?: string | null }
 
@@ -157,6 +158,7 @@ export default function TimesheetPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <ScreenHelp />
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={onPickFile} />
           <Button variant="outline" size="sm" disabled={noConsultant || importFile.isPending} onClick={() => fileRef.current?.click()}>
             <Upload className="size-4" /> Import

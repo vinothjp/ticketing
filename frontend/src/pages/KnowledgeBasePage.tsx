@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 export interface KbAttachment { id: string; fileName: string; filePath: string; }
 export interface KbUrlRef { label?: string; url: string; }
@@ -85,11 +86,14 @@ function KnowledgeBase() {
             {isStaff ? 'Help articles for your team and customers.' : 'Find answers to common questions.'}
           </p>
         </div>
-        {isStaff && (
-          <Button asChild>
-            <Link to="/knowledge-base/new"><Plus className="size-4" /> New article</Link>
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isStaff && (
+            <Button asChild>
+              <Link to="/knowledge-base/new"><Plus className="size-4" /> New article</Link>
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-2">

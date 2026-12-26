@@ -13,6 +13,7 @@ import {
 } from './leaveMeta';
 import { BalancePanel } from './BalancePanel';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const errText = (e: { response?: { data?: { message?: string | string[] } } }, fallback: string) => {
   const m = e.response?.data?.message;
@@ -84,6 +85,7 @@ export default function LeaveDetailPage() {
         {r.status === 'APPROVED' && r.cancelRequestStatus === 'PENDING' && (
           <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Cancellation requested</span>
         )}
+        <ScreenHelp className="ml-auto" />
       </div>
 
       {/* One box for the whole request (client request) — sections apart by spacing alone. */}

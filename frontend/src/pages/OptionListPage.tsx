@@ -15,6 +15,7 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * A column heading: its icon, then its label. Muted and small, so the headings
@@ -196,7 +197,10 @@ export default function OptionListPage() {
             Change Request alike.
           </p>
         </div>
-        <Button onClick={openCreate}><Plus className="size-4" /> New Option</Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={openCreate}><Plus className="size-4" /> New Option</Button>
+        </div>
       </div>
 
       {/* Filter bar: code, name, status, module — mirrors the list screens' search row. */}

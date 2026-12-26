@@ -22,6 +22,7 @@ import {
   KIND_LABEL, LEAVE_TYPES, STATUSES, STATUS_LABEL, STATUS_PILL, dayDate, minutesText,
   type LeaveRow, type LeaveSummary,
 } from './leaveMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Page { items: LeaveRow[]; total: number; page: number; pageSize: number; pages: number }
 interface Person { id: string; name: string; employeeId?: string | null }
@@ -125,7 +126,8 @@ function LeaveList() {
 
   return (
     <div className="w-full space-y-4">
-      <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
           <CalendarClock className="size-6 text-muted-foreground" /> Leave &amp; Permission
         </h1>
@@ -133,6 +135,8 @@ function LeaveList() {
           Apply for leave or permission — past dates too, to record earlier ones. Your manager or an Admin approves; an Admin's own goes to the Admins.
           {summary?.permissionLimitHours != null && <> Permission allowed: <b>{summary.permissionLimitHours} h</b> a month.</>}
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       {/* The tabs and New request share one row (client request) — no gap under the heading. */}

@@ -23,6 +23,7 @@ import { AddTrForm, TrHistoryDialog, TrPill, TrRowActions, type TrRow } from './
 import { Combobox } from '@/components/ui/combobox';
 import { HardHat } from 'lucide-react';
 import { TR_STATUS_LABELS, TR_STATUS_ORDER, TR_TILE, trTypeLabel, type TrStatusOrPending } from './transportMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const PAGE_SIZE = 25;
 
@@ -114,7 +115,10 @@ export default function TransportReviewPage({ side = 'provider' }: {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-foreground">TR Review</h1>
+      <div className="mb-6 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">TR Review</h1>
+        <ScreenHelp />
+      </div>
 
       <div className="mb-4 flex flex-wrap gap-2">
         {(['all', ...tileStatuses] as const).map((s) => (

@@ -11,6 +11,7 @@ import {
   ASSET_STATES, assetStatePill, assetTypeIcon, groupAssetsByType,
 } from './assetMeta';
 import type { Asset, AssetState, AssetTypeGroup } from './assetMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const ALL = '__all__';
 
@@ -80,6 +81,7 @@ export default function AssetOverviewPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <ScreenHelp />
           <Button variant="outline" onClick={() => navigate('/admin/assets')}>
             <List className="size-4" /> All assets
           </Button>

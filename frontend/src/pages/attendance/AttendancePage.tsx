@@ -24,6 +24,7 @@ import {
   LOCATION_LABEL, coordsText, dayDate, distanceText, durationText, mapUrl, readPosition, statusTone, DURATION_BANDS, durationBandMeta,
   type AttendanceRow, type LocationType, type MyAttendance, type Position,
 } from './attendanceMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * Attendance / Field Visit (client request). Every internal staff member checks
@@ -61,11 +62,14 @@ export default function AttendancePage() {
 
   return (
     <div className="w-full space-y-6">
-      <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
           <MapPinCheckInside className="size-6 text-muted-foreground" /> Attendance / Field Visit
         </h1>
         <p className="text-sm text-muted-foreground">Check in when you start work and check out when you finish — with a live photo and your location.</p>
+      </div>
+        <ScreenHelp />
       </div>
 
       <TodayCard />

@@ -24,6 +24,7 @@ import PicklistSelect from '@/components/PicklistSelect';
 import ImportExportBar from '@/components/ImportExportBar';
 import { personName, isManager } from './employeeMeta';
 import type { Employee, AssetAllocation } from './employeeMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const PAGE_SIZE = 10;
 
@@ -189,11 +190,14 @@ function EmployeeList() {
 
   return (
     <div className="w-full">
-      <div className="mb-4 min-w-0">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0 min-w-0">
         <h1 className="text-2xl font-bold tracking-tight">Employee Master</h1>
         <p className="text-sm text-muted-foreground">
           Your staff and the assets allocated to them. An employee is a staff login — roles are set on the Users screen.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       {/* Search and every action on one row, in the shape the asset register's

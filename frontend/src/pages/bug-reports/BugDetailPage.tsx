@@ -21,6 +21,7 @@ import {
   type BugDetail, type BugFile,
 } from './bugMeta';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const HISTORY_ICON: Record<string, typeof CircleDot> = {
   REPORTED: BugIcon, STATUS_CHANGED: CircleDot, FIXED: Wrench, CLOSED: CheckCircle2, REOPENED: RotateCcw, COMMENT_ADDED: MessageSquare,
@@ -95,9 +96,12 @@ export default function BugDetailPage() {
 
   return (
     <div>
-      <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to={listUrl('/bug-reports')}><ArrowLeft className="size-4" /> All bug reports</Link>
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" asChild className="-ml-2">
+          <Link to={listUrl('/bug-reports')}><ArrowLeft className="size-4" /> All bug reports</Link>
+        </Button>
+        <ScreenHelp />
+      </div>
 
       {/* One row: identity on the left, Save on the right. */}
       <div className="sticky top-[var(--app-top,3.5rem)] z-10 -mx-8 mb-6 border-b bg-background/95 px-8 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 max-md:bg-background max-md:supports-[backdrop-filter]:bg-background">

@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const WBS_TYPES = ['PHASE', 'TASK', 'SUBTASK', 'ACTIVITY', 'CHECKLIST', 'MILESTONE'];
 
@@ -99,9 +100,12 @@ export default function ProjectTemplateDesignerPage() {
 
   return (
     <div className="max-w-3xl">
-      <Button variant="ghost" size="sm" className="mb-4" onClick={() => navigate('/admin/project-templates')}>
-        <ArrowLeft className="size-4" /> Back to templates
-      </Button>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" className="" onClick={() => navigate('/admin/project-templates')}>
+          <ArrowLeft className="size-4" /> Back to templates
+        </Button>
+        <ScreenHelp />
+      </div>
 
       <h1 className="mb-1 text-2xl font-bold text-foreground">{editing ? 'Edit project template' : 'New project template'}</h1>
       <p className="mb-6 text-sm text-muted-foreground">Define the milestones and tasks (WBS). Creating a project from this template scaffolds them, with dates rolled forward from the project start date.</p>

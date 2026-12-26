@@ -30,6 +30,7 @@ import {
 } from './clientVisitsMeta';
 import { staffLabel } from '@/lib/staffLabel';
 import { useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * A column heading: its icon, then its label. Muted and small, so the headings
@@ -150,6 +151,7 @@ function ClientVisits() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <ScreenHelp />
           <Button
             variant="outline"
             onClick={() => exportSheet.mutate()}

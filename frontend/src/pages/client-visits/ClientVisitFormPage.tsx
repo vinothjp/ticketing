@@ -25,6 +25,7 @@ import {
 } from './clientVisitsMeta';
 import { staffLabel } from '@/lib/staffLabel';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const Req = () => <span className="text-destructive">*</span>;
 
@@ -260,9 +261,12 @@ export function ClientVisitFormPage() {
 
   return (
     <div className="w-full">
-      <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/client-visits'))} className="mb-1 -ml-2">
-        <ArrowLeft className="size-4" /> All client visits
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/client-visits'))} className="mb-1 -ml-2">
+          <ArrowLeft className="size-4" /> All client visits
+        </Button>
+        <ScreenHelp />
+      </div>
 
       <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
         <div>

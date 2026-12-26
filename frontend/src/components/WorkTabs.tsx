@@ -67,7 +67,7 @@ export default function WorkTabs({
   return (
     <>
       <div
-        className={cn('sticky z-10 flex shrink-0 items-end gap-0.5 overflow-x-auto border-b bg-muted px-2 pt-1.5', className)}
+        className={cn('sticky z-10 flex shrink-0 items-end gap-0.5 overflow-x-auto overflow-y-hidden border-b bg-muted px-2 pt-1.5', className)}
         role="tablist"
       >
         {tabs.map((t) => {

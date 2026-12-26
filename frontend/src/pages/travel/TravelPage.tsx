@@ -23,6 +23,7 @@ import {
   DESTINATIONS, destinationText, kmText, readingText,
   type DestinationType, type MyTravel, type TravelTrip,
 } from './travelMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * Travel & Client Visits (client request): staff log their travel as trips —
@@ -45,13 +46,16 @@ export default function TravelPage() {
 
   return (
     <div className="w-full space-y-6">
-      <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
           <Car className="size-6 text-muted-foreground" /> Travel &amp; Client Visits
         </h1>
         <p className="text-sm text-muted-foreground">
           Start a trip when you set off and end it when you arrive — with the odometer reading, its photo and your location.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       <TripCard />

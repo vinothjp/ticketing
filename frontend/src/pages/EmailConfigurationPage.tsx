@@ -20,6 +20,7 @@ import {
   eventDomain, expandRows, groupRules, recipientLabel,
 } from './email-config/notificationMeta';
 import type { EventDomain, EventRow, EventTarget, NotificationRule } from './email-config/notificationMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /** A column heading: its icon, then its label (same as the other list screens). */
 function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
@@ -154,6 +155,7 @@ export default function EmailConfigurationPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <ScreenHelp />
           {dirty && (
             <Button variant="outline" onClick={() => { if (saved) setRows(toDraft(saved)); if (savedOff) setOff(savedOff); }} disabled={save.isPending}>
               Discard

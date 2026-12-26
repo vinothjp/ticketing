@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
 import { dayKey, monthRange, statusDot, UTIL_KINDS, type UtilKind, type UtilReport, type UtilRow } from './utilizationMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 type Mode = 'day' | 'month' | 'range';
 const selectCls = 'h-9 rounded-md border border-input bg-background px-2 text-sm';
@@ -84,13 +85,16 @@ export default function ResourceUtilizationPage() {
 
   return (
     <div className="w-full space-y-4">
-      <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Gauge className="size-6 text-muted-foreground" /> Resource Utilization</h1>
         <p className="text-sm text-muted-foreground">
           {what} assigned to each person in the period, by current status
           {data && <> · {fmtDate(new Date(`${data.from}T00:00:00`))}{data.to !== data.from && <> – {fmtDate(new Date(`${data.to}T00:00:00`))}</>}</>}.
           {data && !data.isAdmin && ' You see yourself and the people who report to you.'}
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">

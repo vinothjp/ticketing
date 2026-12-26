@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const emptyDraft = {
   productId: '', title: '', description: '', priority: '', requiredByDate: '',
@@ -70,11 +71,14 @@ export default function CustomerChangeRequestCreatePage() {
         <ArrowLeft className="size-4" /> Change Request
       </Button>
 
-      <div className="mb-6">
+      <div className="mb-6 flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="text-2xl font-bold text-foreground">New Change Request</h1>
         <p className="text-sm text-muted-foreground">
           Tell us what you would like changed. Fields marked <Req /> are required.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       <div className="space-y-6">

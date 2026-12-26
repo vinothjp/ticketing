@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import type { KbArticle } from '../KnowledgeBasePage';
 import { useDateFormat } from '@/lib/dateFormat';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 function Block({ title, text }: { title: string; text?: string | null }) {
   if (!text) return null;
@@ -64,12 +65,15 @@ export default function KbArticlePage() {
     <div className="max-w-3xl space-y-5">
       <div className="flex items-center justify-between">
         <Button variant="ghost" size="sm" onClick={() => navigate(-1)} className="-ml-2"><ArrowLeft className="size-4" /> Back</Button>
-        {isStaff && (
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" asChild><Link to={`/knowledge-base/${article.id}/edit`}><Pencil className="size-4" /> Edit</Link></Button>
-            <Button size="sm" variant="destructive" onClick={() => { if (confirm('Delete this article?')) deleteMutation.mutate(); }}><Trash2 className="size-4" /></Button>
-          </div>
-        )}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isStaff && (
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" asChild><Link to={`/knowledge-base/${article.id}/edit`}><Pencil className="size-4" /> Edit</Link></Button>
+              <Button size="sm" variant="destructive" onClick={() => { if (confirm('Delete this article?')) deleteMutation.mutate(); }}><Trash2 className="size-4" /></Button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div>

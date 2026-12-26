@@ -24,6 +24,7 @@ import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import ImportExportBar from '@/components/ImportExportBar';
 import { INACTIVE_CLIENT_HINT, useClientInactive } from '@/lib/clientStatus';
+import ScreenHelp from '@/components/ScreenHelp';
 import KbSuggest from '@/components/KbSuggest';
 
 interface TemplateSummary { id: string; name: string; }
@@ -426,6 +427,7 @@ function TicketList() {
         {/* Knowledge Base search — provider staff only (client request). */}
         {isProviderStaff && <KbSuggest className="mt-1 min-w-60 flex-1" />}
         <div className="flex items-center gap-2 max-md:flex-wrap">
+          <ScreenHelp />
           {/* Admin only: the template is SSP's Ticket Pending Report (open tickets carried over). */}
           {isAdmin && (
             <ImportExportBar

@@ -12,6 +12,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { BUG_SEVERITIES, BUG_SEVERITY_LABEL, type BugAccess } from './bugMeta';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const MAX_FILES = 5;
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -72,9 +73,12 @@ export default function BugCreatePage() {
 
   return (
     <div>
-      <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to={listUrl('/bug-reports')}><ArrowLeft className="size-4" /> All bug reports</Link>
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" asChild className="-ml-2">
+          <Link to={listUrl('/bug-reports')}><ArrowLeft className="size-4" /> All bug reports</Link>
+        </Button>
+        <ScreenHelp />
+      </div>
       <h1 className="mb-1 text-2xl font-bold text-foreground">Report a bug</h1>
       <p className="mb-5 flex items-center gap-1.5 text-sm text-muted-foreground">
         <Info className="size-4" />

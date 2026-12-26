@@ -16,6 +16,7 @@ import { useOptionValues } from '@/lib/optionLists';
 import { DAY_PARTS, LEAVE_TYPES, hoursText, minutesText, monthName, type LeaveDetail, type PermissionBalance } from './leaveMeta';
 import { BalancePanel } from './BalancePanel';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Person { id: string; name: string; employeeId?: string | null; isActive: boolean }
 
@@ -118,6 +119,7 @@ export default function LeaveFormPage() {
           </h1>
         </div>
         <div className="flex items-center gap-2">
+          <ScreenHelp />
           <Button variant="outline" onClick={() => navigate(listUrl('/leave'))}>Cancel</Button>
           <Button disabled={!!problem || save.isPending || over} title={problem ?? undefined} onClick={() => save.mutate()}>
             {isAdmin && recordApproved ? 'Record' : 'Submit request'}

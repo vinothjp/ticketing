@@ -28,6 +28,7 @@ import { servicesForm, servicesPayload, type ContractServicesValue } from '@/com
 import CoverageMeter, { wholeHrs } from '@/components/CoverageMeter';
 import { useAuth } from '../../context/AuthContext';
 import { useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Pool { allocated: number | null; used: number; left: number | null; unlimited?: boolean }
 interface Cov { end: string | null; label: string; pct: number; active: boolean }
@@ -250,9 +251,12 @@ export default function ClientProductPage() {
 
   return (
     <div>
-      <Button variant="ghost" size="sm" onClick={() => navigate(`/admin/clients/${companyId}`)} className="mb-3 -ml-2">
-        <ArrowLeft className="size-4" /> {company?.name ?? 'Client'} — products
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" onClick={() => navigate(`/admin/clients/${companyId}`)} className="mb-3 -ml-2">
+          <ArrowLeft className="size-4" /> {company?.name ?? 'Client'} — products
+        </Button>
+        <ScreenHelp />
+      </div>
 
       {/* Header */}
       <div className="mb-6 flex flex-wrap items-center gap-4">

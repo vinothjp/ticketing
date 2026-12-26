@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { iconFor } from './templateMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface TemplateSummary {
   id: string;
@@ -89,9 +90,12 @@ export default function TemplatesListPage() {
             Design the ticket forms your team fills in. Every active template appears in the New ticket dropdown.
           </p>
         </div>
-        <Button onClick={() => navigate('/admin/templates/new')}>
-          <Plus className="size-4" /> New template
-        </Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={() => navigate('/admin/templates/new')}>
+            <Plus className="size-4" /> New template
+          </Button>
+        </div>
       </div>
 
       {isLoading ? (

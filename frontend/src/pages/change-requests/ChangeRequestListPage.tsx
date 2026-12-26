@@ -38,6 +38,7 @@ import {
   type ChangeRequestSummary, type CrBucket, type CrTileTone,
   hidesCab, shownStage, stagesFor,
 } from './changeRequestMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const PAGE_SIZE = 10;
 
@@ -156,11 +157,14 @@ function ChangeRequestList() {
       <div className="mb-6 flex items-center justify-between max-md:flex-wrap max-md:gap-3">
         <h1 className="text-2xl font-bold text-foreground">Change Request</h1>
         {/* Only an Admin raises a CR for a customer (customers raise their own). */}
-        {isAdmin && (
-          <Button onClick={() => navigate('/change-requests/new')}>
-            <Plus className="size-4" /> New Change Request
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isAdmin && (
+            <Button onClick={() => navigate('/change-requests/new')}>
+              <Plus className="size-4" /> New Change Request
+            </Button>
+          )}
+        </div>
       </div>
 
       {crs.length > 0 && (

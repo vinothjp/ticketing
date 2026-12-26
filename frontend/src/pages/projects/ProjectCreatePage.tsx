@@ -20,6 +20,7 @@ import {
 } from './projectMeta';
 import { staffLabel } from '@/lib/staffLabel';
 import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const NONE = '__none__';
 // Long lists (manager, client, template, currency) are typeable and show this many rows before scrolling.
@@ -91,9 +92,12 @@ export default function ProjectCreatePage() {
 
   return (
     <div className="w-full">
-      <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/projects'))} className="mb-1 -ml-2">
-        <ArrowLeft className="size-4" /> All projects
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/projects'))} className="mb-1 -ml-2">
+          <ArrowLeft className="size-4" /> All projects
+        </Button>
+        <ScreenHelp />
+      </div>
 
       <div className="mb-4">
         <h1 className="text-2xl font-bold tracking-tight">New Project</h1>

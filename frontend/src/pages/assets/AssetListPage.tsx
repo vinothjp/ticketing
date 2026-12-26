@@ -25,6 +25,7 @@ import { RETURN_CONDITIONS, RETENTIONS, assetConditionLabel, assetConditionPill,
 import type { Employee } from '../employees/employeeMeta';
 import { assetState, assetStateLabel, assetStatePill, ASSET_STATES } from './assetMeta';
 import type { Asset } from './assetMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const PAGE_SIZE = 25;
 
@@ -193,12 +194,15 @@ function AssetList() {
 
   return (
     <div className="w-full">
-      <div className="mb-4 min-w-0">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0 min-w-0">
         <h1 className="text-2xl font-bold tracking-tight">Asset Master</h1>
         <p className="text-sm text-muted-foreground">
           {rows.length} {rows.length === 1 ? 'asset' : 'assets'}. Each is one physical unit,
           identified by its own asset ID.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       {/* Filters have their own bar rather than living in the column headings —

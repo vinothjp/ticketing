@@ -23,11 +23,14 @@ export default function TaskComments({
   taskId,
   placeholder = 'Add a comment…',
   emptyLabel = 'No comments yet.',
+  readOnly = false,
 }: {
   ticketId: string;
   taskId?: string;
   placeholder?: string;
   emptyLabel?: string;
+  /** Read the thread only — no box to post (a client's account manager). */
+  readOnly?: boolean;
 }) {
   const qc = useQueryClient();
   const { user } = useAuth();
@@ -115,7 +118,7 @@ export default function TaskComments({
           </div>
         ))
       )}
-      {files.length > 0 && (
+      {!readOnly && files.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {files.map((f, i) => (
             <span key={`${f.name}-${i}`} className="flex max-w-64 items-center gap-1 rounded-full border bg-background px-2.5 py-1 text-xs" title={f.name}>
@@ -127,7 +130,7 @@ export default function TaskComments({
           ))}
         </div>
       )}
-      <div className="flex gap-2">
+      {!readOnly && <div className="flex gap-2">
         {canAttach && (
           <>
             <input ref={fileInput} type="file" multiple className="hidden" onChange={(e) => addFiles(e.target.files)} />
@@ -149,7 +152,7 @@ export default function TaskComments({
           placeholder={placeholder}
         />
         <Button size="sm" onClick={submit} disabled={!ready || post.isPending}>Post</Button>
-      </div>
+      </div>}
     </div>
   );
 }

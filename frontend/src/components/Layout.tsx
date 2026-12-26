@@ -381,8 +381,9 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
     queryFn: async () => (await api.get('/api/my-transports/access')).data,
     enabled: !!user && isCustomerAdmin && !isAdmin,
   });
-  // Anyone with people reporting to them gets the My Team screen.
-  const { data: teamAccess } = useQuery<{ hasTeam: boolean }>({
+  // Anyone with people reporting to them gets the My Team screen — and so does a
+  // client's account manager or project manager, for their clients' tickets.
+  const { data: teamAccess } = useQuery<{ hasTeam: boolean; hasClients?: boolean }>({
     queryKey: ['team-access', user?.id],
     queryFn: async () => (await api.get('/api/team/access')).data,
     enabled: !!user && !isSuperAdmin && !isCustomer,
@@ -443,7 +444,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
         }
         return groups;
       })();
-  const navGroups = teamAccess?.hasTeam
+  const navGroups = teamAccess?.hasTeam || teamAccess?.hasClients
     ? baseNavGroups.map((group) =>
         group.label === 'Workspace'
           ? { ...group, items: [...group.items.slice(0, 2), { to: '/team', label: 'My Team', icon: Network }, ...group.items.slice(2)] }

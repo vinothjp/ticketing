@@ -121,6 +121,8 @@ interface TicketDetail {
   techTeamViewer?: boolean;
   /** Seen only because someone reporting to the viewer is on it — read, comment, chat. */
   teamViewer?: boolean;
+  /** Seen only as the client's account manager — read only (client request). */
+  accountViewer?: boolean;
   /** The viewer may hand it to someone in their own team. */
   teamReassign?: boolean;
   /** A technical task was raised — the Resolution tab's time becomes optional. */
@@ -611,7 +613,9 @@ export default function TicketDetailPage() {
   const statusFrozen = statusMeaning === 'closed' || finished;
   // The technical team works from Tasks, Conversation, Approvals and Comments only
   // (client request; the server refuses the rest).
-  const mayEditTicket = isStaff && !ticket.techTeamViewer && !ticket.teamViewer;
+  // A client's account manager reads their clients' tickets and changes nothing.
+  const readOnlyViewer = !!ticket.accountViewer;
+  const mayEditTicket = isStaff && !ticket.techTeamViewer && !ticket.teamViewer && !readOnlyViewer;
   // A manager reassigns within their own team, whatever else is read-only to them.
   const teamReassign = isStaff && ticket.teamReassign === true;
   const mayEditPanel = mayEditTicket && ticket.mayEditPanel !== false;
@@ -773,7 +777,7 @@ export default function TicketDetailPage() {
                 <Save className="size-4" /> {saveMutation.isPending ? 'Saving…' : 'Save'}
               </Button>
             )}
-            <Button className="shrink-0" onClick={() => setTab('conversation')}>Reply</Button>
+            {!readOnlyViewer && <Button className="shrink-0" onClick={() => setTab('conversation')}>Reply</Button>}
           </div>
         </div>
       </div>
@@ -1148,7 +1152,7 @@ export default function TicketDetailPage() {
                         <div>
                           <div className="mb-1 text-xs text-muted-foreground">Module</div>
                           <div className="text-sm text-foreground">{ticket.moduleName ?? '—'}</div>
-                          {isStaff && !ticket.teamViewer && ownership && slaClockRunning && (
+                          {isStaff && !ticket.teamViewer && !readOnlyViewer && ownership && slaClockRunning && (
                             <ChangeModuleControl ticketId={ticket.id} ownership={ownership} disabled={dirty} />
                           )}
                         </div>
@@ -1167,7 +1171,7 @@ export default function TicketDetailPage() {
                       </>
                     )}
                     {/* Beside Module: clicking it opens the categories in a dialog. */}
-                    {isStaff && !ticket.teamViewer && tech && (
+                    {isStaff && !ticket.teamViewer && !readOnlyViewer && tech && (
                       <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} usesTransports={hasDeploymentModel(ticket.productName)} />
                     )}
 
@@ -1288,7 +1292,7 @@ export default function TicketDetailPage() {
             </TabsContent>
 
             <TabsContent value="conversation">
-              <ConversationTab ticketId={ticket.id} />
+              <ConversationTab ticketId={ticket.id} readOnly={readOnlyViewer} />
             </TabsContent>
             <TabsContent value="resolution">
               <ResolutionTab
@@ -1333,7 +1337,7 @@ export default function TicketDetailPage() {
                 // grid then marks the rows that blocked it.
                 hintNonce={taskHint}
                 settled={!slaClockRunning}
-                viewOnly={ticket.teamViewer}
+                viewOnly={ticket.teamViewer || readOnlyViewer}
                 timeOptional={!!ticket.chargeByEstimate}
                 usesTransports={hasDeploymentModel(ticket.productName)}
               />
@@ -1341,7 +1345,7 @@ export default function TicketDetailPage() {
             <TabsContent value="approvals">
               <ApprovalsTab
                 ticketId={ticket.id}
-                viewOnly={ticket.teamViewer}
+                viewOnly={ticket.teamViewer || readOnlyViewer}
                 // Editing/withdrawing a request belongs to the side that asked for it:
                 // a tenant Admin or the agent holding this ticket. Mirrors the server gate.
                 canManage={isTenantAdmin || ticket.technicians.some((t) => t.user.id === user?.id)}
@@ -1361,7 +1365,7 @@ export default function TicketDetailPage() {
             </TabsContent>
 
             <TabsContent value="comments">
-              <CommentsTab ticketId={ticket.id} isStaff={isStaff} />
+              <CommentsTab ticketId={ticket.id} isStaff={isStaff} readOnly={readOnlyViewer} />
             </TabsContent>
 
             <TabsContent value="history">

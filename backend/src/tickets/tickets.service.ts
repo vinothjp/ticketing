@@ -1386,7 +1386,7 @@ export class TicketsService {
   private async visibleTicketWhere(
     clientId: string,
     viewer: TicketViewer,
-    opts: { withTeam?: boolean } = {},
+    opts: { withTeam?: boolean; withAccounts?: boolean } = {},
   ): Promise<Prisma.TicketWhereInput> {
     // A manager also sees the live tickets of everyone reporting to them,
     // directly or indirectly (client request). `withTeam: false` asks what they
@@ -1400,6 +1400,11 @@ export class TicketsService {
     // The functional head keeps seeing the tickets they head after handing one on
     // (client request — a reassignment doesn't take the head's rights away).
     const headed = !isCustomerSide(viewer) && !isAdmin(viewer) ? await headedScopes(this.prisma, clientId, viewer.id) : [];
+    // An account manager sees every live ticket of the clients they manage
+    // (client request — their Overview dashboard and My Team screen).
+    const accounts = opts.withAccounts !== false && !isCustomerSide(viewer) && !isAdmin(viewer)
+      ? await this.managedClients(clientId, viewer.id)
+      : [];
     return {
       clientId,
       ...(isCustomerAdmin(viewer)
@@ -1440,6 +1445,9 @@ export class TicketsService {
               ...(headed.length
                 ? [{ approvalStatus: { in: ['NONE', 'APPROVED'] }, OR: headed }]
                 : []),
+              ...(accounts.length
+                ? [{ approvalStatus: { in: ['NONE', 'APPROVED'] }, customerCompanyId: { in: accounts } }]
+                : []),
               ...(team.length ? [teamTicketWhere(team)] : []),
             ],
           }),
@@ -1465,6 +1473,19 @@ export class TicketsService {
     if (!(await this.teamOnTicket(ticketId, clientId, viewer)).length) return false;
     const direct = await this.visibleTicketWhere(clientId, viewer, { withTeam: false });
     return !(await this.prisma.ticket.count({ where: { AND: [direct, { id: ticketId }] } }));
+  }
+
+  /**
+   * The viewer sees this ticket only as its client's account manager — read only
+   * (client request): `TeamViewerInterceptor` refuses every write to it.
+   */
+  async isAccountOnlyViewer(ticketId: string, clientId: string, viewer: TicketViewer | undefined): Promise<boolean> {
+    if (!viewer || isCustomerSide(viewer) || isAdmin(viewer)) return false;
+    const accounts = await this.managedClients(clientId, viewer.id);
+    if (!accounts.length) return false;
+    if (!(await this.prisma.ticket.count({ where: { id: ticketId, clientId, customerCompanyId: { in: accounts } } }))) return false;
+    const otherwise = await this.visibleTicketWhere(clientId, viewer, { withAccounts: false });
+    return !(await this.prisma.ticket.count({ where: { AND: [otherwise, { id: ticketId }] } }));
   }
 
   /**
@@ -1931,6 +1952,8 @@ export class TicketsService {
       techTeamViewer: await this.isTechTeamViewer(ticket, clientId, viewer),
       // Seen only through the manager chain: read, comment, chat and (below) reassign.
       teamViewer: await this.isTeamOnlyViewer(id, clientId, viewer),
+      // Seen only as the client's account manager: read only.
+      accountViewer: await this.isAccountOnlyViewer(id, clientId, viewer),
       teamReassign: !!(await this.teamReassignIds(ticket, clientId, viewer)).length,
       // A technical task makes the Resolution tab's time optional (as `assertTimeLogged`).
       hasTechnicalTask: await this.hasTechnicalTask(id),
@@ -2008,7 +2031,7 @@ export class TicketsService {
     const ownRequest = !!viewer && ticket.createdBy === viewer.id;
     const reopenApprover = !!viewer && ticket.reopenApproverUserId === viewer.id;
     if (viewer && !isAdmin(viewer) && !ownRequest && !reopenApprover && !ticket.technicians.some((t) => t.user.id === viewer.id)) {
-      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead, isTeamManager] = await Promise.all([
+      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead, isTeamManager, isAccountManager] = await Promise.all([
         this.prisma.ticketApproval.findFirst({
           where: { ticketId: id, approverUserId: viewer.id },
           select: { id: true },
@@ -2031,8 +2054,15 @@ export class TicketsService {
           : false,
         // Someone reporting to the viewer is on it (same rule as `visibleTicketWhere`).
         this.teamOnTicket(id, clientId, viewer).then((team) => team.length > 0),
+        // The client's account manager, on a live ticket (same rule as `visibleTicketWhere`).
+        ticket.customerCompanyId && ['NONE', 'APPROVED'].includes(ticket.approvalStatus)
+          ? this.prisma.customerCompany.findFirst({
+              where: { id: ticket.customerCompanyId, clientId, accountManagerId: viewer.id },
+              select: { id: true },
+            })
+          : null,
       ]);
-      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant && !isFunctionalHead && !isTeamManager) {
+      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant && !isFunctionalHead && !isTeamManager && !isAccountManager) {
         throw new NotFoundException('Ticket not found');
       }
     }
@@ -3934,6 +3964,14 @@ export class TicketsService {
     } catch (err) {
       this.logger.error(`Failed to alert the project manager of unassigned ${t.ticketNumber}`, err instanceof Error ? err.stack : String(err));
     }
+  }
+
+  /** The clients this user is account manager of — whose live tickets they see. */
+  private async managedClients(clientId: string, userId: string) {
+    const rows = await this.prisma.customerCompany.findMany({
+      where: { clientId, accountManagerId: userId }, select: { id: true },
+    });
+    return rows.map((r) => r.id);
   }
 
   /**

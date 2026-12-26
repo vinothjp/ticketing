@@ -15,7 +15,7 @@ import type { Task } from './TasksTab';
  * Tasks are staff-only, so a customer sees the ticket thread alone — the task
  * query is skipped for them and the API filters task comments out regardless.
  */
-export default function CommentsTab({ ticketId, isStaff }: { ticketId: string; isStaff: boolean }) {
+export default function CommentsTab({ ticketId, isStaff, readOnly = false }: { ticketId: string; isStaff: boolean; readOnly?: boolean }) {
   const { data: comments = [] } = useTicketComments(ticketId);
   const { data: tasks = [] } = useQuery<Task[]>({
     queryKey: ['ticket-tasks', ticketId],
@@ -38,6 +38,7 @@ export default function CommentsTab({ ticketId, isStaff }: { ticketId: string; i
           ticketId={ticketId}
           placeholder="Add a comment on this ticket…"
           emptyLabel="No comments on the ticket yet."
+          readOnly={readOnly}
         />
       </section>
 
@@ -64,6 +65,7 @@ export default function CommentsTab({ ticketId, isStaff }: { ticketId: string; i
                   taskId={t.id}
                   placeholder="Reply on this task…"
                   emptyLabel="No comments on this task yet."
+                  readOnly={readOnly}
                 />
               </div>
             ))

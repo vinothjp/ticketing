@@ -18,8 +18,91 @@ export class TeamService {
   constructor(private prisma: PrismaService) {}
 
   async access(clientId: string, userId: string) {
-    const reports = await this.prisma.user.count({ where: { clientId, managerId: userId, customerCompanyId: null } });
-    return { hasTeam: reports > 0 };
+    const [reports, accounts, products] = await Promise.all([
+      this.prisma.user.count({ where: { clientId, managerId: userId, customerCompanyId: null } }),
+      this.prisma.customerCompany.count({ where: { clientId, accountManagerId: userId } }),
+      this.prisma.customerCompanyProduct.count({ where: { productManagerId: userId, customerCompany: { clientId } } }),
+    ]);
+    // A client's account manager or project manager gets the screen too, for
+    // their clients' tickets — whether or not anyone reports to them (client request).
+    return { hasTeam: reports > 0, hasClients: accounts + products > 0 };
+  }
+
+  /**
+   * Every live ticket of the clients this user looks after: all of a client's
+   * tickets as its account manager, a client product's as its project manager.
+   * `open` (the default) leaves out finished ones; otherwise the newest 1000.
+   */
+  async clientTickets(clientId: string, userId: string, scope: string | undefined) {
+    const [accounts, products] = await Promise.all([
+      this.prisma.customerCompany.findMany({ where: { clientId, accountManagerId: userId }, select: { id: true } }),
+      this.prisma.customerCompanyProduct.findMany({
+        where: { productManagerId: userId, customerCompany: { clientId } },
+        select: { customerCompanyId: true, productId: true },
+      }),
+    ]);
+    const accountIds = new Set(accounts.map((a) => a.id));
+    const productKeys = new Set(products.map((p) => `${p.customerCompanyId}|${p.productId}`));
+    if (!accountIds.size && !productKeys.size) return { tickets: [] };
+
+    const [statuses, priorities] = await Promise.all(
+      ['ticketStatus', 'priority'].map((listKey) =>
+        this.prisma.picklistOption.findMany({ where: { clientId, listKey }, select: { value: true, label: true } }),
+      ),
+    );
+    const labels = (rows: { value: string; label: string | null }[]) =>
+      new Map(rows.map((r) => [r.value, (r.label ?? r.value).trim()]));
+    const statusLabel = labels(statuses);
+    const priorityLabel = labels(priorities);
+    const finished = (status: string) => FINISHED_TICKET_LABELS.includes((statusLabel.get(status) ?? status).toLowerCase());
+    const openOnly = scope !== 'all';
+
+    const rows = await this.prisma.ticket.findMany({
+      where: {
+        clientId,
+        approvalStatus: { in: ['NONE', 'APPROVED'] },
+        OR: [
+          ...(accountIds.size ? [{ customerCompanyId: { in: [...accountIds] } }] : []),
+          ...products.map((p) => ({ customerCompanyId: p.customerCompanyId, productId: p.productId })),
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: openOnly ? undefined : 1000,
+      select: {
+        id: true, ticketNumber: true, subject: true, ticketStatus: true, priority: true,
+        createdAt: true, dueDate: true, customerCompanyId: true, productId: true,
+        customerCompany: { select: { name: true } },
+        technicians: { select: { user: { select: { name: true, username: true } } } },
+      },
+    });
+    const kept = openOnly ? rows.filter((t) => !finished(t.ticketStatus)) : rows;
+    const productIds = [...new Set(kept.map((t) => t.productId).filter((id): id is string => !!id))];
+    const productNames = new Map(productIds.length
+      ? (await this.prisma.product.findMany({ where: { id: { in: productIds }, clientId }, select: { id: true, name: true } }))
+          .map((p) => [p.id, p.name] as const)
+      : []);
+    const now = Date.now();
+    return {
+      tickets: kept.map((t) => {
+        const agent = t.technicians[0]?.user;
+        return {
+          id: t.id,
+          ticketNumber: t.ticketNumber,
+          subject: t.subject,
+          status: statusLabel.get(t.ticketStatus) ?? t.ticketStatus,
+          priority: t.priority ? priorityLabel.get(t.priority) ?? t.priority : null,
+          client: t.customerCompany?.name ?? null,
+          product: t.productId ? productNames.get(t.productId) ?? null : null,
+          agent: agent ? agent.name?.trim() || agent.username : null,
+          createdAt: t.createdAt,
+          dueDate: t.dueDate,
+          overdue: !!t.dueDate && t.dueDate.getTime() < now && !finished(t.ticketStatus),
+          // Why it is listed: the whole client (account manager), this product (project manager).
+          asAccountManager: accountIds.has(t.customerCompanyId ?? ''),
+          asProjectManager: productKeys.has(`${t.customerCompanyId}|${t.productId}`),
+        };
+      }),
+    };
   }
 
   async overview(clientId: string, userId: string) {

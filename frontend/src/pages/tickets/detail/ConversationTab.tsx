@@ -27,7 +27,7 @@ interface Message {
   attachments: MessageAttachment[];
 }
 
-export default function ConversationTab({ ticketId }: { ticketId: string }) {
+export default function ConversationTab({ ticketId, readOnly = false }: { ticketId: string; readOnly?: boolean }) {
   const { fmtDateTime } = useDateFormat();
   const qc = useQueryClient();
   const { user } = useAuth();
@@ -67,8 +67,8 @@ export default function ConversationTab({ ticketId }: { ticketId: string }) {
 
   return (
     <div className="space-y-5">
-      {/* Composer */}
-      <div className="rounded-lg border p-3">
+      {/* Composer — none for a read-only viewer (a client's account manager). */}
+      {!readOnly && <div className="rounded-lg border p-3">
         <div className="mb-2 flex items-center gap-2">
           <Select value={channel} onValueChange={(v) => setChannel(v as 'EMAIL' | 'INTERNAL' | 'STAFF')}>
             <SelectTrigger className="h-8 w-44"><SelectValue placeholder="Chat" /></SelectTrigger>
@@ -112,7 +112,7 @@ export default function ConversationTab({ ticketId }: { ticketId: string }) {
             <Send className="size-4" /> {send.isPending ? 'Sending…' : channel === 'EMAIL' ? 'Send email' : channel === 'STAFF' ? 'Send internal' : 'Send chat'}
           </Button>
         </div>
-      </div>
+      </div>}
 
       {/* Thread */}
       {messages.length === 0 ? (

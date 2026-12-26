@@ -35,6 +35,7 @@ import { ClientVisitsPanel } from '../client-visits/ClientVisitsPanel';
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
+import KbSuggest from '@/components/KbSuggest';
 
 interface TicketDetail {
   id: string;
@@ -698,9 +699,20 @@ export default function TicketDetailPage() {
 
   return (
     <div>
-      <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to={listUrl('/tickets')}><ArrowLeft className="size-4" /> All tickets</Link>
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" asChild className="-ml-2">
+          <Link to={listUrl('/tickets')}><ArrowLeft className="size-4" /> All tickets</Link>
+        </Button>
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          {/* Knowledge Base search — provider staff only (client request). */}
+          {isStaff && (
+            <KbSuggest
+              className="max-w-sm"
+              ticket={{ subject: ticket.subject, description: ticket.description, productName: ticket.productName, moduleName: ticket.moduleName }}
+            />
+          )}
+        </div>
+      </div>
 
       {/* Ticket identity, the contract pool and Reply stay put while the body
           scrolls. `--app-top` clears Layout's own sticky header and tab strip; the negative margin

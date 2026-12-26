@@ -24,6 +24,7 @@ import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import ImportExportBar from '@/components/ImportExportBar';
 import { INACTIVE_CLIENT_HINT, useClientInactive } from '@/lib/clientStatus';
+import KbSuggest from '@/components/KbSuggest';
 
 interface TemplateSummary { id: string; name: string; }
 interface CompanyOption { id: string; name: string; }
@@ -77,6 +78,7 @@ function TicketList() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const isAdmin = !!user?.roles.includes('Admin');
+  const isProviderStaff = !!user?.roles.some((r) => r === 'Admin' || r === 'Viewer' || r === 'Manager');
   const [searchParams] = useSearchParams();
 
   // Admins can reassign technicians inline from the list; each row's menu loads
@@ -421,6 +423,8 @@ function TicketList() {
               : `${sorted.length} of ${scoped.length}`}
           </p>
         </div>
+        {/* Knowledge Base search — provider staff only (client request). */}
+        {isProviderStaff && <KbSuggest className="mt-1 min-w-60 flex-1" />}
         <div className="flex items-center gap-2 max-md:flex-wrap">
           {/* Admin only: the template is SSP's Ticket Pending Report (open tickets carried over). */}
           {isAdmin && (

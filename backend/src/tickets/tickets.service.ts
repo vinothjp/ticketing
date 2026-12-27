@@ -37,7 +37,7 @@ import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedC
 import { logCrActivity } from '../change-requests/cr-activity';
 import { teamIds, teamTicketWhere } from './team-scope';
 import { functionalHead, functionalTeam, headedScopes, isFunctionalOwner, techAssistanceEnabled } from './tech-assistance';
-import { closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
+import { AWAITING_SAP_LABEL, closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
 
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
@@ -84,13 +84,16 @@ const AWAITING_CLIENT_STATUS = 'awaiting end-user response';
 /** Waiting on someone else: pauses escalation too. */
 const ON_HOLD_STATUS = 'on hold';
 /**
- * Waiting on SAP (client request): like On Hold — not the agent's load, never
- * escalated, nothing moves it on but the agent — and the SLA clock pauses, as
- * for the client. The move into it needs a note of what SAP owes (`sapNote`).
+ * Not feasible — awaiting SAP (client request, reworked): **final, like Rejected** —
+ * status, agent, tasks, time and Resolve never change again, Admins included — and
+ * counted with the resolved / closed tickets. The move into it needs a note of
+ * what SAP owes (`sapNote`), nothing else. Its SLA clock stops for good.
  */
-const AWAITING_SAP_STATUS = 'currently not feasible - awaiting from sap';
-/** The statuses that stop the SLA clock while a ticket stands in them. */
-const SLA_PAUSING_STATUSES = [AWAITING_CLIENT_STATUS, AWAITING_SAP_STATUS];
+const AWAITING_SAP_STATUS = AWAITING_SAP_LABEL;
+/** The statuses that stop the SLA clock while a ticket stands in them (and resume it on leaving). */
+const SLA_PAUSING_STATUSES = [AWAITING_CLIENT_STATUS];
+/** Final statuses: the ticket takes no further change of any kind (client request). */
+const FINAL_STATUS_LABELS = ['rejected', DUPLICATE_LABEL, AWAITING_SAP_STATUS];
 /** Being worked on: tells the client so (template 7); where a client's response returns it. */
 const IN_PROGRESS_STATUS = 'in progress';
 
@@ -1386,7 +1389,7 @@ export class TicketsService {
   private async visibleTicketWhere(
     clientId: string,
     viewer: TicketViewer,
-    opts: { withTeam?: boolean } = {},
+    opts: { withTeam?: boolean; withAccounts?: boolean } = {},
   ): Promise<Prisma.TicketWhereInput> {
     // A manager also sees the live tickets of everyone reporting to them,
     // directly or indirectly (client request). `withTeam: false` asks what they
@@ -1400,6 +1403,11 @@ export class TicketsService {
     // The functional head keeps seeing the tickets they head after handing one on
     // (client request — a reassignment doesn't take the head's rights away).
     const headed = !isCustomerSide(viewer) && !isAdmin(viewer) ? await headedScopes(this.prisma, clientId, viewer.id) : [];
+    // An account manager sees every live ticket of the clients they manage
+    // (client request — their Overview dashboard and My Team screen).
+    const accounts = opts.withAccounts !== false && !isCustomerSide(viewer) && !isAdmin(viewer)
+      ? await this.managedClients(clientId, viewer.id)
+      : [];
     return {
       clientId,
       ...(isCustomerAdmin(viewer)
@@ -1440,6 +1448,9 @@ export class TicketsService {
               ...(headed.length
                 ? [{ approvalStatus: { in: ['NONE', 'APPROVED'] }, OR: headed }]
                 : []),
+              ...(accounts.length
+                ? [{ approvalStatus: { in: ['NONE', 'APPROVED'] }, customerCompanyId: { in: accounts } }]
+                : []),
               ...(team.length ? [teamTicketWhere(team)] : []),
             ],
           }),
@@ -1465,6 +1476,19 @@ export class TicketsService {
     if (!(await this.teamOnTicket(ticketId, clientId, viewer)).length) return false;
     const direct = await this.visibleTicketWhere(clientId, viewer, { withTeam: false });
     return !(await this.prisma.ticket.count({ where: { AND: [direct, { id: ticketId }] } }));
+  }
+
+  /**
+   * The viewer sees this ticket only as its client's account manager — read only
+   * (client request): `TeamViewerInterceptor` refuses every write to it.
+   */
+  async isAccountOnlyViewer(ticketId: string, clientId: string, viewer: TicketViewer | undefined): Promise<boolean> {
+    if (!viewer || isCustomerSide(viewer) || isAdmin(viewer)) return false;
+    const accounts = await this.managedClients(clientId, viewer.id);
+    if (!accounts.length) return false;
+    if (!(await this.prisma.ticket.count({ where: { id: ticketId, clientId, customerCompanyId: { in: accounts } } }))) return false;
+    const otherwise = await this.visibleTicketWhere(clientId, viewer, { withAccounts: false });
+    return !(await this.prisma.ticket.count({ where: { AND: [otherwise, { id: ticketId }] } }));
   }
 
   /**
@@ -1498,7 +1522,8 @@ export class TicketsService {
         technicians: {
           include: { user: { select: { id: true, username: true, name: true } } },
         },
-        customerCompany: { select: { id: true, name: true } },
+        // Region: the ticket list's Region filter (the client's own free text).
+        customerCompany: { select: { id: true, name: true, region: true } },
       },
     });
     // `managedByMe`: the viewer is the project manager of this ticket's client
@@ -1657,7 +1682,8 @@ export class TicketsService {
         // one exception is Resolved (SSP's "Solution Provided", client request):
         // it comes in resolved from now, with a note saying where the solution was.
         const resolvedByImport = lower(status.label) === 'resolved';
-        if (FINISHING_STATUS_LABELS.includes(lower(status.label)) && !resolvedByImport) {
+        // An SSP ticket waiting on SAP comes in as it stands — final, with its note.
+        if (FINISHING_STATUS_LABELS.includes(lower(status.label)) && !resolvedByImport && lower(status.label) !== AWAITING_SAP_STATUS) {
           throw new BadRequestException(`Ticket Status: ${status.label} tickets can't be imported`);
         }
 
@@ -1755,7 +1781,7 @@ export class TicketsService {
       include: {
         template: { select: { name: true } },
         technicians: { include: { user: { select: { username: true, name: true } } } },
-        customerCompany: { select: { name: true } },
+        customerCompany: { select: { name: true, region: true } },
       },
     });
 
@@ -1827,6 +1853,7 @@ export class TicketsService {
       department: t.department,
       // An internal ticket reads "Internal Ticket / <provider>", as on every screen.
       customerCompanyName: t.customerCompany?.name ?? t.customerName ?? (providerName ? `Internal Ticket / ${providerName}` : 'Internal Ticket'),
+      region: t.customerCompany?.region ?? null,
       productName: t.productId ? productNames.get(t.productId) ?? '' : '',
       moduleName: t.moduleId ? moduleNames.get(t.moduleId) ?? '' : '',
       consultantType: issueTypeLabel(t.consultantType),
@@ -1929,6 +1956,8 @@ export class TicketsService {
       techTeamViewer: await this.isTechTeamViewer(ticket, clientId, viewer),
       // Seen only through the manager chain: read, comment, chat and (below) reassign.
       teamViewer: await this.isTeamOnlyViewer(id, clientId, viewer),
+      // Seen only as the client's account manager: read only.
+      accountViewer: await this.isAccountOnlyViewer(id, clientId, viewer),
       teamReassign: !!(await this.teamReassignIds(ticket, clientId, viewer)).length,
       // A technical task makes the Resolution tab's time optional (as `assertTimeLogged`).
       hasTechnicalTask: await this.hasTechnicalTask(id),
@@ -2006,7 +2035,7 @@ export class TicketsService {
     const ownRequest = !!viewer && ticket.createdBy === viewer.id;
     const reopenApprover = !!viewer && ticket.reopenApproverUserId === viewer.id;
     if (viewer && !isAdmin(viewer) && !ownRequest && !reopenApprover && !ticket.technicians.some((t) => t.user.id === viewer.id)) {
-      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead, isTeamManager] = await Promise.all([
+      const [isApprover, isTaskAssignee, isProjectManager, isTechConsultant, isFunctionalHead, isTeamManager, isAccountManager] = await Promise.all([
         this.prisma.ticketApproval.findFirst({
           where: { ticketId: id, approverUserId: viewer.id },
           select: { id: true },
@@ -2029,8 +2058,15 @@ export class TicketsService {
           : false,
         // Someone reporting to the viewer is on it (same rule as `visibleTicketWhere`).
         this.teamOnTicket(id, clientId, viewer).then((team) => team.length > 0),
+        // The client's account manager, on a live ticket (same rule as `visibleTicketWhere`).
+        ticket.customerCompanyId && ['NONE', 'APPROVED'].includes(ticket.approvalStatus)
+          ? this.prisma.customerCompany.findFirst({
+              where: { id: ticket.customerCompanyId, clientId, accountManagerId: viewer.id },
+              select: { id: true },
+            })
+          : null,
       ]);
-      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant && !isFunctionalHead && !isTeamManager) {
+      if (!isApprover && !isTaskAssignee && !isProjectManager && !isTechConsultant && !isFunctionalHead && !isTeamManager && !isAccountManager) {
         throw new NotFoundException('Ticket not found');
       }
     }
@@ -2137,8 +2173,8 @@ export class TicketsService {
     if (label === 'resolved' || label === 'closed') {
       throw new BadRequestException(`This ticket is ${label} — reopen it before ${action}`);
     }
-    if (label === DUPLICATE_LABEL || label === 'rejected') {
-      throw new BadRequestException(`This ticket is ${label === 'rejected' ? 'Rejected' : 'marked Duplicate'} — it takes no further work`);
+    if (FINAL_STATUS_LABELS.includes(label)) {
+      throw new BadRequestException(`This ticket is ${await this.statusDisplay(clientId, ticket.ticketStatus)} — it takes no further work`);
     }
   }
 
@@ -2244,9 +2280,9 @@ export class TicketsService {
     let duplicateOf: { id: string; ticketNumber: string } | null = null;
     if (dto.ticketStatus && dto.ticketStatus !== ticket.ticketStatus) {
       const current = await this.statusLabel(clientId, ticket.ticketStatus);
-      // Rejected and Duplicate are final (client request) — for Admins too; the
-      // client raises a new ticket instead.
-      if (current === 'rejected' || current === DUPLICATE_LABEL) {
+      // Rejected, Duplicate and Awaiting from SAP are final (client request) — for
+      // Admins too; the client raises a new ticket instead.
+      if (FINAL_STATUS_LABELS.includes(current)) {
         throw new BadRequestException(
           `This ticket is ${await this.statusDisplay(clientId, ticket.ticketStatus)} — that is final. Raise a new ticket instead.`,
         );
@@ -2761,7 +2797,7 @@ export class TicketsService {
     // changes again only once it is reopened. Read off the live status label,
     // like the status freeze, so it holds again after every reopen → close round.
     const agentLabel = await this.statusLabel(clientId, ticket.ticketStatus);
-    if (agentLabel === 'rejected' || agentLabel === DUPLICATE_LABEL) {
+    if (FINAL_STATUS_LABELS.includes(agentLabel)) {
       throw new BadRequestException('This ticket is finished — its assigned agent can no longer change');
     }
     if (agentLabel === 'closed') {
@@ -3131,7 +3167,7 @@ export class TicketsService {
     // Resolved — the same freeze as the status dropdown.
     {
       const now = await this.statusLabel(clientId, ticket.ticketStatus);
-      if (now === 'rejected' || now === DUPLICATE_LABEL) {
+      if (FINAL_STATUS_LABELS.includes(now)) {
         throw new BadRequestException('This ticket is finished — it cannot be resolved');
       }
     }
@@ -3604,6 +3640,7 @@ export class TicketsService {
       ...byLabel('closed', 'Closed'),
       ...byLabel('rejected', 'Rejected'),
       ...byLabel('duplicate', 'Duplicate'),
+      ...byLabel(AWAITING_SAP_STATUS, 'Currently Not Feasible - Awaiting from SAP'),
       'Rejected',
     ])];
   }
@@ -3932,6 +3969,14 @@ export class TicketsService {
     } catch (err) {
       this.logger.error(`Failed to alert the project manager of unassigned ${t.ticketNumber}`, err instanceof Error ? err.stack : String(err));
     }
+  }
+
+  /** The clients this user is account manager of — whose live tickets they see. */
+  private async managedClients(clientId: string, userId: string) {
+    const rows = await this.prisma.customerCompany.findMany({
+      where: { clientId, accountManagerId: userId }, select: { id: true },
+    });
+    return rows.map((r) => r.id);
   }
 
   /**
@@ -4821,7 +4866,7 @@ export class TicketsService {
     const ticket = await this.findOne(id, clientId, viewer);
     await this.assertMayResolve(ticket, clientId, viewer);
     if (!(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) await this.assertNotTechTeam(ticket, clientId, viewer);
-    if (['closed', 'rejected', DUPLICATE_LABEL].includes(await this.statusLabel(clientId, ticket.ticketStatus))) {
+    if (['closed', ...FINAL_STATUS_LABELS].includes(await this.statusLabel(clientId, ticket.ticketStatus))) {
       throw new BadRequestException('This ticket is finished — its entries can no longer be edited');
     }
     const wl = await this.prisma.ticketWorklog.findFirst({ where: { id: worklogId, ticketId: id } });

@@ -6,7 +6,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { exportSheet } from '../lib/spreadsheet';
 import { ATTENDANCE_COLUMNS, type AttendanceSheetRow } from './attendance-sheet';
-import type { CheckInDto, CheckOutDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
+import type { CheckInDto, CheckOutDto, ExceptionDecisionDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
+import { LOCATION_TYPES } from './dto/attendance.dto';
+import { distanceMeters, distanceText, nearest } from '../lib/geo';
+import { isMarketingDepartment, TRIP_SOURCE } from './marketing';
 
 export type AttendanceActor = { id: string; clientId: string; roles: string[] };
 export type AttendanceFilters = { scope?: string; from?: string; to?: string; userId?: string; locationType?: string; durationBand?: string };
@@ -37,8 +40,13 @@ export const photoPath = (filename: string) => `/uploads/attendance/${filename}`
 /**
  * Attendance / Field Visit (client request): one check-in and one check-out a
  * day per internal staff member, each with a live photo and the GPS position.
- * Location is captured, never checked against an office; a customer visit only
- * names the customer — it is not linked to Client Visits (client decision).
+ * Location is captured, never checked against an office, and Marketing is
+ * recorded only. A customer visit is checked (client request): check-in must be
+ * within the radius of one of the client's locations — outside them the
+ * employee may ask for an exception, which an Admin approves or rejects — and
+ * check-out must be at a client's location: any branch of that client, or any
+ * other client's (client request), unless the day already went by exception.
+ * It is not linked to Client Visits (client decision).
  *
  * A day left open past its date is "Not checked out": the attendance stands,
  * and the employee later gives a reason and the time they left, which an Admin
@@ -87,7 +95,7 @@ export class AttendanceService {
   private async staffMember(actor: AttendanceActor) {
     const user = await this.prisma.user.findFirst({
       where: { id: actor.id, clientId: actor.clientId, customerCompanyId: null, isActive: true },
-      select: { id: true, name: true, username: true, employeeId: true },
+      select: { id: true, name: true, username: true, employeeId: true, department: true },
     });
     if (!user) throw new ForbiddenException('Attendance is for internal staff only');
     return user;
@@ -101,7 +109,9 @@ export class AttendanceService {
   }
 
   /** Where a day stands, as one label the screens and the export share. */
-  private status(r: { attendanceDate: string; checkOutAt: Date | null; missedStatus: string | null }, today: string) {
+  private status(r: { attendanceDate: string; checkOutAt: Date | null; missedStatus: string | null; exceptionStatus?: string | null }, today: string) {
+    if (r.exceptionStatus === 'REJECTED') return 'Check-in rejected — outside the customer location';
+    if (r.exceptionStatus === 'PENDING') return 'Check-in outside the customer location — awaiting approval';
     if (r.missedStatus === 'APPROVED') return 'Checked out (approved)';
     if (r.checkOutAt) return 'Checked out';
     if (r.attendanceDate >= today) return 'Checked in';
@@ -111,7 +121,7 @@ export class AttendanceService {
   }
 
   /** A row as the screens read it; the duration is withheld from the employee's own rows. */
-  private view<T extends { userId: string; durationMinutes: number | null; attendanceDate: string; checkOutAt: Date | null; missedStatus: string | null }>(
+  private view<T extends { userId: string; durationMinutes: number | null; attendanceDate: string; checkOutAt: Date | null; missedStatus: string | null; exceptionStatus?: string | null }>(
     r: T, actor: AttendanceActor, today: string,
     people?: Map<string, { name: string | null; username: string; employeeId: string | null }>,
   ) {
@@ -137,7 +147,11 @@ export class AttendanceService {
       this.prisma.attendance.findMany({
         where: {
           clientId: actor.clientId, userId: actor.id, checkOutAt: null, attendanceDate: { lt: today },
-          OR: [{ missedStatus: null }, { missedStatus: 'PENDING' }],
+          AND: [
+            { OR: [{ missedStatus: null }, { missedStatus: 'PENDING' }] },
+            // A rejected check-in is no attendance, so there is nothing to check out of.
+            { OR: [{ exceptionStatus: null }, { exceptionStatus: { not: 'REJECTED' } }] },
+          ],
         },
         orderBy: { attendanceDate: 'desc' },
       }),
@@ -145,6 +159,8 @@ export class AttendanceService {
     const missed = open;
     return {
       employee: { id: user.id, name: user.name?.trim() || user.username, employeeId: user.employeeId },
+      // Marketing staff's attendance comes from their trips — the screen shows that instead of check-in.
+      fromTrips: isMarketingDepartment(user.department),
       today,
       record: record ? this.view(record, actor, today) : null,
       missed: missed.map((r) => this.view(r, actor, today)),
@@ -154,10 +170,15 @@ export class AttendanceService {
   async checkIn(actor: AttendanceActor, dto: CheckInDto, file?: Express.Multer.File) {
     try {
       if (!file) throw new BadRequestException('Take your photo to check in');
-      await this.staffMember(actor);
+      const user = await this.staffMember(actor);
+      if (isMarketingDepartment(user.department)) {
+        throw new BadRequestException('Your attendance comes from your trips — start a trip on Travel & Client Visits.');
+      }
       const { latitude, longitude, accuracy } = this.coords(dto.latitude, dto.longitude, dto.accuracy);
       let customerCompanyId: string | null = null;
       let customerName: string | null = null;
+      let check: Awaited<ReturnType<AttendanceService['checkAgainstCustomer']>> | null = null;
+      let exceptionReason: string | null = null;
       if (dto.locationType === 'CUSTOMER_VISIT') {
         if (!dto.customerCompanyId) throw new BadRequestException('Choose the customer you are visiting');
         const company = await this.prisma.customerCompany.findFirst({
@@ -166,8 +187,30 @@ export class AttendanceService {
         if (!company) throw new BadRequestException('Choose one of your organization\'s customers');
         customerCompanyId = company.id;
         customerName = company.name;
+        check = await this.checkAgainstCustomer(company, latitude, longitude);
+        if (!check.inside) {
+          exceptionReason = dto.exceptionReason?.trim() || null;
+          // Refused with what the screen needs to offer "Request exception".
+          if (!exceptionReason) {
+            throw new BadRequestException({
+              statusCode: 400, error: 'Bad Request', code: 'OUTSIDE_LOCATION',
+              message: this.outsideMessage(company.name, check, accuracy),
+              distanceM: check.distanceM, locationName: check.locationName,
+            });
+          }
+        }
       }
       const today = this.dayIn(await this.timeZone(actor.clientId));
+      // A check-in an Admin rejected may be made again the same day; it replaces the rejected one.
+      const rejected = await this.prisma.attendance.findFirst({
+        where: { userId: actor.id, attendanceDate: today, exceptionStatus: 'REJECTED' },
+      });
+      if (rejected) {
+        await this.prisma.attendance.delete({ where: { id: rejected.id } });
+        for (const p of [rejected.checkInPhoto, rejected.checkOutPhoto]) {
+          if (p) await unlink(join(ATTENDANCE_UPLOADS, p.split('/').pop()!)).catch(() => undefined);
+        }
+      }
       try {
         const created = await this.prisma.attendance.create({
           data: {
@@ -175,8 +218,11 @@ export class AttendanceService {
             locationType: dto.locationType, customerCompanyId, customerName,
             checkInAt: new Date(), checkInPhoto: photoPath(file.filename),
             checkInLat: latitude, checkInLng: longitude, checkInAccuracy: accuracy,
+            ...(check ? { customerLocationId: check.locationId, customerLocationName: check.locationName, checkInDistanceM: check.distanceM } : {}),
+            ...(exceptionReason ? { exceptionReason, exceptionStatus: 'PENDING' } : {}),
           },
         });
+        if (exceptionReason) await this.bellAdminsOfException(actor, created.attendanceDate, customerName!, check!.distanceM, exceptionReason);
         return this.view(created, actor, today);
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
@@ -201,13 +247,41 @@ export class AttendanceService {
       });
       if (!record) throw new BadRequestException('You have not checked in today');
       if (record.checkOutAt) throw new BadRequestException('You have already checked out today');
+      if (record.exceptionStatus === 'REJECTED') throw new BadRequestException('Your check-in was rejected — check in again first');
+      if (record.source === TRIP_SOURCE) throw new BadRequestException('Your check-out comes from your trips — end your trip on Travel & Client Visits.');
+      // A customer visit checks out at a client's location (client request): any
+      // branch of the check-in client, else any other client's location — unless
+      // the day already went by exception, where the location could not be matched.
+      let checkOutDistanceM: number | null = null;
+      let at: { companyId: string; companyName: string; locationName: string } | null = null;
+      if (record.locationType === 'CUSTOMER_VISIT' && record.customerCompanyId) {
+        const company = { id: record.customerCompanyId, name: record.customerName ?? 'the customer' };
+        const own = await this.checkAgainstCustomer(company, latitude, longitude, true);
+        if (own?.inside) {
+          at = { companyId: company.id, companyName: company.name, locationName: own.locationName };
+          checkOutDistanceM = own.distanceM;
+        } else {
+          const other = await this.atAnyCustomer(actor.clientId, latitude, longitude, company.id);
+          if (other) {
+            at = { companyId: other.companyId, companyName: other.companyName, locationName: other.locationName };
+            checkOutDistanceM = other.distanceM;
+          } else {
+            checkOutDistanceM = own?.distanceM ?? null;
+            if (own && !record.exceptionStatus) {
+              throw new BadRequestException(`You are about ${distanceText(own.distanceM)} from ${company.name} (${own.locationName}) and not at any client's location — check out while you are at a client's site.`);
+            }
+          }
+        }
+      }
       const now = new Date();
       // Guarded on checkOutAt so a double tap cannot check out twice.
       const done = await this.prisma.attendance.updateMany({
         where: { id: record.id, checkOutAt: null },
         data: {
           checkOutAt: now, checkOutPhoto: photoPath(file.filename),
-          checkOutLat: latitude, checkOutLng: longitude, checkOutAccuracy: accuracy,
+          checkOutLat: latitude, checkOutLng: longitude, checkOutAccuracy: accuracy, checkOutDistanceM,
+          checkOutCustomerCompanyId: at?.companyId ?? null, checkOutCustomerName: at?.companyName ?? null,
+          checkOutLocationName: at?.locationName ?? null,
           durationMinutes: Math.max(0, Math.round((now.getTime() - record.checkInAt.getTime()) / 60000)),
         },
       });
@@ -252,6 +326,111 @@ export class AttendanceService {
       body: reason, link: '/attendance?tab=missed',
     }).catch((e) => this.logger.warn(`Missed check-out bell failed: ${e}`));
     return this.view(updated, actor, today);
+  }
+
+  // ---- the customer-visit location check -------------------------------------------
+
+  /**
+   * Where a punch stands against the customer's locations: the nearest one, how
+   * far, and whether it is inside that location's radius. A customer with no
+   * location is refused at check-in (client request); at check-out
+   * (`lenient`) it answers null, since locations may have been removed since.
+   */
+  private async checkAgainstCustomer(company: { id: string; name: string }, lat: number, lng: number, lenient?: false): Promise<{ inside: boolean; distanceM: number; locationId: string; locationName: string }>;
+  private async checkAgainstCustomer(company: { id: string; name: string }, lat: number, lng: number, lenient: true): Promise<{ inside: boolean; distanceM: number; locationId: string; locationName: string } | null>;
+  private async checkAgainstCustomer(company: { id: string; name: string }, lat: number, lng: number, lenient = false) {
+    const locations = await this.prisma.customerLocation.findMany({
+      where: { customerCompanyId: company.id },
+      select: { id: true, name: true, latitude: true, longitude: true, radiusMeters: true },
+    });
+    if (!locations.length) {
+      if (lenient) return null;
+      throw new BadRequestException(`${company.name} has no location yet — ask an Admin to add one on the client's Edit page.`);
+    }
+    // Inside any one radius passes, even if a nearer location's circle is smaller.
+    const inside = locations
+      .map((l) => ({ l, m: distanceMeters(lat, lng, l.latitude, l.longitude) }))
+      .filter((x) => x.m <= x.l.radiusMeters)
+      .sort((a, b) => a.m - b.m)[0];
+    if (inside) return { inside: true, distanceM: Math.round(inside.m), locationId: inside.l.id, locationName: inside.l.name };
+    const near = nearest(lat, lng, locations)!;
+    return { inside: false, distanceM: Math.round(near.meters), locationId: near.point.id, locationName: near.point.name };
+  }
+
+  /**
+   * The nearest location of any other active client whose radius the punch is
+   * inside — a customer-visit check-out may be at another client (client request).
+   */
+  private async atAnyCustomer(clientId: string, lat: number, lng: number, exceptCompanyId: string) {
+    const locations = await this.prisma.customerLocation.findMany({
+      where: { customerCompany: { clientId, status: 'ACTIVE' }, customerCompanyId: { not: exceptCompanyId } },
+      select: { name: true, latitude: true, longitude: true, radiusMeters: true, customerCompany: { select: { id: true, name: true } } },
+    });
+    const hit = locations
+      .map((l) => ({ l, m: distanceMeters(lat, lng, l.latitude, l.longitude) }))
+      .filter((x) => x.m <= x.l.radiusMeters)
+      .sort((a, b) => a.m - b.m)[0];
+    return hit
+      ? { companyId: hit.l.customerCompany.id, companyName: hit.l.customerCompany.name, locationName: hit.l.name, distanceM: Math.round(hit.m) }
+      : null;
+  }
+
+  private outsideMessage(customer: string, check: { distanceM: number; locationName: string }, accuracy: number | null) {
+    const vague = accuracy != null && accuracy > 100
+      ? ` Your location is only accurate to about ${Math.round(accuracy)} m — move to an open spot or use your phone, then try again.`
+      : '';
+    return `This is not the customer's location: you are about ${distanceText(check.distanceM)} from ${customer} (${check.locationName}).${vague}`;
+  }
+
+  private async admins(clientId: string) {
+    return this.prisma.user.findMany({
+      where: { clientId, customerCompanyId: null, isActive: true, userRoles: { some: { role: { name: 'Admin' } } } },
+      select: { id: true },
+    });
+  }
+
+  private async bellAdminsOfException(actor: AttendanceActor, day: string, customer: string, distanceM: number, reason: string) {
+    const user = await this.staffMember(actor);
+    const name = user.name?.trim() || user.username;
+    await this.notifications.notifyMany((await this.admins(actor.clientId)).map((a) => a.id).filter((x) => x !== actor.id), {
+      clientId: actor.clientId, type: 'ATTENDANCE_LOCATION_EXCEPTION',
+      title: `${name} checked in ${distanceText(distanceM)} from ${customer} on ${day}`,
+      body: reason, link: '/attendance?tab=exceptions',
+    }).catch((e) => this.logger.warn(`Location exception bell failed: ${e}`));
+  }
+
+  async exceptionList(actor: AttendanceActor) {
+    if (!isAdmin(actor)) throw new ForbiddenException('Only an Admin decides location exceptions');
+    const rows = await this.prisma.attendance.findMany({
+      where: { clientId: actor.clientId, exceptionStatus: 'PENDING' }, orderBy: [{ attendanceDate: 'asc' }, { checkInAt: 'asc' }],
+    });
+    const today = this.dayIn(await this.timeZone(actor.clientId));
+    const people = await this.people(actor.clientId, rows.map((r) => r.userId));
+    return rows.map((r) => this.view(r, actor, today, people));
+  }
+
+  /** Approved: the day stands. Rejected: no attendance — the duration is cleared, and they may check in again today. */
+  async decideException(actor: AttendanceActor, id: string, dto: ExceptionDecisionDto) {
+    if (!isAdmin(actor)) throw new ForbiddenException('Only an Admin decides location exceptions');
+    const record = await this.prisma.attendance.findFirst({ where: { id, clientId: actor.clientId } });
+    if (!record) throw new NotFoundException('Attendance not found');
+    if (record.exceptionStatus !== 'PENDING') throw new BadRequestException('This check-in is not awaiting approval');
+    const note = dto.note?.trim() || null;
+    const updated = await this.prisma.attendance.update({
+      where: { id },
+      data: {
+        exceptionStatus: dto.approve ? 'APPROVED' : 'REJECTED',
+        ...(dto.approve ? {} : { durationMinutes: null }),
+        exceptionDecidedById: actor.id, exceptionDecidedAt: new Date(), exceptionDecisionNote: note,
+      },
+    });
+    await this.notifications.notify({
+      clientId: actor.clientId, userId: record.userId, type: 'ATTENDANCE_EXCEPTION_DECIDED',
+      title: `Your check-in at ${record.customerName ?? 'the customer'} on ${record.attendanceDate} was ${dto.approve ? 'approved' : 'rejected'}`,
+      body: note ?? undefined, link: '/attendance',
+    }).catch((e) => this.logger.warn(`Location exception decision bell failed: ${e}`));
+    const today = this.dayIn(await this.timeZone(actor.clientId));
+    return this.view(updated, actor, today, await this.people(actor.clientId, [record.userId]));
   }
 
   // ---- the Admin's approvals --------------------------------------------------------
@@ -321,7 +500,7 @@ export class AttendanceService {
     }
     if (f.from && DAY.test(f.from)) where.attendanceDate = { ...(where.attendanceDate as object), gte: f.from };
     if (f.to && DAY.test(f.to)) where.attendanceDate = { ...(where.attendanceDate as object), lte: f.to };
-    if (f.locationType === 'OFFICE' || f.locationType === 'CUSTOMER_VISIT') where.locationType = f.locationType;
+    if ((LOCATION_TYPES as readonly string[]).includes(f.locationType ?? '')) where.locationType = f.locationType;
     // The duration filter is the Admins' alone (client request).
     const band = isAdmin(actor) ? DURATION_BANDS.find((b) => b.key === f.durationBand) : undefined;
     if (band) where.durationMinutes = { gte: band.min, ...(band.max != null ? { lt: band.max } : {}) };
@@ -352,12 +531,17 @@ export class AttendanceService {
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Customers to pick on a customer-visit check-in: the organization's active clients. */
+  /**
+   * Customers to pick on a customer-visit check-in: the organization's active
+   * clients, with how many locations each has — one with none can't be checked
+   * in at, and the screen says so on the pick.
+   */
   async customers(actor: AttendanceActor) {
-    return this.prisma.customerCompany.findMany({
+    const rows = await this.prisma.customerCompany.findMany({
       where: { clientId: actor.clientId, status: 'ACTIVE' },
-      select: { id: true, name: true }, orderBy: { name: 'asc' },
+      select: { id: true, name: true, _count: { select: { locations: true } } }, orderBy: { name: 'asc' },
     });
+    return rows.map((c) => ({ id: c.id, name: c.name, locationCount: c._count.locations }));
   }
 
   /** The Team view as a spreadsheet — Admins and Managers only, like the view itself. */

@@ -1,4 +1,6 @@
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
+import { ClientLocationsService } from './client-locations.service';
+import { LOCATION_COLUMNS } from './client-location-sheet';
 import { clientHelpGuides } from './client-help-guides';
 import {
   Injectable,
@@ -36,6 +38,7 @@ import { CreateCompanyDto, UpdateCompanyDto, CreateContactDto, CustomerAdminDto 
 import { CUSTOMER_ADMIN_ROLE, assertNoCustomerAdmin, currentCustomerAdmin } from './customer-admin';
 import { offModules, productOffForClient } from './module-switch';
 import { assertNoOpenWork } from './client-open-work';
+import { AWAITING_SAP_LABEL } from '../tickets/ticket-closers';
 import { TECH_CATEGORY_LIST } from '../tickets/tech-assistance';
 import { assertAssignableManager, managerName, MANAGER_SELECT } from './client-managers';
 import {
@@ -61,6 +64,7 @@ export class CustomerCompaniesService {
     private prisma: PrismaService,
     private mailer: MailerService,
     private emailTemplates: EmailTemplatesService,
+    private locations: ClientLocationsService,
   ) {}
 
   /** Find-or-create the tenant's "Customer" role (contact users are assigned to it). */
@@ -235,6 +239,8 @@ export class CustomerCompaniesService {
         columns: [...CONSULTANT_COLUMNS, ...techAssistanceColumns(consultants.categories)],
         rows: consultants.rows,
       },
+      // What the Client locations import reads (by this sheet name), so it can go back too.
+      { name: 'Locations', columns: LOCATION_COLUMNS, rows: await this.locations.sheetRows(clientId) },
     ], await tenantDateFormat(this.prisma, clientId));
   }
 
@@ -1087,7 +1093,7 @@ export class CustomerCompaniesService {
    * tenant's `ticketStatus` list, since the stored value may differ from them.
    */
   private async assertNoOpenTickets(companyId: string, clientId: string) {
-    const settled = new Set(['resolved', 'closed', 'rejected', 'duplicate']);
+    const settled = new Set(['resolved', 'closed', 'rejected', 'duplicate', AWAITING_SAP_LABEL]);
     const options = await this.prisma.picklistOption.findMany({
       where: { clientId, listKey: 'ticketStatus' },
       select: { value: true, label: true },

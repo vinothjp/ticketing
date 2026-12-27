@@ -4,7 +4,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateKbArticleDto, UpdateKbArticleDto } from './dto/kb-article.dto';
 
 type Viewer = { id: string; roles: string[] };
-const isCustomer = (v: Viewer) => v.roles.includes('Customer') && !v.roles.includes('Admin');
+// A client's company admin is a customer too (it used to see internal and draft articles).
+const isCustomer = (v: Viewer) =>
+  (v.roles.includes('Customer') || v.roles.includes('CustomerAdmin')) && !v.roles.includes('Admin');
 
 @Injectable()
 export class KbService {

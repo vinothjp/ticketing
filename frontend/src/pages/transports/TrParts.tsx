@@ -29,6 +29,8 @@ export interface TrRow {
   clientName: string | null;
   productName: string | null;
   deploymentModel: string | null;
+  /** The customer's list only: the ticket's assigned agent (a CR's functional agent). */
+  agentName?: string | null;
   /** The status moves this viewer may make (the server's answer). */
   moves: TrStatus[];
   /** A "TR pending" row the viewer may add a TR to. */

@@ -5,6 +5,7 @@ import api from '../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Channel { id: string; type: string; enabled: boolean; configured: boolean; fromIdentity?: string | null; }
 
@@ -52,13 +53,16 @@ export default function ChannelsPage() {
 
   return (
     <div className="max-w-xl">
-      <div className="mb-6">
+      <div className="mb-6 flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="text-2xl font-bold text-foreground">Inbound Email (IMAP)</h1>
         <p className="text-sm text-muted-foreground">
           Connect a support mailbox so requester email replies thread back onto their tickets. Outbound
           email uses your SMTP settings.
           {imap?.configured ? ' A mailbox is configured.' : ' Not configured yet.'}
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       <div className="space-y-4">

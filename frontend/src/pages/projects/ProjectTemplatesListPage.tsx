@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { useConfirm } from '@/hooks/useConfirm';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface BlueprintTask { title: string; wbsType?: string; durationDays?: number }
 interface BlueprintMilestone { name: string; tasks?: BlueprintTask[] }
@@ -73,7 +74,10 @@ export default function ProjectTemplatesListPage() {
           <h1 className="text-2xl font-bold text-foreground">Project Templates</h1>
           <p className="text-sm text-muted-foreground">Reusable WBS blueprints. Pick one when creating a project to scaffold its milestones and tasks.</p>
         </div>
-        <Button onClick={() => navigate('/admin/project-templates/new')}><Plus className="size-4" /> New template</Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={() => navigate('/admin/project-templates/new')}><Plus className="size-4" /> New template</Button>
+        </div>
       </div>
 
       {isLoading ? (

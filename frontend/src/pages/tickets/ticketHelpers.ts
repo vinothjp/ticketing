@@ -29,7 +29,7 @@ export interface TicketSummary {
   createdAt: string;
   template: { id: string; name: string; category?: string | null };
   technicians: TicketTechnicianRow[];
-  customerCompany?: { id: string; name: string } | null;
+  customerCompany?: { id: string; name: string; region?: string | null } | null;
   productId?: string | null;
   /** The product's name, resolved by the list endpoint (the dashboard's Product filter). */
   productName?: string | null;
@@ -95,9 +95,15 @@ export function isReopenedTicket(t: Pick<TicketSummary, 'ticketStatus' | 'reopen
 }
 
 /** The work got done: Resolved or Closed. What the ITSM "resolved" figures count. */
+/**
+ * "Currently Not Feasible - Awaiting from SAP" (client request): final like Rejected,
+ * but counted with the resolved / closed tickets. Mirrors backend `AWAITING_SAP_LABEL`.
+ */
+export const AWAITING_SAP_LABEL = 'currently not feasible - awaiting from sap';
+
 export function isTerminalStatus(statusLabel?: string | null) {
   const s = (statusLabel ?? '').toLowerCase();
-  return s === 'resolved' || s === 'closed';
+  return s === 'resolved' || s === 'closed' || s === AWAITING_SAP_LABEL;
 }
 
 /**

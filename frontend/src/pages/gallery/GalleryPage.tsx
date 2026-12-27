@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import AlbumFormDialog from './AlbumFormDialog';
 import { ALBUM_CATEGORIES, CATEGORY_LABEL, categoryPill, type AlbumSummary } from './galleryMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * Photo gallery — project initiatives, client achievements, UAT / sign-off
@@ -55,7 +56,10 @@ export default function GalleryPage() {
 
   return (
     <div>
-      <h1 className="mb-1 text-2xl font-bold text-foreground">Gallery</h1>
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">Gallery</h1>
+        <ScreenHelp />
+      </div>
       <p className="mb-6 text-sm text-muted-foreground">
         Photos of project initiatives, client achievements, UAT / sign-off and awards.
       </p>

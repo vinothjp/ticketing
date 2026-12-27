@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface TeamMember {
   id: string;
@@ -110,7 +111,10 @@ export default function CustomerTeamPage() {
             Manage your company’s people. You see all company tickets; employees see only their own.
           </p>
         </div>
-        <Button onClick={() => setAddOpen(true)}><UserPlus className="size-4" /> Add member</Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={() => setAddOpen(true)}><UserPlus className="size-4" /> Add member</Button>
+        </div>
       </div>
 
       <Card>

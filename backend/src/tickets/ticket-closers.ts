@@ -19,8 +19,15 @@ const CLOSER_LABEL: Record<TicketCloser, string> = {
   ADMIN: 'an Admin',
 };
 
+/**
+ * "Currently Not Feasible - Awaiting from SAP" (client request): final like Rejected —
+ * nothing on the ticket changes again — and counted with the resolved / closed
+ * tickets. Lower-cased, as `statusLabel()` returns it.
+ */
+export const AWAITING_SAP_LABEL = 'currently not feasible - awaiting from sap';
+
 /** Status labels (lower-cased, as `statusLabel()` returns them) that finish a ticket. */
-export const FINISHING_STATUS_LABELS = ['resolved', 'rejected', 'duplicate', 'closed'];
+export const FINISHING_STATUS_LABELS = ['resolved', 'rejected', 'duplicate', 'closed', AWAITING_SAP_LABEL];
 
 /** The client's configured closers; none for an internal ticket or an unconfigured client. */
 async function closersFor(prisma: PrismaService, clientId: string, t: TicketScope): Promise<TicketCloser[]> {

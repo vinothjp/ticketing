@@ -18,6 +18,7 @@ import SupportHoursConfig from '@/components/SupportHoursConfig';
 import AutoAssignChoice from '@/components/AutoAssignChoice';
 import ContractServicesConfig from '@/components/ContractServicesConfig';
 import { servicesForm, servicesPayload, type ContractServicesValue } from '@/components/contractServices';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface CatAgent { track: string; isPrimary?: boolean; user: { id: string; username: string; name?: string | null } }
 interface CatModule { id: string; name: string; consultants: CatAgent[] }
@@ -207,9 +208,12 @@ export default function ClientAssignProductPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <Button variant="ghost" size="sm" onClick={() => navigate(`/admin/clients/${companyId}`)} className="mb-3 -ml-2">
-        <ArrowLeft className="size-4" /> {client?.name ?? 'Client'}
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" onClick={() => navigate(`/admin/clients/${companyId}`)} className="mb-3 -ml-2">
+          <ArrowLeft className="size-4" /> {client?.name ?? 'Client'}
+        </Button>
+        <ScreenHelp />
+      </div>
       <h1 className="mb-6 text-2xl font-bold text-foreground">Assign a product</h1>
 
       <div className="space-y-6">

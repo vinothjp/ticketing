@@ -11,6 +11,7 @@ import {
   Panel, PanelLink, RangeIcon, Ring, Skeleton,
 } from './itsmParts';
 import { ChangeRequestsView, ProjectsView, type Palette } from './ItsmTabs';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /*
  * ITSM Dashboard 1 — built to the client's "Ticketing Dashboard1" mockup.
@@ -113,6 +114,7 @@ export default function ItsmDashboardOne() {
             <p className="mt-1 text-base" style={{ color: '#2a3460' }}>Monitor performance across Tickets, Changes and Projects</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            <ScreenHelp />
             <Dropdown value={rangeKey} options={rangeOptions} onChange={setRangeKey} icon={<RangeIcon />} className="min-w-[17rem]" />
             <Dropdown value={department} options={deptOptions} onChange={setDepartment} className="min-w-[11rem]" />
           </div>

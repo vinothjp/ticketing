@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
+import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const emptyDraft = {
   productId: '', title: '', description: '', priority: '', requiredByDate: '',
@@ -65,15 +67,18 @@ export default function CustomerChangeRequestCreatePage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <Button variant="ghost" size="sm" onClick={() => navigate('/my-change-requests')} className="mb-3 -ml-2">
+      <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/my-change-requests'))} className="mb-3 -ml-2">
         <ArrowLeft className="size-4" /> Change Request
       </Button>
 
-      <div className="mb-6">
+      <div className="mb-6 flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="text-2xl font-bold text-foreground">New Change Request</h1>
         <p className="text-sm text-muted-foreground">
           Tell us what you would like changed. Fields marked <Req /> are required.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       <div className="space-y-6">
@@ -112,7 +117,7 @@ export default function CustomerChangeRequestCreatePage() {
           {!canSave && (
             <span className="mr-auto text-xs text-muted-foreground">Fill all <Req /> fields to continue</span>
           )}
-          <Button variant="outline" onClick={() => navigate('/my-change-requests')} disabled={create.isPending}>
+          <Button variant="outline" onClick={() => navigate(listUrl('/my-change-requests'))} disabled={create.isPending}>
             Cancel
           </Button>
           <Button disabled={!canSave || create.isPending} onClick={() => create.mutate()}>

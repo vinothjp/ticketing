@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcryptjs';
+import { unlink } from 'fs/promises';
+import { join } from 'path';
 import { assertUserDeletable } from './user-links';
 import {
   CUSTOMER_ADMIN_ROLE, assertProviderManaged, assertProviderRoleSet,
@@ -43,6 +45,7 @@ const USER_SELECT = {
   isActive: true,
   createdAt: true,
   employeeId: true,
+  photoUrl: true,
   department: true,
   designation: true,
   phone: true,
@@ -172,6 +175,41 @@ export class UsersService {
       delete data.password;
     }
     await this.prisma.user.update({ where: { id }, data });
+    return this.findOne(id, clientId);
+  }
+
+  // ---- Employee Master photo (client request) ----
+
+  /** Only an internal staff member of this tenant has an employee photo. */
+  private async staffForPhoto(id: string, clientId: string) {
+    const user = await this.prisma.user.findFirst({ where: { id, clientId, customerCompanyId: null }, select: { id: true, photoUrl: true } });
+    if (!user) throw new NotFoundException('Employee not found');
+    return user;
+  }
+
+  private async unlinkPhoto(photoUrl?: string | null) {
+    if (photoUrl?.startsWith('/uploads/employees/')) {
+      await unlink(join(process.cwd(), photoUrl.replace(/^\//, ''))).catch(() => undefined);
+    }
+  }
+
+  async setPhoto(id: string, file: Express.Multer.File | undefined, clientId: string, actorId: string) {
+    if (!file) throw new BadRequestException('Choose a photo');
+    try {
+      const user = await this.staffForPhoto(id, clientId);
+      await this.prisma.user.update({ where: { id }, data: { photoUrl: `/uploads/employees/${file.filename}`, updatedBy: actorId } });
+      await this.unlinkPhoto(user.photoUrl);
+      return this.findOne(id, clientId);
+    } catch (e) {
+      await unlink(file.path).catch(() => undefined);
+      throw e;
+    }
+  }
+
+  async removePhoto(id: string, clientId: string, actorId: string) {
+    const user = await this.staffForPhoto(id, clientId);
+    await this.prisma.user.update({ where: { id }, data: { photoUrl: null, updatedBy: actorId } });
+    await this.unlinkPhoto(user.photoUrl);
     return this.findOne(id, clientId);
   }
 

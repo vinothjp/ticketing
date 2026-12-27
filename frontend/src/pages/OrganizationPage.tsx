@@ -18,7 +18,9 @@ import type { Control } from 'react-hook-form';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Combobox } from '@/components/ui/combobox';
 import type { ComboboxOption } from '@/components/ui/combobox';
+import PlannerTemplateButton from '@/components/resource-planner/PlannerTemplateDialog';
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, formatWithPattern, useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /** The four technical-lead pickers, one per product line (backend `tickets/technical-lead.ts`). */
 const TECHNICAL_LEAD_FIELDS = [
@@ -302,7 +304,12 @@ export default function OrganizationPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-foreground">Organization</h1>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">Organization</h1>
+        <ScreenHelp className="ml-auto" />
+        {/* The Resource planner's working day, slot length and breaks (client request). */}
+        <PlannerTemplateButton />
+      </div>
 
       <Card>
         <CardHeader><CardTitle>Organization Information</CardTitle></CardHeader>

@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { COMMUNICATION_KINDS, KIND_LABEL, isOpen, type Communication, type Suggestion } from './communicationsMeta';
 import { CATEGORY_LABEL, type AlbumSummary } from '../gallery/galleryMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 type Draft = { kind: string; subject: string; body: string; albumIds: string[] };
 const EMPTY: Draft = { kind: 'ANNOUNCEMENT', subject: '', body: '', albumIds: [] };
@@ -242,9 +243,12 @@ export default function CommunicationEditorPage() {
   return (
     <div className="max-w-6xl">
       {ConfirmDialog}
-      <Button variant="ghost" size="sm" className="mb-4" onClick={() => navigate('/communications')}>
-        <ArrowLeft className="size-4" /> Back to communications
-      </Button>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" className="" onClick={() => navigate('/communications')}>
+          <ArrowLeft className="size-4" /> Back to communications
+        </Button>
+        <ScreenHelp />
+      </div>
       <h1 className="mb-1 text-2xl font-bold text-foreground">{editing ? 'Edit communication' : 'New communication'}</h1>
       <p className="mb-6 text-sm text-muted-foreground">
         Goes to all {audience ? `${audience.count} ` : ''}active employees, each by their own email and in the app.

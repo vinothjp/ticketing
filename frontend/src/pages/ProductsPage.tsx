@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, Boxes } from 'lucide-react';
 import api from '../lib/api';
@@ -8,14 +10,23 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import ProductIcon from '@/components/ProductIcon';
 import ImportExportBar from '@/components/ImportExportBar';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Product { id: string; name: string; code: string; description?: string | null; imageUrl?: string | null }
 
 export default function ProductsPage() {
+  return <FreshOnNavigate><Products /></FreshOnNavigate>;
+}
+
+// The search lives in the address (useSyncListParams), so coming back from a
+// product restores it.
+function Products() {
+  const [sp] = useSearchParams();
   const navigate = useNavigate();
   // A Manager opens products to assign consultants; adding products and the import stay the Admins'.
   const isAdmin = !!useAuth().user?.roles.includes('Admin');
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => sp.get('q') ?? '');
+  useSyncListParams({ q: q.trim() ? q : '' });
   const queryClient = useQueryClient();
 
   const { data: products = [], isLoading } = useQuery<Product[]>({
@@ -36,7 +47,10 @@ export default function ProductsPage() {
           <h1 className="text-2xl font-bold text-foreground">Products</h1>
           <p className="text-sm text-muted-foreground">The products you support. Click one to {isAdmin ? 'edit its modules and agents' : 'assign its agents'}.</p>
         </div>
-        {isAdmin && <Button onClick={() => navigate('/admin/products/new')}><Plus className="size-4" /> Add product</Button>}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isAdmin && <Button onClick={() => navigate('/admin/products/new')}><Plus className="size-4" /> Add product</Button>}
+        </div>
       </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-2">

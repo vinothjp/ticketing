@@ -28,6 +28,8 @@ import DocumentsTab from './detail/DocumentsTab';
 import FinancialsTab from './detail/FinancialsTab';
 import CalendarTab from './detail/CalendarTab';
 import { staffLabel } from '@/lib/staffLabel';
+import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const NONE = '__none__';
 const fmtDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString() : '—');
@@ -69,9 +71,12 @@ export default function ProjectDetailPage() {
 
   return (
     <div>
-      <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/projects"><ArrowLeft className="size-4" /> All projects</Link>
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" asChild className="-ml-2">
+          <Link to={listUrl('/projects')}><ArrowLeft className="size-4" /> All projects</Link>
+        </Button>
+        <ScreenHelp />
+      </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <span className="text-sm text-muted-foreground">{project.projectNumber}</span>

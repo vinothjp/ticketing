@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { KIND_LABEL, STATUS_LABEL, kindPill, statusPill, type Communication } from './communicationsMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /** Reading a sent communication. Admins also see how delivery went and who it failed for. */
 export default function CommunicationViewPage() {
@@ -36,9 +37,12 @@ export default function CommunicationViewPage() {
   });
 
   const back = (
-    <Button variant="ghost" size="sm" className="mb-4" onClick={() => navigate('/communications')}>
-      <ArrowLeft className="size-4" /> Back to communications
-    </Button>
+    <div className="mb-4 flex items-center justify-between gap-3">
+      <Button variant="ghost" size="sm" className="" onClick={() => navigate('/communications')}>
+        <ArrowLeft className="size-4" /> Back to communications
+      </Button>
+      <ScreenHelp />
+    </div>
   );
   if (isLoading) return <div>{back}<p className="text-muted-foreground">Loading…</p></div>;
   if (isError || !c) return <div>{back}<p className="text-muted-foreground">This communication isn't available.</p></div>;

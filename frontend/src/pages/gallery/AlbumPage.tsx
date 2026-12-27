@@ -15,6 +15,7 @@ import AlbumFormDialog from './AlbumFormDialog';
 import {
   CATEGORY_LABEL, categoryPill, MAX_PHOTOS_PER_UPLOAD, MAX_UPLOAD_MB, type Album, type GalleryPhoto,
 } from './galleryMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 type UploadResult = { added: { id: string; name: string }[]; errors: { name: string; message: string }[] };
 
@@ -111,9 +112,12 @@ export default function AlbumPage() {
   }, [viewing, photos.length, tabActive]);
 
   const back = (
-    <Button variant="ghost" size="sm" className="mb-4" onClick={() => navigate('/gallery')}>
-      <ArrowLeft className="size-4" /> Back to gallery
-    </Button>
+    <div className="mb-4 flex items-center justify-between gap-3">
+      <Button variant="ghost" size="sm" className="" onClick={() => navigate('/gallery')}>
+        <ArrowLeft className="size-4" /> Back to gallery
+      </Button>
+      <ScreenHelp />
+    </div>
   );
   if (isLoading) return <div>{back}<p className="text-muted-foreground">Loading…</p></div>;
   if (isError || !album) return <div>{back}<p className="text-muted-foreground">This album isn't available.</p></div>;

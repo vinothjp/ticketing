@@ -29,6 +29,7 @@ function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: React
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import PermissionMatrix from '@/components/PermissionMatrix';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Role { id: string; name: string; description?: string; _count: { userRoles: number }; }
 
@@ -94,9 +95,12 @@ export default function RolesPage() {
     <div>
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-bold text-foreground">Roles</h1>
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="size-4" /> New Role
-        </Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="size-4" /> New Role
+          </Button>
+        </div>
       </div>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

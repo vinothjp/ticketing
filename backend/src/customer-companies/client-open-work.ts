@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
+import { AWAITING_SAP_LABEL } from '../tickets/ticket-closers';
 
 /**
  * A client with work still in flight can be neither deleted nor deactivated
@@ -15,7 +16,7 @@ import type { PrismaService } from '../prisma/prisma.service';
  * 'Rejected' directly. Plain function over Prisma, shared by delete, the status
  * switch and the Clients import's Status column.
  */
-const FINISHED_LABELS = ['resolved', 'closed', 'rejected', 'duplicate'];
+const FINISHED_LABELS = ['resolved', 'closed', 'rejected', 'duplicate', AWAITING_SAP_LABEL];
 const TURNED_DOWN = ['rejected', 'cancelled'];
 
 /** "TCK-000025, TCK-000031" — the first five, then how many more. */

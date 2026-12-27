@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { Plus, Search } from 'lucide-react';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -9,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 export interface KbAttachment { id: string; fileName: string; filePath: string; }
 export interface KbUrlRef { label?: string; url: string; }
@@ -41,11 +44,19 @@ export interface KbArticle {
 }
 
 export default function KnowledgeBasePage() {
+  return <FreshOnNavigate><KnowledgeBase /></FreshOnNavigate>;
+}
+
+// Search and category live in the address (useSyncListParams), so coming back
+// from an article restores them.
+function KnowledgeBase() {
+  const [sp] = useSearchParams();
   const { fmtDate } = useDateFormat();
   const { user } = useAuth();
   const isStaff = !!user?.roles.some((r) => r === 'Admin' || r === 'Viewer' || r === 'Manager');
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('all');
+  const [search, setSearch] = useState(() => sp.get('q') ?? '');
+  const [category, setCategory] = useState(() => sp.get('category') || 'all');
+  useSyncListParams({ q: search.trim() ? search : '', category }, { category: 'all' });
 
   const { data: articles = [], isLoading } = useQuery<KbArticle[]>({
     queryKey: ['kb-articles'],
@@ -75,11 +86,14 @@ export default function KnowledgeBasePage() {
             {isStaff ? 'Help articles for your team and customers.' : 'Find answers to common questions.'}
           </p>
         </div>
-        {isStaff && (
-          <Button asChild>
-            <Link to="/knowledge-base/new"><Plus className="size-4" /> New article</Link>
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isStaff && (
+            <Button asChild>
+              <Link to="/knowledge-base/new"><Plus className="size-4" /> New article</Link>
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="mb-5 flex flex-wrap items-center gap-2">

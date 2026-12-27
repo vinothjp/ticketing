@@ -11,6 +11,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { NOTIFICATION_EVENTS, recipientLabel } from './notificationMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface FieldRef { key: string; label: string; value?: string }
 interface Section { title: string; body: string }
@@ -113,9 +114,12 @@ export default function EmailTemplatePage() {
 
   return (
     <div className="space-y-4">
-      <Link to="/admin/email-configuration" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" /> Email Configuration
-      </Link>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Link to="/admin/email-configuration" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="size-4" /> Email Configuration
+        </Link>
+        <ScreenHelp />
+      </div>
       <div>
         <h1 className="text-2xl font-bold">{label}</h1>
         <p className="mt-1 text-sm text-muted-foreground">The email each recipient of this event receives. Pick a recipient to see and edit theirs.</p>

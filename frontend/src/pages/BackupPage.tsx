@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import api from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { formatDateTimeWithPattern, useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Backup { name: string; size: number; createdAt: string }
 
@@ -44,7 +45,10 @@ function Backups({ fmt }: { fmt: (v: string) => string }) {
 
   return (
     <div>
-      <h1 className="mb-4 text-2xl font-bold text-foreground">Database Backup</h1>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">Database Backup</h1>
+        <ScreenHelp />
+      </div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="max-w-2xl text-sm text-muted-foreground">
           Saves a copy of the whole database on the server{data ? <> in <code>{data.directory}</code></> : null}. Uploaded

@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
+import { AWAITING_SAP_LABEL } from '../tickets/ticket-closers';
 
 /**
  * Refuses to delete a user who is still named on live work. Many of these
@@ -31,7 +32,7 @@ async function openTicketsRaised(prisma: PrismaService, userId: string): Promise
   });
   const finished = new Set(
     options
-      .filter((o) => ['closed', 'rejected', 'duplicate'].includes((o.label ?? o.value).trim().toLowerCase()))
+      .filter((o) => ['closed', 'rejected', 'duplicate', AWAITING_SAP_LABEL].includes((o.label ?? o.value).trim().toLowerCase()))
       .map((o) => `${o.clientId}|${o.value}`),
   );
   // The literals always count too: reject() writes 'Rejected' directly rather

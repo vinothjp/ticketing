@@ -35,6 +35,7 @@ function HeadLabel({ icon: Icon, children, align = 'start' }: {
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface SlaPolicy {
   id: string;
@@ -161,9 +162,12 @@ export default function SlaPolicyPage() {
             Set the resolution target per priority. New tickets auto-calculate their Due Date from this.
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)} disabled={availablePriorities.length === 0}>
-          <Plus className="size-4" /> New policy
-        </Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={() => setCreateOpen(true)} disabled={availablePriorities.length === 0}>
+            <Plus className="size-4" /> New policy
+          </Button>
+        </div>
       </div>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

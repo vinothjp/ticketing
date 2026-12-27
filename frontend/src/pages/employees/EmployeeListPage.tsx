@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useOnChange, useSyncListParams } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -22,6 +24,7 @@ import PicklistSelect from '@/components/PicklistSelect';
 import ImportExportBar from '@/components/ImportExportBar';
 import { personName, isManager } from './employeeMeta';
 import type { Employee, AssetAllocation } from './employeeMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const PAGE_SIZE = 10;
 
@@ -60,12 +63,24 @@ const EMPTY_CREATE: CreateValues = {
  * the same `User` row the Users screen manages, seeded with its employee fields.
  */
 export default function EmployeeListPage() {
+  return <FreshOnNavigate><EmployeeList /></FreshOnNavigate>;
+}
+
+const SORT_FIELDS: SortField[] = ['employeeId', 'name', 'department', 'designation', 'phone', 'manager', 'assets'];
+
+// Search, sort and page live in the address (useSyncListParams), so coming back
+// from an employee restores them; the menu item starts afresh.
+function EmployeeList() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
-  const [sortField, setSortField] = useState<SortField>('name');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [searchParams] = useSearchParams();
+  const [q, setQ] = useState(() => searchParams.get('q') ?? '');
+  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1));
+  const [sortField, setSortField] = useState<SortField>(() => {
+    const v = searchParams.get('sort') as SortField;
+    return SORT_FIELDS.includes(v) ? v : 'name';
+  });
+  const [sortDir, setSortDir] = useState<SortDir>(() => (searchParams.get('dir') === 'desc' ? 'desc' : 'asc'));
   const [createOpen, setCreateOpen] = useState(false);
 
   const { data: staff = [], isLoading } = useQuery<Employee[]>({
@@ -155,11 +170,15 @@ export default function EmployeeListPage() {
 
   // A narrowed search — or a re-sort — can leave the viewer stranded past the
   // last page, or looking at a page of rows they did not pick.
-  useEffect(() => { setPage(1); }, [q, sortField, sortDir]);
+  useOnChange(JSON.stringify([q, sortField, sortDir]), () => setPage(1));
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paged = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useSyncListParams(
+    { q: q.trim() ? q : '', sort: sortField, dir: sortDir, page: currentPage },
+    { sort: 'name', dir: 'asc', page: 1 },
+  );
 
   const handleSort = (field: SortField) => {
     if (sortField === field) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -171,11 +190,14 @@ export default function EmployeeListPage() {
 
   return (
     <div className="w-full">
-      <div className="mb-4 min-w-0">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0 min-w-0">
         <h1 className="text-2xl font-bold tracking-tight">Employee Master</h1>
         <p className="text-sm text-muted-foreground">
           Your staff and the assets allocated to them. An employee is a staff login — roles are set on the Users screen.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       {/* Search and every action on one row, in the shape the asset register's

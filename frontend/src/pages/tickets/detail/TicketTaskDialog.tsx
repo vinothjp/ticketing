@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Trash2, Timer, Gauge, Info, RotateCcw, CheckCircle2, FileText, Clock, type LucideIcon } from 'lucide-react';
+import { Trash2, Timer, Gauge, Info, RotateCcw, CheckCircle2, FileText, Clock, CalendarRange, AlertTriangle, type LucideIcon } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,8 @@ import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
 import { staffLabel } from '@/lib/staffLabel';
 import { optionListQuery } from '@/lib/optionLists';
 import { useDateFormat } from '@/lib/dateFormat';
+import ResourcePlannerDialog, { type PlannerDraft } from '@/components/resource-planner/ResourcePlannerDialog';
+import { overrunText, plannedMinutes } from '@/components/resource-planner/plannerMeta';
 
 const UNASSIGNED = '__none__';
 
@@ -282,8 +284,19 @@ export default function TicketTaskDialog({
       invalidate();
       invalidateWorklogs();
       resetDrafts();
+      // A new assignee's task has lost its slot (it was the old assignee's): it
+      // goes straight to the planner to be placed on the new row.
+      const handedTo = typeof data.assigneeUserId === 'string' && data.assigneeUserId ? data.assigneeUserId : null;
+      const next = handedTo && task && task.plannedStart
+        ? replanDraftFor(task, handedTo, (() => { const u = usersFor(task).find((x) => x.id === handedTo); return u ? u.name?.trim() || u.username : null; })())
+        : null;
       onClose();
       toast.success(data.reopenNote ? 'Task reopened' : 'Task saved');
+      if (next) {
+        setReplanAt(task?.plannedStart ?? null);
+        setReplan(next);
+        toast.info('Plan the task on its new assignee\'s row');
+      }
     },
     // Keep the server's message: an exhausted support-hours pool, or an excess
     // request still with its approver, is what usually refuses this.
@@ -323,6 +336,21 @@ export default function TicketTaskDialog({
   // unassigned task editable by Admins alone, so nobody could even assign it.
   // The *status* — the timesheet — belongs to the task's assignee or an admin.
   const editable = !!task && canEdit(task);
+  // The Resource planner for this task (client request): Plan / Re-plan, and
+  // straight after a reassignment, whose slot the server clears.
+  const [replan, setReplan] = useState<PlannerDraft | null>(null);
+  // The day the planner opens on: the task's slot (or, after a handover, the old one's).
+  const [replanAt, setReplanAt] = useState<string | null>(null);
+  const { fmtDateTime: fmtStamp } = useDateFormat();
+  const replanDraftFor = (t: Task & { description?: string | null }, assigneeUserId: string | null | undefined, assigneeName?: string | null): PlannerDraft | null => {
+    const minutes = plannedMinutes(t.estimatedHours);
+    if (!assigneeUserId || !minutes) return null;
+    return {
+      kind: 'replan', taskId: t.id, title: t.title, description: t.description ?? null, hours: minutes / 60,
+      assigneeUserId, assigneeName: assigneeName || 'the assignee', label: taskCode(t),
+    };
+  };
+  const plannable = !!task && (task.status === 'OPEN' || task.status === 'IN_PROGRESS');
   // Completed / Cancelled: assignee and due date stay until the task is reopened (client request).
   const finishedLock = !!task && (task.status === 'DONE' || task.status === 'CANCELLED');
   const timeOptional = !!task && !!rightsFor(task).timeOptional;
@@ -378,6 +406,15 @@ export default function TicketTaskDialog({
   };
 
   return (
+    <>
+    <ResourcePlannerDialog
+      open={!!replan}
+      onOpenChange={(o) => { if (!o) setReplan(null); }}
+      ticketId={ticketId}
+      draft={replan}
+      initialAt={replanAt}
+      onChanged={invalidate}
+    />
     <Dialog open={!!taskId} onOpenChange={(o) => { if (!o) requestClose(); }}>
       <DialogContent className="flex max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] flex-col overflow-hidden sm:max-w-2xl">
         <DialogHeader>
@@ -535,6 +572,47 @@ export default function TicketTaskDialog({
               </div>
             </div>
 
+            {/* Its slot on the Resource planner (client request): read-only here —
+                it is placed and moved on the planner. */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Start time</label>
+                <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm tabular-nums">
+                  <CalendarRange className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className={task.plannedStart ? 'text-foreground' : 'text-muted-foreground'}>
+                    {task.plannedStart ? fmtStamp(task.plannedStart) : 'Not planned'}
+                  </span>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">End time</label>
+                <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm tabular-nums">
+                  <CalendarRange className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className={task.plannedEnd ? 'text-foreground' : 'text-muted-foreground'}>
+                    {task.plannedEnd ? fmtStamp(task.plannedEnd) : 'Not planned'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-end">
+                {plannable && (() => {
+                  const d = replanDraftFor(task, task.assigneeUserId, task.assigneeName);
+                  const why = !task.assigneeUserId ? 'Assign the task first' : !d ? 'The task has no estimated hours to plan' : '';
+                  return (
+                    <Button variant="outline" className="w-full" disabled={!d} title={why || undefined}
+                      onClick={() => { if (!d) return; setReplanAt(task.plannedStart ?? null); setReplan(d); }}>
+                      <CalendarRange className="size-4" /> {task.plannedStart ? 'Re-plan' : 'Plan'}
+                    </Button>
+                  );
+                })()}
+              </div>
+            </div>
+            {!!task.overrunMinutes && task.overrunMinutes > 0 && (
+              <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                <span>Inefficiency recorded — finished <b>{overrunText(task.overrunMinutes)}</b> after its planned end{task.plannedEnd ? ` (${fmtStamp(task.plannedEnd)})` : ''}.</span>
+              </div>
+            )}
+
             {/* What the picked status move asks for comes first, above the task's
                 own texts (client request). A reopen has to say why — there is no
                 confirm panel: the status the dropdown shows is the move, and the
@@ -682,6 +760,7 @@ export default function TicketTaskDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    </>
   );
 }
 

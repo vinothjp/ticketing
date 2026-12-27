@@ -24,6 +24,8 @@ import {
   VISIT_STATUS_LABELS,
 } from './clientVisitsMeta';
 import { staffLabel } from '@/lib/staffLabel';
+import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const Req = () => <span className="text-destructive">*</span>;
 
@@ -217,7 +219,7 @@ export function ClientVisitFormPage() {
       queryClient.invalidateQueries({ queryKey: ['client-visits'] });
       queryClient.invalidateQueries({ queryKey: ['client-visit', id] });
       toast.success(`Client visit ${isEditing ? 'updated' : 'created'} successfully`);
-      navigate('/client-visits');
+      navigate(listUrl('/client-visits'));
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.message || 'An error occurred');
@@ -259,9 +261,12 @@ export function ClientVisitFormPage() {
 
   return (
     <div className="w-full">
-      <Button variant="ghost" size="sm" onClick={() => navigate('/client-visits')} className="mb-1 -ml-2">
-        <ArrowLeft className="size-4" /> All client visits
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/client-visits'))} className="mb-1 -ml-2">
+          <ArrowLeft className="size-4" /> All client visits
+        </Button>
+        <ScreenHelp />
+      </div>
 
       <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -409,7 +414,7 @@ export function ClientVisitFormPage() {
         </div>
 
         <div className="flex justify-end gap-2 border-t pt-3">
-          <Button type="button" variant="outline" onClick={() => navigate('/client-visits')}>Cancel</Button>
+          <Button type="button" variant="outline" onClick={() => navigate(listUrl('/client-visits'))}>Cancel</Button>
           <Button type="submit" disabled={mutation.isPending}>
             {mutation.isPending ? 'Saving…' : 'Save visit'}
           </Button>

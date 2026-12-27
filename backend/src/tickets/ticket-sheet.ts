@@ -23,6 +23,8 @@ export interface TicketSheetRow {
   requestorContact?: string | null;
   department?: string | null;
   customerCompanyName?: string | null;
+  /** The client's region (free text on the client), as the list's Region filter reads it. */
+  region?: string | null;
   productName?: string | null;
   moduleName?: string | null;
   consultantType?: string | null;
@@ -61,6 +63,7 @@ const hours = (n: number) => Number((Number(n) || 0).toFixed(2));
 export const TICKET_COLUMNS: SheetColumn<TicketSheetRow>[] = [
   { header: 'Ticket #', value: text('ticketNumber'), width: 14 },
   { header: 'Client', value: text('customerCompanyName'), width: 24 },
+  { header: 'Region', value: text('region'), width: 16 },
   { header: 'Module', value: text('moduleName'), width: 22 },
   { header: 'Subject', value: text('subject'), width: 40 },
   { header: 'Description', value: text('description'), width: 50 },

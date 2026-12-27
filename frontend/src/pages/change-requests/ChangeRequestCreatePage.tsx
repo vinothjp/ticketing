@@ -11,6 +11,8 @@ import { Combobox } from '@/components/ui/combobox';
 import { CR_LIST_ROWS } from './OptionSelect';
 import { CrProductFields } from './CrProductFields';
 import type { CrProductOption } from './changeRequestMeta';
+import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const emptyDraft = {
   changeSource: 'CUSTOMER', title: '', description: '', customerCompanyId: '', customer: '', productId: '',
@@ -66,15 +68,18 @@ export default function ChangeRequestCreatePage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <Button variant="ghost" size="sm" onClick={() => navigate('/change-requests')} className="mb-3 -ml-2">
+      <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/change-requests'))} className="mb-3 -ml-2">
         <ArrowLeft className="size-4" /> Change Request
       </Button>
 
-      <div className="mb-6">
+      <div className="mb-6 flex items-start justify-between gap-3">
+        <div className="min-w-0">
         <h1 className="text-2xl font-bold text-foreground">New Change Request</h1>
         <p className="text-sm text-muted-foreground">
           Fill in everything the customer needs to review. Fields marked <Req /> are required before it can be sent.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       <div className="space-y-6">
@@ -124,7 +129,7 @@ export default function ChangeRequestCreatePage() {
           {!canSave && (
             <span className="mr-auto text-xs text-muted-foreground">Fill all <Req /> fields to continue</span>
           )}
-          <Button variant="outline" onClick={() => navigate('/change-requests')} disabled={createMutation.isPending}>
+          <Button variant="outline" onClick={() => navigate(listUrl('/change-requests'))} disabled={createMutation.isPending}>
             Cancel
           </Button>
           <Button

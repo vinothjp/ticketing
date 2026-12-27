@@ -21,6 +21,8 @@ import CrChat from './detail/CrChat';
 import CrHistory from './detail/CrHistory';
 import { DetailsPanel, DetailsToggle, useDetailsOpen } from './detail/section';
 import { useAuth } from '../../context/AuthContext';
+import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 export default function ChangeRequestDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -98,7 +100,7 @@ export default function ChangeRequestDetailPage() {
       {/* The way back sits beside the CR number (client request) — no row of its own. */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Button variant="ghost" size="icon" asChild className="-ml-2 size-8" title="Back to Change Requests">
-          <Link to="/change-requests" aria-label="Back to Change Requests"><ArrowLeft className="size-4" /></Link>
+          <Link to={listUrl('/change-requests')} aria-label="Back to Change Requests"><ArrowLeft className="size-4" /></Link>
         </Button>
         <span className="text-sm text-muted-foreground">{cr.crNumber}</span>
         <h1 className="text-xl font-bold text-foreground">{cr.title}</h1>
@@ -119,6 +121,7 @@ export default function ChangeRequestDetailPage() {
         {/* The approval bar that used to carry this was removed — the badge above
             already reported the outcome. Only the action needed a home, so it
             sits beside the badge it drives. Nothing to do once sent or approved. */}
+        <ScreenHelp className="ml-auto" />
         {handler && canSendForApproval && (
           <Button size="sm" variant="outline" disabled={sendApproval.isPending} onClick={sendForApproval}>
             {appr === 'REJECTED' ? 'Resend for approval' : 'Send for customer approval'}

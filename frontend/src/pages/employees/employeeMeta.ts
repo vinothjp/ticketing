@@ -85,6 +85,8 @@ export interface Employee {
   email: string;
   isActive: boolean;
   employeeId?: string | null;
+  /** The Employee Master photo — a served path under /uploads/employees. */
+  photoUrl?: string | null;
   department?: string | null;
   designation?: string | null;
   phone?: string | null;

@@ -18,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import ImportExportBar from '@/components/ImportExportBar';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Role { id: string; name: string; }
 interface User {
@@ -274,6 +275,7 @@ export default function UsersPage() {
       <div className="mb-6 flex items-center justify-between max-md:flex-wrap max-md:gap-3">
         <h1 className="text-2xl font-bold text-foreground">Users</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <ScreenHelp />
           {/* The Users screen's own sheet: login fields + Roles. Employee details import on Employee Master. */}
           <ImportExportBar
             noun="users"

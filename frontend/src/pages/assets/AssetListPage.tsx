@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useOnChange, useSyncListParams } from '@/lib/listState';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -23,6 +25,7 @@ import { RETURN_CONDITIONS, RETENTIONS, assetConditionLabel, assetConditionPill,
 import type { Employee } from '../employees/employeeMeta';
 import { assetState, assetStateLabel, assetStatePill, ASSET_STATES } from './assetMeta';
 import type { Asset } from './assetMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const PAGE_SIZE = 25;
 
@@ -45,30 +48,36 @@ type SortDir = 'asc' | 'desc';
  * the URL — the same `?type=` / `?state=` params the by-type cards drill in with,
  * so a filter arrived at either way reads and clears the same.
  */
+// Search, filters, sort and page live in the address (useSyncListParams), so
+// coming back from an asset restores them; the overview's cards link in with filters.
 export default function AssetListPage() {
+  return <FreshOnNavigate><AssetList /></FreshOnNavigate>;
+}
+
+function AssetList() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
   const qc = useQueryClient();
   const { confirm, ConfirmDialog } = useConfirm();
-  const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
-  const [sortField, setSortField] = useState<SortField>('assetId');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [q, setQ] = useState(() => params.get('q') ?? '');
+  const [page, setPage] = useState(() => Math.max(1, Number(params.get('page')) || 1));
+  const [sortField, setSortField] = useState<SortField>(() => {
+    const v = params.get('sort') as SortField;
+    return (['assetId', 'assetName', 'assetType', 'assetCategory', 'state', 'holder'] as SortField[]).includes(v) ? v : 'assetId';
+  });
+  const [sortDir, setSortDir] = useState<SortDir>(() => (params.get('dir') === 'desc' ? 'desc' : 'asc'));
   const [allocating, setAllocating] = useState<Asset | null>(null);
   const [returning, setReturning] = useState<Asset | null>(null);
-  const [params, setParams] = useSearchParams();
-
-  const type = params.get('type') ?? ALL;
-  const category = params.get('category') ?? ALL;
-  const state = params.get('state') ?? ALL;
+  const [filters, setFilters] = useState(() => ({
+    type: params.get('type') ?? ALL,
+    category: params.get('category') ?? ALL,
+    state: params.get('state') ?? ALL,
+  }));
+  const { type, category, state } = filters;
   const anyFilter = type !== ALL || category !== ALL || state !== ALL;
 
-  const setFilter = (key: string, value: string) => {
-    const next = new URLSearchParams(params);
-    if (value === ALL) next.delete(key);
-    else next.set(key, value);
-    setParams(next);
-  };
-  const clearFilters = () => setParams({});
+  const setFilter = (key: 'type' | 'category' | 'state', value: string) => setFilters((f) => ({ ...f, [key]: value }));
+  const clearFilters = () => setFilters({ type: ALL, category: ALL, state: ALL });
 
   const { data: assets = [], isLoading } = useQuery<Asset[]>({
     queryKey: ['assets'],
@@ -155,11 +164,15 @@ export default function AssetListPage() {
 
   // A narrowed filter — or a re-sort — can leave the viewer stranded past the
   // last page, or looking at a page of rows they did not pick.
-  useEffect(() => { setPage(1); }, [q, sortField, sortDir, params]);
+  useOnChange(JSON.stringify([q, sortField, sortDir, filters]), () => setPage(1));
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
   const paged = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useSyncListParams(
+    { q: q.trim() ? q : '', type, category, state, sort: sortField, dir: sortDir, page: isLoading ? page : currentPage },
+    { type: ALL, category: ALL, state: ALL, sort: 'assetId', dir: 'asc', page: 1 },
+  );
 
   const handleSort = (field: SortField) => {
     if (sortField === field) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -181,12 +194,15 @@ export default function AssetListPage() {
 
   return (
     <div className="w-full">
-      <div className="mb-4 min-w-0">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0 min-w-0">
         <h1 className="text-2xl font-bold tracking-tight">Asset Master</h1>
         <p className="text-sm text-muted-foreground">
           {rows.length} {rows.length === 1 ? 'asset' : 'assets'}. Each is one physical unit,
           identified by its own asset ID.
         </p>
+      </div>
+        <ScreenHelp />
       </div>
 
       {/* Filters have their own bar rather than living in the column headings —

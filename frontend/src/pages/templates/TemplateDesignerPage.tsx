@@ -18,6 +18,7 @@ import {
   TEMPLATE_CATEGORIES, TEMPLATE_COLORS, TEMPLATE_ICONS, CUSTOM_FIELD_TYPES,
   OPTION_BACKED_TYPES, FILE_TYPE_OPTIONS, MAX_FILE_SIZE_MB, typeLabel, iconFor,
 } from './templateMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 type Group = 'ticket_info' | 'ticket_detail' | 'root_cause';
 
@@ -318,6 +319,7 @@ export default function TemplateDesignerPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          <ScreenHelp />
           <Button variant="outline" onClick={() => navigate('/admin/templates')}>Cancel</Button>
           <Button onClick={handleSave} disabled={save.isPending}>
             {save.isPending ? 'Saving...' : 'Save template'}

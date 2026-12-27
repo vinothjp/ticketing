@@ -15,6 +15,7 @@ import { staffLabel } from '@/lib/staffLabel';
 import { ticketSourceLabel, useProviderName } from '@/lib/ticketSource';
 import { shownStage, stagesFor } from './change-requests/changeRequestMeta';
 import { Dropdown, INK, MUTED, Panel, PanelLink, RangeIcon } from './dashboards/itsmParts';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface UserOption { id: string; username: string; name?: string | null; }
 interface MyTask {
@@ -421,6 +422,7 @@ export default function DashboardPage() {
             <h1 className="text-[28px] font-bold tracking-tight" style={{ color: '#000c4e' }}>Dashboard</h1>
             <p className="mt-1 text-base" style={{ color: '#2a3460' }}>Your tickets, tasks, change requests and projects at a glance</p>
           </div>
+          <ScreenHelp />
           {/* Every filter on one row (client request), sharing the width evenly;
               they wrap only on a narrow screen. */}
           <div className="flex w-full flex-wrap items-center gap-3 lg:flex-nowrap">

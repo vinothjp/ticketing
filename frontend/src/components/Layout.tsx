@@ -29,7 +29,7 @@ import {
   Inbox,
   Wallet,
   Clock3,
-  MapPinCheckInside, CalendarClock,
+  MapPinCheckInside, CalendarClock, Car,
   Bug,
   GitPullRequestArrow,
   Boxes,
@@ -147,6 +147,8 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/timesheet', label: 'Timesheet', icon: Clock3 },
       // Every internal staff member checks in and out here (client request); customers never get it.
       { to: '/attendance', label: 'Attendance / Field Visit', icon: MapPinCheckInside },
+      // Trips with odometer readings and photos (client request) — every staff member; separate from Client Visits.
+      { to: '/travel', label: 'Travel & Client Visits', icon: Car },
       // Leave and permission requests, approved by the reporting manager (client request) — staff only.
       { to: '/leave', label: 'Leave & Permission', icon: CalendarClock },
       // Booked vs available hours per person from tickets and change requests (client request) — staff only.
@@ -379,8 +381,9 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
     queryFn: async () => (await api.get('/api/my-transports/access')).data,
     enabled: !!user && isCustomerAdmin && !isAdmin,
   });
-  // Anyone with people reporting to them gets the My Team screen.
-  const { data: teamAccess } = useQuery<{ hasTeam: boolean }>({
+  // Anyone with people reporting to them gets the My Team screen — and so does a
+  // client's account manager or project manager, for their clients' tickets.
+  const { data: teamAccess } = useQuery<{ hasTeam: boolean; hasClients?: boolean }>({
     queryKey: ['team-access', user?.id],
     queryFn: async () => (await api.get('/api/team/access')).data,
     enabled: !!user && !isSuperAdmin && !isCustomer,
@@ -441,7 +444,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
         }
         return groups;
       })();
-  const navGroups = teamAccess?.hasTeam
+  const navGroups = teamAccess?.hasTeam || teamAccess?.hasClients
     ? baseNavGroups.map((group) =>
         group.label === 'Workspace'
           ? { ...group, items: [...group.items.slice(0, 2), { to: '/team', label: 'My Team', icon: Network }, ...group.items.slice(2)] }

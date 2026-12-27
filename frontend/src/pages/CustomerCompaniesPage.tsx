@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { listUrl, useOnChange, useSyncListParams } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, Pencil, Trash2, Building2, Boxes, Search, Upload, ShieldCheck, Unlink,
   FileText, MessageSquare, CircleDot, ChevronLeft, ChevronRight,
-  Layers, UserRound, Users, ArrowRight } from 'lucide-react';
+  Layers, UserRound, Users, ArrowRight, MapPin } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
@@ -17,11 +19,15 @@ import { useAuth } from '../context/AuthContext';
 import ImportExportBar from '@/components/ImportExportBar';
 import { Combobox } from '@/components/ui/combobox';
 import WelcomeEmailsButton from './clients/WelcomeEmailsButton';
+import ClientLocationsEditor from './clients/ClientLocationsEditor';
+import { InfoTip } from './change-requests/detail/section';
+import { locationsKey, locationsProblem, toPayload, toRows, type LocationRow, type SavedLocation } from './clients/clientLocations';
 import type { ReactNode, PointerEvent as ReactPointerEvent } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /**
  * A column heading: its icon, then its label. Muted and small, so the headings
@@ -198,14 +204,15 @@ function FormSection({ icon: Icon, title, description, children }: {
  * one-line description. Spacing alone separates the groups — no divider lines
  * (client request).
  */
-function SubHeading({ icon: Icon, required, description, children }: {
-  icon: LucideIcon; required?: boolean; description?: ReactNode; children: ReactNode;
+function SubHeading({ icon: Icon, required, description, hint, children }: {
+  icon: LucideIcon; required?: boolean; description?: ReactNode; hint?: string; children: ReactNode;
 }) {
   return (
     <div className="pt-2 first:pt-0">
       <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         <Icon className="size-3.5" />
         {children}{required && <span className="-ml-1.5 text-destructive">*</span>}
+        {hint && <InfoTip hint={hint} />}
       </div>
       {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
     </div>
@@ -232,7 +239,15 @@ function Field({ label, required, hint, children, className = '' }: {
  * `editPage` the Edit Client page (/admin/customer-companies/:companyId/edit);
  * neither renders the list. Both share one form, so they can never drift apart.
  */
-export default function CustomerCompaniesPage({ createPage = false, editPage = false }: { createPage?: boolean; editPage?: boolean }) {
+// The list's search, filters and page live in the address (useSyncListParams),
+// so coming back from a client restores them; the menu item starts afresh.
+export default function CustomerCompaniesPage(props: { createPage?: boolean; editPage?: boolean }) {
+  return <FreshOnNavigate><CustomerCompanies {...props} /></FreshOnNavigate>;
+}
+
+function CustomerCompanies({ createPage = false, editPage = false }: { createPage?: boolean; editPage?: boolean }) {
+  const [searchParams] = useSearchParams();
+  const param = (k: string, fallback: string) => searchParams.get(k) || fallback;
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
   const { widthOf, minTableWidth, startResize, resetWidth } = useColumnWidths();
@@ -240,14 +255,20 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   const { companyId: editId } = useParams<{ companyId?: string }>();
   const formPage = createPage || editPage;
   const [form, setForm] = useState<typeof empty>(empty);
+  // The client's locations (client request) — a draft saved with the page's Save.
+  const [locations, setLocations] = useState<LocationRow[]>([]);
+  const savedLocations = useRef('[]');
   const [admin, setAdmin] = useState<AdminInput>(emptyAdmin);
-  const [q, setQ] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | ClientType>('all');
+  const [q, setQ] = useState(() => param('q', ''));
+  const [typeFilter, setTypeFilter] = useState<'all' | ClientType>(() => param('type', 'all') as 'all' | ClientType);
   // The list's other filters (client request): account manager (Admins only),
   // status and product. 'none' = clients with no account manager / no product.
-  const [managerFilter, setManagerFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'ACTIVE' | 'INACTIVE'>('all');
-  const [productFilter, setProductFilter] = useState('all');
+  const [managerFilter, setManagerFilter] = useState(() => param('manager', 'all'));
+  const [statusFilter, setStatusFilter] = useState<'all' | 'ACTIVE' | 'INACTIVE'>(() => {
+    const v = param('status', 'all');
+    return v === 'ACTIVE' || v === 'INACTIVE' ? v : 'all';
+  });
+  const [productFilter, setProductFilter] = useState(() => param('product', 'all'));
   // A client-type change on Edit waits here for its confirmation: going to
   // Implementation clears every AMC term, so it is never applied on Save alone.
   const [confirmType, setConfirmType] = useState<ClientType | null>(null);
@@ -298,13 +319,21 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   // Client-side paging (the whole list is one query). The page in play is clamped,
   // since narrowing the filters can leave it past the end, and every filter or
   // page-size change returns to the first page.
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [page, setPage] = useState(() => Math.max(1, Number(param('page', '1')) || 1));
+  const [pageSize, setPageSize] = useState(() => {
+    const n = Number(param('size', '5'));
+    return [5, 10, 25, 50, 100].includes(n) ? n : 5;
+  });
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageNow = Math.min(page, pageCount);
   const pageStart = (pageNow - 1) * pageSize;
   const paged = filtered.slice(pageStart, pageStart + pageSize);
-  useEffect(() => { setPage(1); }, [q, typeFilter, managerFilter, statusFilter, productFilter, pageSize]);
+  useOnChange(JSON.stringify([q, typeFilter, managerFilter, statusFilter, productFilter, pageSize]), () => setPage(1));
+  useSyncListParams(
+    { q: q.trim() ? q : '', type: typeFilter, manager: managerFilter, status: statusFilter, product: productFilter, page: pageNow, size: pageSize },
+    { type: 'all', manager: 'all', status: 'all', product: 'all', page: 1, size: 5 },
+    !formPage,
+  );
 
   // The edited client, read from the list query so the logo refreshes after upload.
   const editing = editPage ? companies.find((c) => c.id === editId) ?? null : null;
@@ -322,6 +351,29 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
       clientType: editing.clientType ?? 'AMC',
     });
   }, [editing]);
+
+  // The edited client's locations, hydrated once per client like the form.
+  const { data: storedLocations, isSuccess: locationsLoaded } = useQuery<SavedLocation[]>({
+    queryKey: ['client-locations', editId],
+    queryFn: async () => (await api.get(`/api/customer-companies/${editId}/locations`)).data,
+    enabled: !!editPage && !!editId,
+  });
+  const locationsFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!editId || !locationsLoaded || locationsFor.current === editId) return;
+    locationsFor.current = editId;
+    const rows = toRows(storedLocations ?? []);
+    savedLocations.current = locationsKey(rows);
+    // A one-time seed per client, guarded by the ref above.
+    setLocations(rows);
+  }, [editId, locationsLoaded, storedLocations]);
+
+  // Regions already in use, offered as suggestions while typing (still free text).
+  const regionSuggestions = useMemo(
+    () => Array.from(new Set(companies.map((c) => c.region?.trim()).filter((r): r is string => !!r)))
+      .sort((a, b) => a.localeCompare(b)),
+    [companies],
+  );
 
   // New Client prefills the company code with the next number after the highest
   // numeric one (client request) — a suggestion the admin may change or clear;
@@ -369,7 +421,11 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
           await api.put(`/api/customer-companies/${editing.id}/client-type`, { type: c.clientType });
           for (const key of ['client', 'client-contract', 'client-products']) qc.invalidateQueries({ queryKey: [key, editing.id] });
         }
-        return api.patch(`/api/customer-companies/${editing.id}`, body);
+        const saved = await api.patch(`/api/customer-companies/${editing.id}`, body);
+        if (locationsKey(locations) !== savedLocations.current) {
+          await api.put(`/api/customer-companies/${editing.id}/locations`, { locations: toPayload(locations) });
+        }
+        return saved;
       }
       body.clientType = c.clientType;
       // The customer admin rides on the create — linked or new, never neither.
@@ -378,10 +434,12 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
       const created = await api.post('/api/customer-companies', body);
       // The logo needs the new id, so it goes up right after the company lands.
       if (pendingLogo) await uploadLogo(created.data.id, pendingLogo);
+      if (locations.length) await api.put(`/api/customer-companies/${created.data.id}/locations`, { locations: toPayload(locations) });
       return created;
     },
     onSuccess: () => {
       invalidate();
+      qc.invalidateQueries({ queryKey: ['client-locations'] });
       if (!editing) qc.invalidateQueries({ queryKey: ['available-admins'] });
       closeForm();
       toast.success(editing ? 'Company updated' : 'Company created');
@@ -434,7 +492,7 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
 
   const closeForm = () => {
     clearPending();
-    navigate('/admin/customer-companies');
+    navigate(listUrl('/admin/customer-companies'));
   };
   const openCreate = () => navigate('/admin/customer-companies/new');
   const openEdit = (c: Company) => navigate(`/admin/customer-companies/${c.id}/edit`);
@@ -444,6 +502,9 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
   // Save on Edit asks first when the client type is being changed.
   const typeChanged = !!editing && !!form.clientType && form.clientType !== (editing.clientType ?? 'AMC');
   const onSave = () => {
+    // Checked before anything is written, so a bad location never leaves a half-saved client.
+    const locProblem = locationsProblem(locations);
+    if (locProblem) { toast.error(locProblem); return; }
     if (typeChanged) { setConfirmType(form.clientType as ClientType); return; }
     saveMutation.mutate(form);
   };
@@ -537,7 +598,10 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
           <Button variant="ghost" size="sm" onClick={closeForm} className="-ml-2 text-muted-foreground">
             <ArrowLeft className="size-4" /> All clients
           </Button>
-          {editing && actions}
+          <div className="flex items-center gap-2">
+            <ScreenHelp />
+            {editing && actions}
+          </div>
         </div>
 
         {/* Heading: the client as it will read in the list; on Edit, the way out
@@ -654,9 +718,17 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
                   <Input type="email" value={form.contactEmail} onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} placeholder="ops@globex.example" />
                 </Field>
                 <Field label="Region">
-                  <Input value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} placeholder="e.g. Coimbatore" />
+                  {/* Free text; the regions already in use are offered as suggestions. */}
+                  <Input value={form.region} list="client-region-suggestions"
+                    onChange={(e) => setForm({ ...form, region: e.target.value })} placeholder="e.g. Coimbatore" />
+                  <datalist id="client-region-suggestions">
+                    {regionSuggestions.map((r) => <option key={r} value={r} />)}
+                  </datalist>
                 </Field>
               </div>
+
+              <SubHeading icon={MapPin} hint="Optional — add the client’s sites so a customer-visit check-in can be checked against them.">Locations</SubHeading>
+              <ClientLocationsEditor value={locations} onChange={setLocations} />
             </FormSection>
           </div>
 
@@ -705,7 +777,10 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
           <h1 className="text-2xl font-bold text-foreground">Clients</h1>
           <p className="text-sm text-muted-foreground">External clients whose contacts can log in and raise tickets.</p>
         </div>
-        {isAdmin && <Button onClick={openCreate}><Plus className="size-4" /> New Client</Button>}
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          {isAdmin && <Button onClick={openCreate}><Plus className="size-4" /> New Client</Button>}
+        </div>
       </div>
 
       {/* Search and every action on one row, the shape both masters use. The
@@ -784,6 +859,14 @@ export default function CustomerCompaniesPage({ createPage = false, editPage = f
                   templateUrl: '/api/customer-companies/consultants/import-template',
                   importUrl: '/api/customer-companies/consultants/import',
                   onImported: () => qc.invalidateQueries({ queryKey: ['client-consultants'] }),
+                },
+                {
+                  // Client sites with coordinates (client request), every client at once.
+                  label: 'Client locations', noun: 'client locations',
+                  templateName: 'client-locations-import-template.xlsx',
+                  templateUrl: '/api/customer-companies/locations/import-template',
+                  importUrl: '/api/customer-companies/locations/import',
+                  onImported: () => qc.invalidateQueries({ queryKey: ['client-locations'] }),
                 },
               ]}
             />

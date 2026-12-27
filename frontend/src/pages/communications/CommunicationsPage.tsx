@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { KIND_LABEL, STATUS_LABEL, kindPill, statusPill, isOpen, type CommunicationRow } from './communicationsMeta';
 import SuggestedAnnouncements from './SuggestedAnnouncements';
+import ScreenHelp from '@/components/ScreenHelp';
 
 /** A column heading: its icon, then its label — the house table style. */
 function HeadLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
@@ -64,7 +65,10 @@ export default function CommunicationsPage() {
   return (
     <div>
       {ConfirmDialog}
-      <h1 className="mb-1 text-2xl font-bold text-foreground">Communications</h1>
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-foreground">Communications</h1>
+        <ScreenHelp />
+      </div>
       <p className="mb-6 text-sm text-muted-foreground">
         Announcements and the monthly newsletter, sent to every employee by email and in the app.
       </p>

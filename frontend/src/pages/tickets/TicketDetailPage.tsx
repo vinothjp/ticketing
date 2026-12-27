@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass } from 'lucide-react';
+import { ArrowLeft, Clock, Timer, Save, Paperclip, FolderKanban, X, CheckCircle2, RotateCcw, XCircle, ExternalLink, Info, Hourglass, CalendarRange } from 'lucide-react';
 import { toast } from 'sonner';
+import { listUrl } from '@/lib/listState';
 import api from '../../lib/api';
 import { ticketSourceLabel } from '@/lib/ticketSource';
 import { useAuth } from '../../context/AuthContext';
@@ -16,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
-import { getPriorityMeta, formatCountdown, getApprovalMeta, getReopenMeta, SLA_PANEL_CLASS, agentName, type TicketTechnicianRow } from './ticketHelpers';
+import { getPriorityMeta, formatCountdown, getApprovalMeta, getReopenMeta, SLA_PANEL_CLASS, agentName, AWAITING_SAP_LABEL, type TicketTechnicianRow } from './ticketHelpers';
 import type { MergedTemplateField } from './DynamicTicketField';
 import HistoryTab from './detail/HistoryTab';
 import ResolutionTab from './detail/ResolutionTab';
@@ -34,6 +35,9 @@ import { ClientVisitsPanel } from '../client-visits/ClientVisitsPanel';
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
+import ResourcePlannerDialog from '@/components/resource-planner/ResourcePlannerDialog';
+import ScreenHelp from '@/components/ScreenHelp';
+import KbSuggest from '@/components/KbSuggest';
 
 interface TicketDetail {
   id: string;
@@ -120,6 +124,8 @@ interface TicketDetail {
   techTeamViewer?: boolean;
   /** Seen only because someone reporting to the viewer is on it — read, comment, chat. */
   teamViewer?: boolean;
+  /** Seen only as the client's account manager — read only (client request). */
+  accountViewer?: boolean;
   /** The viewer may hand it to someone in their own team. */
   teamReassign?: boolean;
   /** A technical task was raised — the Resolution tab's time becomes optional. */
@@ -169,7 +175,7 @@ interface PicklistOption { value: string; label: string; }
 interface UserOption { id: string; username: string; name?: string | null; }
 
 /** Status meanings only the client's configured closers may move a ticket to (backend `FINISHING_STATUS_LABELS`). */
-const FINISHING_MEANINGS = ['resolved', 'rejected', 'duplicate', 'closed'];
+const FINISHING_MEANINGS = ['resolved', 'rejected', 'duplicate', 'closed', AWAITING_SAP_LABEL];
 
 const OMIT_FROM_TEMPLATE_FIELDS = new Set([
   'subject', 'description', 'attachments', 'templateName', 'createdDate', 'closedDate', 'ticketStatus', 'sla',
@@ -239,6 +245,8 @@ export default function TicketDetailPage() {
   // employee to the tickets they raised.
   const isCustomerSide = !!user?.roles.some((r) => r === 'Customer' || r === 'CustomerAdmin');
   const [rejectOpen, setRejectOpen] = useState(false);
+  // The Resource planner, opened from the Details tab (client request).
+  const [plannerOpen, setPlannerOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   // The reopen-request Reject dialog is its own — different audience, different words.
   const [reopenRejectOpen, setReopenRejectOpen] = useState(false);
@@ -603,14 +611,17 @@ export default function TicketDetailPage() {
   // ticket back out of Closed from the status dropdown leaves those in place, and
   // a ticket that is Open again needs its clock back. (A reopen clears them too,
   // so either route brings the card back.)
-  const slaClockRunning = statusMeaning !== 'resolved' && statusMeaning !== 'closed' && statusMeaning !== 'duplicate' && statusMeaning !== 'rejected';
-  // Rejected and Duplicate are final (client request): nothing on the ticket moves again.
-  const finished = statusMeaning === 'rejected' || statusMeaning === 'duplicate';
+  const slaClockRunning = statusMeaning !== 'resolved' && statusMeaning !== 'closed' && statusMeaning !== 'duplicate' && statusMeaning !== 'rejected'
+    && statusMeaning !== AWAITING_SAP_LABEL;
+  // Rejected, Duplicate and Awaiting from SAP are final (client request): nothing on the ticket moves again.
+  const finished = statusMeaning === 'rejected' || statusMeaning === 'duplicate' || statusMeaning === AWAITING_SAP_LABEL;
   // Duplicate closes the ticket; only an Admin may take back a mistaken mark.
   const statusFrozen = statusMeaning === 'closed' || finished;
   // The technical team works from Tasks, Conversation, Approvals and Comments only
   // (client request; the server refuses the rest).
-  const mayEditTicket = isStaff && !ticket.techTeamViewer && !ticket.teamViewer;
+  // A client's account manager reads their clients' tickets and changes nothing.
+  const readOnlyViewer = !!ticket.accountViewer;
+  const mayEditTicket = isStaff && !ticket.techTeamViewer && !ticket.teamViewer && !readOnlyViewer;
   // A manager reassigns within their own team, whatever else is read-only to them.
   const teamReassign = isStaff && ticket.teamReassign === true;
   const mayEditPanel = mayEditTicket && ticket.mayEditPanel !== false;
@@ -692,9 +703,21 @@ export default function TicketDetailPage() {
 
   return (
     <div>
-      <Button variant="ghost" size="sm" asChild className="mb-3 -ml-2">
-        <Link to="/tickets"><ArrowLeft className="size-4" /> All tickets</Link>
-      </Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" asChild className="-ml-2">
+          <Link to={listUrl('/tickets')}><ArrowLeft className="size-4" /> All tickets</Link>
+        </Button>
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          {/* Knowledge Base search — provider staff only (client request). */}
+          {isStaff && (
+            <KbSuggest
+              className="max-w-sm"
+              ticket={{ subject: ticket.subject, description: ticket.description, productName: ticket.productName, moduleName: ticket.moduleName }}
+            />
+          )}
+          <ScreenHelp />
+        </div>
+      </div>
 
       {/* Ticket identity, the contract pool and Reply stay put while the body
           scrolls. `--app-top` clears Layout's own sticky header and tab strip; the negative margin
@@ -772,7 +795,7 @@ export default function TicketDetailPage() {
                 <Save className="size-4" /> {saveMutation.isPending ? 'Saving…' : 'Save'}
               </Button>
             )}
-            <Button className="shrink-0" onClick={() => setTab('conversation')}>Reply</Button>
+            {!readOnlyViewer && <Button className="shrink-0" onClick={() => setTab('conversation')}>Reply</Button>}
           </div>
         </div>
       </div>
@@ -1058,6 +1081,15 @@ export default function TicketDetailPage() {
                         {ticket.department ? `${ticket.department} · ` : ''}{fmtDateTime(ticket.createdAt)}
                       </div>
                     </div>
+                    {/* Who is working on what, slot by slot (client request) — staff only. */}
+                    {isStaff && (
+                      <>
+                        <Button size="sm" variant="outline" className="ml-3 shrink-0" onClick={() => setPlannerOpen(true)}>
+                          <CalendarRange className="size-4" /> Resource planner
+                        </Button>
+                        <ResourcePlannerDialog open={plannerOpen} onOpenChange={setPlannerOpen} ticketId={ticket.id} />
+                      </>
+                    )}
                     {takesEstimate && (
                       <div className="ml-auto shrink-0 text-right">
                         <div className="mb-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
@@ -1147,7 +1179,7 @@ export default function TicketDetailPage() {
                         <div>
                           <div className="mb-1 text-xs text-muted-foreground">Module</div>
                           <div className="text-sm text-foreground">{ticket.moduleName ?? '—'}</div>
-                          {isStaff && !ticket.teamViewer && ownership && slaClockRunning && (
+                          {isStaff && !ticket.teamViewer && !readOnlyViewer && ownership && slaClockRunning && (
                             <ChangeModuleControl ticketId={ticket.id} ownership={ownership} disabled={dirty} />
                           )}
                         </div>
@@ -1166,7 +1198,7 @@ export default function TicketDetailPage() {
                       </>
                     )}
                     {/* Beside Module: clicking it opens the categories in a dialog. */}
-                    {isStaff && !ticket.teamViewer && tech && (
+                    {isStaff && !ticket.teamViewer && !readOnlyViewer && tech && (
                       <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} usesTransports={hasDeploymentModel(ticket.productName)} />
                     )}
 
@@ -1287,7 +1319,7 @@ export default function TicketDetailPage() {
             </TabsContent>
 
             <TabsContent value="conversation">
-              <ConversationTab ticketId={ticket.id} />
+              <ConversationTab ticketId={ticket.id} readOnly={readOnlyViewer} />
             </TabsContent>
             <TabsContent value="resolution">
               <ResolutionTab
@@ -1332,7 +1364,7 @@ export default function TicketDetailPage() {
                 // grid then marks the rows that blocked it.
                 hintNonce={taskHint}
                 settled={!slaClockRunning}
-                viewOnly={ticket.teamViewer}
+                viewOnly={ticket.teamViewer || readOnlyViewer}
                 timeOptional={!!ticket.chargeByEstimate}
                 usesTransports={hasDeploymentModel(ticket.productName)}
               />
@@ -1340,7 +1372,7 @@ export default function TicketDetailPage() {
             <TabsContent value="approvals">
               <ApprovalsTab
                 ticketId={ticket.id}
-                viewOnly={ticket.teamViewer}
+                viewOnly={ticket.teamViewer || readOnlyViewer}
                 // Editing/withdrawing a request belongs to the side that asked for it:
                 // a tenant Admin or the agent holding this ticket. Mirrors the server gate.
                 canManage={isTenantAdmin || ticket.technicians.some((t) => t.user.id === user?.id)}
@@ -1360,7 +1392,7 @@ export default function TicketDetailPage() {
             </TabsContent>
 
             <TabsContent value="comments">
-              <CommentsTab ticketId={ticket.id} isStaff={isStaff} />
+              <CommentsTab ticketId={ticket.id} isStaff={isStaff} readOnly={readOnlyViewer} />
             </TabsContent>
 
             <TabsContent value="history">

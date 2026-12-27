@@ -8,6 +8,8 @@ import { taskStatusLabel } from './detail/taskMeta';
 import { ticketSourceLabel, useProviderName } from '@/lib/ticketSource';
 import { downloadFilePost, blobErrorMessage } from '../../lib/download';
 import { useAuth } from '../../context/AuthContext';
+import FreshOnNavigate from '@/lib/FreshOnNavigate';
+import { useSyncListParams } from '@/lib/listState';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,6 +24,8 @@ import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import ImportExportBar from '@/components/ImportExportBar';
 import { INACTIVE_CLIENT_HINT, useClientInactive } from '@/lib/clientStatus';
+import ScreenHelp from '@/components/ScreenHelp';
+import KbSuggest from '@/components/KbSuggest';
 
 interface TemplateSummary { id: string; name: string; }
 interface CompanyOption { id: string; name: string; }
@@ -44,6 +48,8 @@ type SortKey = 'newest' | 'oldest' | 'priority' | 'due';
 // open or settled status at once). The filter itself offers only the option list.
 const OPEN_STATUSES = '__open__';
 const SETTLED_STATUSES = '__settled__';
+// The Region filter's entry for tickets whose client has no region (or no client).
+const NO_REGION = '__none__';
 const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 /** Aging report buckets (client request): whole days since the ticket was raised. */
@@ -59,7 +65,13 @@ function ageBucket(createdAt: string, now: number): string {
   return AGE_BUCKETS.find((b) => days <= b.max)!.key;
 }
 
+// The list's filters live in the address (useSyncListParams), so Back from a
+// ticket restores them; the menu item or a dashboard tile starts afresh.
 export default function TicketListPage() {
+  return <FreshOnNavigate><TicketList /></FreshOnNavigate>;
+}
+
+function TicketList() {
   const clientInactive = useClientInactive();
   const providerName = useProviderName();
   const { fmtDateTime } = useDateFormat();
@@ -67,7 +79,8 @@ export default function TicketListPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const isAdmin = !!user?.roles.includes('Admin');
-  const [searchParams, setSearchParams] = useSearchParams();
+  const isProviderStaff = !!user?.roles.some((r) => r === 'Admin' || r === 'Viewer' || r === 'Manager');
+  const [searchParams] = useSearchParams();
 
   // Admins can reassign technicians inline from the list; each row's menu loads
   // that ticket's own agents when opened (AssignedTo).
@@ -96,9 +109,10 @@ export default function TicketListPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['tickets'] }),
     onError: (e: any) => toast.error(e.response?.data?.message || 'Error updating ticket'),
   });
-  // Templates live in the URL (?type=A&type=B) so a link can open on them.
-  const typeFilter = searchParams.getAll('type').filter(Boolean);
-  const setTypeFilter = (names: string[]) => setSearchParams(names.length ? { type: names } : {});
+  // Every filter below starts from the address — a dashboard tile's link, or the
+  // list as it was left when Back returns to it — and is written back to it by
+  // useSyncListParams further down.
+  const [typeFilter, setTypeFilter] = useState<string[]>(() => searchParams.getAll('type').filter(Boolean));
 
   // Initial view/status/priority/category/created range can be deep-linked from the
   // dashboards (?view=, ?status=, ?priority=, ?category=, ?from=&to=), so a tile
@@ -106,7 +120,7 @@ export default function TicketListPage() {
   // OPEN_STATUSES / SETTLED_STATUSES, since a tile counts every open status at once.
   const initialView = (searchParams.get('view') ?? 'all') as ViewKey;
   const [view, setView] = useState<ViewKey>(
-    (['all', 'mine', 'today', 'overdue', 'unassigned', 'tasks', 'pending'] as string[]).includes(initialView) ? initialView : 'all',
+    (['all', 'mine', 'today', 'overdue', 'unassigned', 'tasks', 'pending', 'team'] as string[]).includes(initialView) ? initialView : 'all',
   );
   // Status, priority and template are multi-select (client request): empty = all.
   const [priorityFilter, setPriorityFilter] = useState<string[]>(
@@ -122,21 +136,30 @@ export default function TicketListPage() {
   );
   // Any pick on the filter replaces a dashboard's open/settled group.
   const setStatusFilter = (v: string[]) => { setStatusGroup(''); setStatusFilterRaw(v); };
-  const [companyFilter, setCompanyFilter] = useState<string>('all');
+  const [companyFilter, setCompanyFilter] = useState<string>(searchParams.get('company') ?? 'all');
+  // Region: the client's free-text region, offered exactly as typed (no option list).
+  const [regionFilter, setRegionFilter] = useState<string[]>(() => searchParams.getAll('region').filter(Boolean));
   // Aging report (client request): how long since the ticket was raised.
-  const [ageFilter, setAgeFilter] = useState<string[]>([]); // several buckets at once; empty = all
+  // several buckets at once; empty = all
+  const [ageFilter, setAgeFilter] = useState<string[]>(() => searchParams.getAll('age').filter((a) => AGE_BUCKETS.some((b) => b.key === a)));
   // Queue default: incoming order — newest first, so the latest arrivals lead.
-  const [sort, setSort] = useState<SortKey>('newest');
-  // Local state like the other filters, not a URL param: the template dropdown
-  // below owns the query string and rewrites it wholesale, so a ?month= would be
-  // wiped the moment a template is picked.
-  //
+  const [sort, setSort] = useState<SortKey>(() => {
+    const v = searchParams.get('sort') ?? '';
+    return (['newest', 'oldest', 'priority', 'due'] as string[]).includes(v) ? v as SortKey : 'newest';
+  });
   // The month and the date range are one filter, not two: the range is what
   // applies, and picking a month just fills it in. Typing a date by hand turns
   // the dropdown to 'custom', so the two can never disagree about what is shown.
-  const linkedFrom = /^\d{4}-\d{2}-\d{2}$/.test(searchParams.get('from') ?? '') ? searchParams.get('from')! : '';
-  const linkedTo = /^\d{4}-\d{2}-\d{2}$/.test(searchParams.get('to') ?? '') ? searchParams.get('to')! : '';
-  const [month, setMonth] = useState(linkedFrom || linkedTo ? 'custom' : 'all');
+  // Read once, as the screen opened: the address follows the range from then on.
+  const [{ linkedFrom, linkedTo }] = useState(() => {
+    const day = (v: string | null) => (/^\d{4}-\d{2}-\d{2}$/.test(v ?? '') ? v! : '');
+    return { linkedFrom: day(searchParams.get('from')), linkedTo: day(searchParams.get('to')) };
+  });
+  const [month, setMonth] = useState(() => {
+    const m = searchParams.get('month') ?? '';
+    if (/^\d{4}-\d{2}$/.test(m)) return m;
+    return linkedFrom || linkedTo ? 'custom' : 'all';
+  });
   const [dateFrom, setDateFrom] = useState(linkedFrom);
   const [dateTo, setDateTo] = useState(linkedTo);
   const badRange = !!dateFrom && !!dateTo && dateFrom > dateTo;
@@ -191,7 +214,27 @@ export default function TicketListPage() {
     const v = searchParams.get('taskStatus') ?? '';
     return v === 'RESOLVED' || v === 'DONE' ? v : '';
   });
-  const taskAssignee = isAdmin ? searchParams.get('assignee') ?? '' : '';
+  const [taskAssignee] = useState(() => (isAdmin ? searchParams.get('assignee') ?? '' : ''));
+
+  useSyncListParams(
+    {
+      view,
+      taskStatus,
+      assignee: taskStatus ? taskAssignee : '',
+      from: dateFrom,
+      to: dateTo,
+      month: /^\d{4}-\d{2}$/.test(month) ? month : '',
+      status: statusGroup ? [statusGroup] : statusFilter,
+      priority: priorityFilter,
+      category: categoryFilter,
+      type: typeFilter,
+      company: companyFilter,
+      region: regionFilter,
+      age: ageFilter,
+      sort,
+    },
+    { view: 'all', category: 'all', company: 'all', sort: 'newest' },
+  );
   const { data: statusTasks = [] } = useQuery<MyTask[]>({
     queryKey: ['my-tasks', taskAssignee || 'me', taskStatus],
     queryFn: async () => (await api.get('/api/my-tasks', {
@@ -223,6 +266,15 @@ export default function TicketListPage() {
     const labels = statusOpts.filter((o) => o.isActive !== false).map((o) => o.label);
     return labels.some((l) => l.toLowerCase() === REOPENED_STATUS.toLowerCase()) ? labels : [...labels, REOPENED_STATUS];
   }, [statusOpts]);
+
+  // Every region the listed tickets' clients carry, A–Z, then "No region" for
+  // internal tickets and clients with none. Values are offered exactly as stored.
+  const regions = useMemo(() => {
+    const found = Array.from(new Set(tickets.map((t) => t.customerCompany?.region?.trim()).filter((r): r is string => !!r)))
+      .sort((a, b) => a.localeCompare(b));
+    const opts = found.map((r) => ({ value: r, label: r }));
+    return tickets.some((t) => !t.customerCompany?.region?.trim()) ? [...opts, { value: NO_REGION, label: 'No region' }] : opts;
+  }, [tickets]);
 
   // Months that have tickets, newest first, plus the current month whether or not
   // anything has landed in it yet — the month you are standing in is the one you
@@ -282,9 +334,10 @@ export default function TicketListPage() {
         : t.ticketStatus === s)));
     }
     if (companyFilter !== 'all') list = list.filter((t) => t.customerCompany?.id === companyFilter);
+    if (regionFilter.length) list = list.filter((t) => regionFilter.includes(t.customerCompany?.region?.trim() || NO_REGION));
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
-  }, [byType, view, priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
+  }, [byType, view, priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, regionFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
 
   // Aging report (client request): each bucket's count is over the list as every
   // other filter leaves it, so picking a bucket shows exactly that many rows.
@@ -371,7 +424,10 @@ export default function TicketListPage() {
               : `${sorted.length} of ${scoped.length}`}
           </p>
         </div>
+        {/* Knowledge Base search — provider staff only (client request). */}
+        {isProviderStaff && <KbSuggest className="mt-1 min-w-60 flex-1" />}
         <div className="flex items-center gap-2 max-md:flex-wrap">
+          <ScreenHelp />
           {/* Admin only: the template is SSP's Ticket Pending Report (open tickets carried over). */}
           {isAdmin && (
             <ImportExportBar
@@ -473,17 +529,39 @@ export default function TicketListPage() {
         ))}
         {/* Aging report (client request): age = days from creation until now, with
             each bucket's ticket count. Tickets only, like the filters below. */}
+        {/* Customer and region sit with the aging filter, right of the tabs (client request). */}
         {view !== 'tasks' && (
-          <MultiFilter
-            allLabel={`All ages (${beforeAge.length})`}
-            noun="ages"
-            selected={ageFilter}
-            onChange={setAgeFilter}
-            options={AGE_BUCKETS.map((b) => ({ value: b.key, label: `${b.label} (${ageCounts[b.key] ?? 0})` }))}
-            icon={<Hourglass className="size-4 shrink-0 text-muted-foreground" />}
-            title="Aging report — days since the ticket was raised"
-            className="ml-auto w-48"
-          />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {!isCustomer && companies.length > 0 && (
+              <SearchableSelect
+                value={companyFilter}
+                onChange={setCompanyFilter}
+                options={companies}
+                allLabel="All customers"
+                className="w-48"
+              />
+            )}
+            {!isCustomer && regions.length > 0 && (
+              <MultiFilter
+                allLabel="All regions"
+                noun="regions"
+                selected={regionFilter}
+                onChange={setRegionFilter}
+                options={regions}
+                className="w-48"
+              />
+            )}
+            <MultiFilter
+              allLabel={`All ages (${beforeAge.length})`}
+              noun="ages"
+              selected={ageFilter}
+              onChange={setAgeFilter}
+              options={AGE_BUCKETS.map((b) => ({ value: b.key, label: `${b.label} (${ageCounts[b.key] ?? 0})` }))}
+              icon={<Hourglass className="size-4 shrink-0 text-muted-foreground" />}
+              title="Aging report — days since the ticket was raised"
+              className="w-48"
+            />
+          </div>
         )}
       </div>
 
@@ -527,15 +605,6 @@ export default function TicketListPage() {
           options={templates.map((t) => ({ value: t.name, label: t.name }))}
           className="min-w-36 flex-1"
         />
-        {!isCustomer && companies.length > 0 && (
-          <SearchableSelect
-            value={companyFilter}
-            onChange={setCompanyFilter}
-            options={companies}
-            allLabel="All customers"
-            className="min-w-36 flex-1"
-          />
-        )}
         <div className="min-w-44 flex-1">
           <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
             <SelectTrigger className="w-full">

@@ -29,6 +29,7 @@ function HeadLabel({ icon: Icon, children, align = 'start' }: {
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import type { ResourceCategory } from './projects/projectMeta';
+import ScreenHelp from '@/components/ScreenHelp';
 
 const money = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 0 });
 
@@ -73,7 +74,10 @@ export default function ResourceCostsPage() {
     <div>
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-bold text-foreground">Resource Costs</h1>
-        <Button onClick={() => { setEditing(null); setOpen(true); }}><Plus className="size-4" /> New Category</Button>
+        <div className="flex items-center gap-2">
+          <ScreenHelp />
+          <Button onClick={() => { setEditing(null); setOpen(true); }}><Plus className="size-4" /> New Category</Button>
+        </div>
       </div>
 
       <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setEditing(null); }}>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { listUrl } from '@/lib/listState';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, Plus, ChevronRight, Users, RefreshCw, ShieldCheck, Wrench, Clock, MapPin } from 'lucide-react';
@@ -26,6 +27,7 @@ import { useAuth } from '../../context/AuthContext';
 import CoverageMeter, { wholeHrs } from '@/components/CoverageMeter';
 import { cn } from '@/lib/utils';
 import { useDateFormat } from '@/lib/dateFormat';
+import ScreenHelp from '@/components/ScreenHelp';
 
 interface Pool { allocated: number | null; used: number; left: number | null }
 interface Cov { end: string | null; label: string; pct: number; active: boolean }
@@ -264,7 +266,10 @@ export default function ClientDetailPage() {
 
   return (
     <div>
-      <Button variant="ghost" size="sm" onClick={() => navigate('/admin/customer-companies')} className="mb-3 -ml-2"><ArrowLeft className="size-4" /> All clients</Button>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <Button variant="ghost" size="sm" onClick={() => navigate(listUrl('/admin/customer-companies'))} className="mb-3 -ml-2"><ArrowLeft className="size-4" /> All clients</Button>
+        <ScreenHelp />
+      </div>
       <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="text-2xl font-bold text-foreground">{client?.name ?? 'Client'}</h1>
         {client?.code && <span className="text-sm text-muted-foreground">{client.code}</span>}

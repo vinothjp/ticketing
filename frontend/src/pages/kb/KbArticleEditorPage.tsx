@@ -12,6 +12,8 @@ import { FILE_TYPE_OPTIONS } from '../templates/templateMeta';
 import type { KbArticle, KbAttachment } from '../KnowledgeBasePage';
 import { staffLabel } from '@/lib/staffLabel';
 import { Combobox } from '@/components/ui/combobox';
+import { listUrl } from '@/lib/listState';
+import ScreenHelp from '@/components/ScreenHelp';
 
 // The typeable dropdowns (module, category, sub-category, owner) show at most
 // this many rows before the list scrolls.
@@ -221,9 +223,12 @@ export default function KbArticleEditorPage() {
   return (
     <div className="max-w-3xl space-y-4">
       <div className="mb-1">
-        <Button variant="ghost" size="sm" asChild className="mb-2 -ml-2">
-          <Link to="/knowledge-base"><ArrowLeft className="size-4" /> Knowledge Base</Link>
-        </Button>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <Button variant="ghost" size="sm" asChild className="-ml-2">
+            <Link to={listUrl('/knowledge-base')}><ArrowLeft className="size-4" /> Knowledge Base</Link>
+          </Button>
+          <ScreenHelp />
+        </div>
         <h1 className="text-2xl font-bold text-foreground">{isEdit ? 'Edit article' : 'New article'}</h1>
       </div>
 
@@ -421,7 +426,7 @@ export default function KbArticleEditorPage() {
         <Button onClick={() => saveMutation.mutate()} disabled={!form.title.trim() || !form.body.trim() || saveMutation.isPending}>
           {saveMutation.isPending ? 'Saving…' : isEdit ? 'Save changes' : 'Create article'}
         </Button>
-        <Button variant="outline" onClick={() => { if (!isEdit) { skipPersist.current = true; sessionStorage.removeItem(DRAFT_KEY); } navigate('/knowledge-base'); }}>Cancel</Button>
+        <Button variant="outline" onClick={() => { if (!isEdit) { skipPersist.current = true; sessionStorage.removeItem(DRAFT_KEY); } navigate(listUrl('/knowledge-base')); }}>Cancel</Button>
       </div>
     </div>
   );

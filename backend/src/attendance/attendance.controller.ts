@@ -10,7 +10,7 @@ import { TenantGuard } from '../auth/tenant.guard';
 import { StaffGuard } from '../auth/staff.guard';
 import { sendWorkbook, rangeStamp } from '../lib/spreadsheet';
 import { AttendanceService, ATTENDANCE_UPLOADS, type AttendanceActor } from './attendance.service';
-import { CheckInDto, CheckOutDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
+import { CheckInDto, CheckOutDto, ExceptionDecisionDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
 
 type AuthedRequest = { user: AttendanceActor };
 
@@ -55,6 +55,12 @@ export class AttendanceController {
     return this.attendance.missedList(req.user);
   }
 
+  /** Check-ins made outside the customer's locations, awaiting an Admin. */
+  @Get('exceptions')
+  exceptions(@Request() req: AuthedRequest) {
+    return this.attendance.exceptionList(req.user);
+  }
+
   // Declared before any `:id` route, or the param swallows it.
   @Get('export')
   async export(@Request() req: AuthedRequest, @Res() res: Response, @Query() q: Record<string, string>) {
@@ -82,6 +88,11 @@ export class AttendanceController {
   @Post(':id/missed-reason')
   missedReason(@Request() req: AuthedRequest, @Param('id') id: string, @Body() dto: MissedCheckOutDto) {
     return this.attendance.submitMissed(req.user, id, dto);
+  }
+
+  @Post(':id/exception-decision')
+  exceptionDecision(@Request() req: AuthedRequest, @Param('id') id: string, @Body() dto: ExceptionDecisionDto) {
+    return this.attendance.decideException(req.user, id, dto);
   }
 
   @Post(':id/missed-decision')

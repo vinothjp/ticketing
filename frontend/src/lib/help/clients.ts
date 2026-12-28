@@ -68,7 +68,7 @@ export const CLIENT_HELP: HelpEntry[] = [
               'Set the consultants per module and track, then **Save consultants**. The first in each cell is the primary.',
               'Switch modules off for this client if they don’t use them; every module off makes the product inactive for them.',
             ]
-          : ['Read the terms, project manager and consultants. Changing them is for an Admin (Managers may assign consultants).']),
+          : ['Read the terms, project manager and consultants. The client’s account manager and this product’s project manager change them as an Admin does (only an Admin picks the project manager); Managers may assign consultants.']),
       ],
       notes: [
         'The order of consultants is the auto-assignment order — the primary gets tickets first, then work spreads by load.',
@@ -90,7 +90,8 @@ export const CLIENT_HELP: HelpEntry[] = [
       ],
       notes: [
         'Changing the contract type clears the terms of the type being switched to — you re-enter them.',
-        'What the client pays is shown to Admins only.',
+        'The client’s account manager and its project managers edit this screen as an Admin does; only an Admin or the account manager assigns or removes a product.',
+        'What the client pays is shown to Admins and to the client’s account manager and project managers.',
       ],
     }),
   },
@@ -101,7 +102,7 @@ export const CLIENT_HELP: HelpEntry[] = [
       intro: 'Every client company whose people can log in and raise tickets.',
       steps: [
         'Search by name or code, and filter by type, account manager, status and product.',
-        a === 'admin' ? 'Click a client to edit it. The boxes icon opens its products and consultants.' : 'Click a client to open its products, terms and consultants.',
+        a === 'admin' ? 'Click a client to edit it. The boxes icon opens its products and consultants.' : 'Click a client to open its products, terms and consultants. On a client you are the account manager or a project manager of, it opens Edit Client instead.',
         ...(a === 'admin'
           ? [
               '**New Client** adds one.',

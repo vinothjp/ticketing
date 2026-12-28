@@ -50,6 +50,7 @@ import {
   tenantDateFormat,
 } from '../lib/spreadsheet';
 import type { ImportResult } from '../lib/spreadsheet';
+import { clientRights, clientsWithRights, type RightsActor } from './client-rights';
 
 /** Trimmed, blank-free, de-duplicated copy of a string list (order kept). */
 
@@ -138,7 +139,9 @@ export class CustomerCompaniesService {
     ].sort((a, b) => a.daysLeft - b.daysLeft);
   }
 
-  async list(clientId: string) {
+  async list(clientId: string, viewer?: RightsActor) {
+    // Which rows the viewer may edit (Admin, account manager, project manager) — the list's Edit pencil.
+    const editable = viewer ? await clientsWithRights(this.prisma, viewer) : new Set<string>();
     const companies = await this.prisma.customerCompany.findMany({
       where: { clientId },
       orderBy: { name: 'asc' },
@@ -175,6 +178,7 @@ export class CustomerCompaniesService {
       contactCount: c._count.users,
       ticketCount: c._count.tickets,
       createdAt: c.createdAt,
+      canEdit: editable === 'all' || editable.has(c.id),
     }));
   }
 
@@ -198,7 +202,7 @@ export class CustomerCompaniesService {
   }
 
   /** One client's core details (for the client workspace page). */
-  async getOne(id: string, clientId: string) {
+  async getOne(id: string, clientId: string, viewer?: RightsActor) {
     const c = await this.prisma.customerCompany.findFirst({ where: { id, clientId }, include: { accountManager: MANAGER_SELECT } });
     if (!c) throw new NotFoundException('Customer company not found');
     return {
@@ -208,6 +212,8 @@ export class CustomerCompaniesService {
       autoAssignTickets: c.autoAssignTickets,
       ticketClosers: c.ticketClosers,
       accountManagerId: c.accountManagerId, accountManagerName: managerName(c.accountManager),
+      // What the viewer may change here (client-rights.ts) — the screens read it in place of "is Admin".
+      rights: viewer ? await clientRights(this.prisma, viewer, id) : null,
     };
   }
 

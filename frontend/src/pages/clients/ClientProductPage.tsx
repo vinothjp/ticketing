@@ -91,7 +91,7 @@ export default function ClientProductPage() {
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
 
-  const { data: company } = useQuery<{ name: string; clientType?: string; contractScope?: 'PRODUCT' | 'CUSTOMER'; autoAssignTickets?: boolean }>({ queryKey: ['client', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}`)).data });
+  const { data: company } = useQuery<{ name: string; clientType?: string; contractScope?: 'PRODUCT' | 'CUSTOMER'; autoAssignTickets?: boolean; rights?: { client: boolean; assignProducts: boolean; products: 'all' | string[] } | null }>({ queryKey: ['client', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}`)).data });
   const { data: products = [] } = useQuery<Purchased[]>({ queryKey: ['client-products', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}/purchased-products`)).data });
   const { data: consultants = [] } = useQuery<Consultant[]>({ queryKey: ['client-consultants', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}/consultants`)).data });
   const { data: catalog = [] } = useQuery<CatProduct[]>({ queryKey: ['products'], queryFn: async () => (await api.get('/api/products')).data });
@@ -195,13 +195,17 @@ export default function ClientProductPage() {
     }), 'Terms saved');
   };
 
-  // Consultants reach this screen read-only. Every write behind these controls
-  // is Admin-only on the API; hiding them keeps the page honest rather than
-  // offering buttons that 403.
+  // Consultants reach this screen read-only. An Admin, the client's account
+  // manager and this product's project manager edit it (client request; the API
+  // enforces the same rule, client-rights.ts).
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
-  // A Manager assigns this product's consultants and technical assistance too (client request) — nothing else here.
-  const assigns = isAdmin || !!user?.roles.includes('Manager');
+  const rights = company?.rights;
+  const canEdit = isAdmin || rights?.products === 'all' || (!!cpId && Array.isArray(rights?.products) && rights.products.includes(cpId));
+  // Removing the product — the Admin's and the account manager's.
+  const mayRemove = isAdmin || !!rights?.assignProducts;
+  // A Manager assigns this product's consultants and technical assistance too (client request).
+  const assigns = canEdit || !!user?.roles.includes('Manager');
   const [renewOpen, setRenewOpen] = useState(false);
   const [confirmOff, setConfirmOff] = useState(false);
   const [renew, setRenew] = useState({ months: 12, amcMonthlyCost: 0 });
@@ -267,13 +271,13 @@ export default function ClientProductPage() {
             {/* The product's on/off for this client (client request). Its coverage
                 status keeps a pill of its own only once it is no longer active
                 (expired / terminated). */}
-            <label className={`flex shrink-0 items-center gap-2 rounded-full border bg-card px-3 py-1 text-sm ${isAdmin ? 'cursor-pointer' : ''}`}
+            <label className={`flex shrink-0 items-center gap-2 rounded-full border bg-card px-3 py-1 text-sm ${canEdit ? 'cursor-pointer' : ''}`}
               title={!cp.activeForClient
                 ? cp.switchedOff
                   ? 'Inactive — switch on to let this client raise tickets on it again (the modules that were on come back on)'
                   : 'Inactive — every module is switched off; switch on to turn them all back on'
                 : 'Active — switch off to stop this client raising new tickets and change requests on it'}>
-              <Switch checked={cp.activeForClient} disabled={!isAdmin}
+              <Switch checked={cp.activeForClient} disabled={!canEdit}
                 onCheckedChange={(on) => { if (on) setProductActive(true); else setConfirmOff(true); }} />
               <span className={cp.activeForClient ? 'font-medium text-emerald-700 dark:text-emerald-400' : 'font-medium text-muted-foreground'}>
                 {cp.activeForClient ? 'Active' : 'Inactive'}
@@ -297,21 +301,21 @@ export default function ClientProductPage() {
           {/* Without a Terms card (shared contract / services-only client) the
               deployment model sits up here instead. */}
           {showDeployment && customerScoped && (
-            <DeploymentModelChoice className="mt-2" required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
+            <DeploymentModelChoice className="mt-2" required value={cp.deploymentModel} disabled={!canEdit} onChange={setDeploymentModel} />
           )}
           {showDeployment && customerScoped && (
-            <TrApprovalChoice className="mt-2" qa={cp.trQaApproval ?? true} prd={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
+            <TrApprovalChoice className="mt-2" qa={cp.trQaApproval ?? true} prd={cp.trPrdApproval ?? true} disabled={!canEdit} onChange={setTrApproval} />
           )}
         </div>
         <div className="flex gap-2">
-          {!customerScoped && isAdmin && (
+          {!customerScoped && canEdit && (
             <Button variant="outline" disabled={cp.amc.active && (cp.amc.daysLeft ?? 0) > 30}
               title={cp.amc.active && (cp.amc.daysLeft ?? 0) > 30 ? 'Available within 30 days of expiry' : undefined}
               onClick={() => { setRenew({ months: cp.paidTerms.months ?? 12, amcMonthlyCost: cp.paidTerms.monthlyCost ?? 0 }); setRenewOpen(true); }}>
               <RefreshCw className="size-4" /> Renew AMC
             </Button>
           )}
-          {isAdmin && (
+          {mayRemove && (
             <Button variant="outline" className="text-destructive hover:text-destructive" onClick={doRemove}><Trash2 className="size-4" /> Remove</Button>
           )}
         </div>
@@ -346,29 +350,29 @@ export default function ClientProductPage() {
         <div className="grid items-stretch gap-4 lg:grid-cols-2">
           <section className="flex h-full flex-col gap-3 rounded-lg border bg-card p-4">
             <h2 className="text-base font-semibold text-foreground">Terms</h2>
-            <RadioGroup value={terms.coverageType} onValueChange={onCoverage} disabled={!isAdmin} className="flex gap-5">
+            <RadioGroup value={terms.coverageType} onValueChange={onCoverage} disabled={!canEdit} className="flex gap-5">
               <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="WARRANTY" /> Under warranty <span className="text-xs text-muted-foreground">(free)</span></label>
               <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="AMC" /> Under AMC <span className="text-xs text-muted-foreground">(paid)</span></label>
             </RadioGroup>
             {/* Not a term: saves on pick, like Ticket auto assignment below.
                 Sits above Support hours (client request). */}
             {showDeployment && (
-              <DeploymentModelChoice required value={cp.deploymentModel} disabled={!isAdmin} onChange={setDeploymentModel} />
+              <DeploymentModelChoice required value={cp.deploymentModel} disabled={!canEdit} onChange={setDeploymentModel} />
             )}
             {showDeployment && (
-              <TrApprovalChoice qa={cp.trQaApproval ?? true} prd={cp.trPrdApproval ?? true} disabled={!isAdmin} onChange={setTrApproval} />
+              <TrApprovalChoice qa={cp.trQaApproval ?? true} prd={cp.trPrdApproval ?? true} disabled={!canEdit} onChange={setTrApproval} />
             )}
-            <SupportHoursChoice unlimited={terms.supportHoursUnlimited} disabled={!isAdmin} onChange={(u) => setTerms({ ...terms, supportHoursUnlimited: u })} />
+            <SupportHoursChoice unlimited={terms.supportHoursUnlimited} disabled={!canEdit} onChange={(u) => setTerms({ ...terms, supportHoursUnlimited: u })} />
             <div className="grid grid-cols-2 gap-2">
-              <Num label="Start date" type="date" disabled={!isAdmin} value={terms.startDate} onChange={(v) => setTerms({ ...terms, startDate: v })} />
-              <Num label="End date" type="date" min={terms.startDate || undefined} disabled={!isAdmin} value={terms.endDate} onChange={(v) => setTerms({ ...terms, endDate: v })} />
+              <Num label="Start date" type="date" disabled={!canEdit} value={terms.startDate} onChange={(v) => setTerms({ ...terms, startDate: v })} />
+              <Num label="End date" type="date" min={terms.startDate || undefined} disabled={!canEdit} value={terms.endDate} onChange={(v) => setTerms({ ...terms, endDate: v })} />
               {!terms.supportHoursUnlimited && (
-                <Num label={terms.hoursPeriod === 'MONTHLY' ? 'Support hours / month' : 'Support hours (for the term)'} min={1} disabled={!isAdmin} value={terms.supportHours} onChange={(v) => setTerms({ ...terms, supportHours: Number(v) })} />
+                <Num label={terms.hoursPeriod === 'MONTHLY' ? 'Support hours / month' : 'Support hours (for the term)'} min={1} disabled={!canEdit} value={terms.supportHours} onChange={(v) => setTerms({ ...terms, supportHours: Number(v) })} />
               )}
-              <Num label="No. of visits / month" disabled={!isAdmin} value={terms.visits} onChange={(v) => setTerms({ ...terms, visits: Number(v) })} />
+              <Num label="No. of visits / month" disabled={!canEdit} value={terms.visits} onChange={(v) => setTerms({ ...terms, visits: Number(v) })} />
               {/* What the client pays is withheld from non-Admins server-side — it
                   arrives null, so don't render an empty box for it. */}
-              {isAdmin && terms.coverageType === 'AMC' && (
+              {canEdit && terms.coverageType === 'AMC' && (
                 <Num label="Contract amount" value={terms.contractAmount} onChange={(v) => setTerms({ ...terms, contractAmount: Number(v) })} />
               )}
             </div>
@@ -380,16 +384,16 @@ export default function ClientProductPage() {
               poNumber={cp.poNumber}
               fileUrl={cp.poFileUrl}
               fileName={cp.poFileName}
-              readOnly={!isAdmin}
+              readOnly={!canEdit}
               invalidate={[['client-products', companyId!]]}
             />
             {/* A client-level switch, so it saves on click rather than with the
                 terms below — see setAutoAssign. */}
             <AutoAssignChoice
               value={company?.autoAssignTickets ?? false}
-              disabled={!isAdmin || !company}
+              disabled={!canEdit || !company}
               onChange={setAutoAssign} />
-            {isAdmin && (
+            {canEdit && (
               <div className="mt-auto flex justify-end pt-2">
                 <Button size="sm" onClick={saveTerms}>Save terms</Button>
               </div>
@@ -408,18 +412,18 @@ export default function ClientProductPage() {
                 // Saved with the rest of the terms by Save terms.
                 onChange={(patch) => setTerms((t) => ({ ...t, ...patch }))}
                 live={cp.support ?? null}
-                readOnly={!isAdmin}
-                showRate={isAdmin} />
+                readOnly={!canEdit}
+                showRate={canEdit} />
             )}
             {/* What else the contract covers. Outside the Unlimited branch above on
                 purpose: it has nothing to do with how hours are counted. */}
             <div className="mt-1 border-t pt-3">
               <h3 className="text-sm font-semibold text-foreground">Contract services</h3>
-              <ContractServicesConfig value={services} readOnly={!isAdmin}
+              <ContractServicesConfig value={services} readOnly={!canEdit}
                 onChange={(patch) => setServices((s) => ({ ...s, ...patch }))} />
             </div>
             {/* The same Save as the Terms card (client request) — this card saves with it. */}
-            {isAdmin && (
+            {canEdit && (
               <div className="mt-auto flex justify-end pt-2">
                 <Button size="sm" onClick={saveTerms}>Save terms</Button>
               </div>
@@ -443,7 +447,7 @@ export default function ClientProductPage() {
         </div>
         {/* Rows follow the product's "Assign consultants" mode: one per module, or a
             single whole-product row (client request — never both). */}
-        <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={team.consultants} staff={productAgents} onAdd={team.onAdd} onRemove={team.onRemove} onPrimary={team.onPrimary} readOnly={!assigns} toggleReadOnly={!isAdmin}
+        <ConsultantGrid modules={cat?.consultantMode === 'PRODUCT' ? [] : cat?.modules ?? []} consultants={team.consultants} staff={productAgents} onAdd={team.onAdd} onRemove={team.onRemove} onPrimary={team.onPrimary} readOnly={!assigns} toggleReadOnly={!canEdit}
           inactiveModuleIds={cp.inactiveModuleIds} onToggleModule={setModuleActive} productSwitchedOff={!!cp.switchedOff}
           // The row's primary Functional consultant takes its tickets — say so on hover.
           headOf={techOn ? (moduleName) => `Functional head of ${[cat?.name, moduleName].filter(Boolean).join(' ')}` : undefined} />

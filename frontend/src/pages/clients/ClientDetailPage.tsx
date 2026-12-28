@@ -38,7 +38,9 @@ interface Purchased {
   activeForClient: boolean;
   productManagerName: string | null;
 }
-interface Client { id: string; name: string; code: string | null; status: string; autoAssignTickets?: boolean; ticketClosers?: string[]; accountManagerId: string | null; accountManagerName: string | null }
+interface Client { id: string; name: string; code: string | null; status: string; autoAssignTickets?: boolean; ticketClosers?: string[]; accountManagerId: string | null; accountManagerName: string | null;
+  /** What the viewer may change (server: client-rights.ts) — Admin, account manager, project manager. */
+  rights?: { client: boolean; assignProducts: boolean; products: 'all' | string[] } | null }
 interface CPool { allocated: number | null; used: number; left: number | null; unlimited?: boolean }
 interface Support {
   period: 'FULL_AMC' | 'MONTHLY'; carryForward: boolean; allowTicketsAfterHours: boolean; allowExcess: boolean;
@@ -191,12 +193,15 @@ export default function ClientDetailPage() {
   const hUsed = monthlyHrs ? sup!.currentUsed : contract?.hoursPool.used ?? 0;
   const hLeft = monthlyHrs ? sup!.available : contract?.hoursPool.left ?? null;
   const hUnlimited = monthlyHrs ? false : contract?.hoursPool.unlimited ?? false;
-  // Consultants reach this screen read-only. Every write behind these controls
-  // is Admin-only on the API.
+  // Consultants reach this screen read-only. An Admin, the client's account
+  // manager and its project managers edit it (client request; enforced on the API).
   const { user } = useAuth();
   const isAdmin = !!user?.roles.includes('Admin');
-  // A Manager assigns the client's default consultants too (client request) — nothing else here.
-  const assigns = isAdmin || !!user?.roles.includes('Manager');
+  const canEdit = isAdmin || !!client?.rights?.client;
+  // Which products the client has — the Admin's and the account manager's.
+  const mayAssign = isAdmin || !!client?.rights?.assignProducts;
+  // A Manager assigns the client's default consultants too (client request).
+  const assigns = canEdit || !!user?.roles.includes('Manager');
   // What the client bought is set on the client's Edit dialog, never here. An
   // Implementation client has no AMC, so this screen drops the contract type,
   // coverage, terms and support-hours settings and keeps its products, contract
@@ -280,7 +285,7 @@ export default function ClientDetailPage() {
         )}
         {!impl && <div className="ml-auto flex items-center gap-4">
           <span className="text-sm font-medium text-muted-foreground">Contract type</span>
-          <RadioGroup value={scope} onValueChange={onScope} disabled={!contractLoaded || !isAdmin} className="flex gap-5">
+          <RadioGroup value={scope} onValueChange={onScope} disabled={!contractLoaded || !canEdit} className="flex gap-5">
             <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="PRODUCT" /> Per product</label>
             <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="CUSTOMER" /> One customer contract</label>
           </RadioGroup>
@@ -304,7 +309,7 @@ export default function ClientDetailPage() {
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-base font-semibold text-foreground">Products covered</h2>
-              {isAdmin && <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button></div>}
+              {mayAssign && <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button></div>}
             </div>
             {products.length === 0 ? (
               <p className="text-sm text-muted-foreground">No products yet — use “Assign a product”.</p>
@@ -329,7 +334,7 @@ export default function ClientDetailPage() {
                         <div className="mt-1 text-[11px] font-medium text-primary">Manage consultants →</div>
                       </div>
                       <span onClick={(e) => e.stopPropagation()} className="mt-0.5 shrink-0" title={selected ? 'Remove from contract' : 'Add to contract'}>
-                        <Checkbox checked={selected} disabled={!isAdmin} onCheckedChange={toggle} />
+                        <Checkbox checked={selected} disabled={!mayAssign} onCheckedChange={toggle} />
                       </span>
                     </div>
                   );
@@ -380,21 +385,21 @@ export default function ClientDetailPage() {
           <div className="grid items-stretch gap-4 lg:grid-cols-2">
             <section className="flex h-full flex-col gap-3 rounded-lg border bg-card p-4">
               <h2 className="text-base font-semibold text-foreground">Terms</h2>
-              <RadioGroup value={cust.coverageType} onValueChange={onCoverage} disabled={!isAdmin} className="flex gap-5">
+              <RadioGroup value={cust.coverageType} onValueChange={onCoverage} disabled={!canEdit} className="flex gap-5">
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="WARRANTY" /> Under warranty <span className="text-xs text-muted-foreground">(free)</span></label>
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="AMC" /> Under AMC <span className="text-xs text-muted-foreground">(paid)</span></label>
               </RadioGroup>
-              <SupportHoursChoice unlimited={cust.hoursUnlimited} disabled={!isAdmin} onChange={(u) => setCust({ ...cust, hoursUnlimited: u })} />
+              <SupportHoursChoice unlimited={cust.hoursUnlimited} disabled={!canEdit} onChange={(u) => setCust({ ...cust, hoursUnlimited: u })} />
               <div className="grid grid-cols-2 gap-2">
-                <Field label="Start date" type="date" disabled={!isAdmin} value={cust.start} onChange={(v) => setCust({ ...cust, start: v })} />
-                <Field label="End date" type="date" min={cust.start || undefined} disabled={!isAdmin} value={cust.end} onChange={(v) => setCust({ ...cust, end: v })} />
+                <Field label="Start date" type="date" disabled={!canEdit} value={cust.start} onChange={(v) => setCust({ ...cust, start: v })} />
+                <Field label="End date" type="date" min={cust.start || undefined} disabled={!canEdit} value={cust.end} onChange={(v) => setCust({ ...cust, end: v })} />
                 {!cust.hoursUnlimited && (
-                  <Field label={cust.hoursPeriod === 'MONTHLY' ? 'Support hours / month' : 'Support hours (for the term)'} min={1} disabled={!isAdmin} value={cust.hours} onChange={(v) => setCust({ ...cust, hours: v === '' ? '' : Number(v) })} />
+                  <Field label={cust.hoursPeriod === 'MONTHLY' ? 'Support hours / month' : 'Support hours (for the term)'} min={1} disabled={!canEdit} value={cust.hours} onChange={(v) => setCust({ ...cust, hours: v === '' ? '' : Number(v) })} />
                 )}
-                <Field label="No. of visits / month" disabled={!isAdmin} value={cust.visits} onChange={(v) => setCust({ ...cust, visits: v === '' ? '' : Number(v) })} />
+                <Field label="No. of visits / month" disabled={!canEdit} value={cust.visits} onChange={(v) => setCust({ ...cust, visits: v === '' ? '' : Number(v) })} />
                 {/* What the client pays is withheld from non-Admins server-side — it
                     arrives null, so don't render an empty box for it. */}
-                {isAdmin && paidCoverage && (
+                {canEdit && paidCoverage && (
                   <Field label="Contract amount" value={cust.monthlyCost} onChange={(v) => setCust({ ...cust, monthlyCost: v === '' ? '' : Number(v) })} />
                 )}
               </div>
@@ -407,16 +412,16 @@ export default function ClientDetailPage() {
                 poNumber={contract?.poNumber}
                 fileUrl={contract?.poFileUrl}
                 fileName={contract?.poFileName}
-                readOnly={!isAdmin}
+                readOnly={!canEdit}
                 invalidate={[['client-contract', companyId!]]}
               />
               {/* Client-level, so it saves on click rather than with the contract
                   below — see setAutoAssign. */}
               <AutoAssignChoice
                 value={client?.autoAssignTickets ?? false}
-                disabled={!isAdmin || !client}
+                disabled={!canEdit || !client}
                 onChange={setAutoAssign} />
-              {isAdmin && (
+              {canEdit && (
                 <div className="mt-auto flex flex-wrap justify-end gap-2 pt-2">
                   <Button size="sm" variant="outline" disabled={!canRenew}
                     title={canRenew ? undefined : 'Available within 30 days of expiry'}
@@ -440,18 +445,18 @@ export default function ClientDetailPage() {
                   // Saved with the rest of the contract by Save contract.
                   onChange={(patch) => setCust((c) => ({ ...c, ...patch }))}
                   live={contract?.support ?? null}
-                  readOnly={!isAdmin}
-                  showRate={isAdmin} />
+                  readOnly={!canEdit}
+                  showRate={canEdit} />
               )}
               {/* What else the contract covers. Outside the Unlimited branch above on
                   purpose: it has nothing to do with how hours are counted. */}
               <div className="mt-1 border-t pt-3">
                 <h3 className="text-sm font-semibold text-foreground">Contract services</h3>
-                <ContractServicesConfig value={services} readOnly={!isAdmin}
+                <ContractServicesConfig value={services} readOnly={!canEdit}
                   onChange={(patch) => setServices((s) => ({ ...s, ...patch }))} />
               </div>
               {/* The same Save as the Terms card (client request) — this card saves with it. */}
-              {isAdmin && (
+              {canEdit && (
                 <div className="mt-auto flex justify-end pt-2">
                   <Button size="sm" disabled={cust.productIds.length === 0} onClick={saveCustomer}>Save contract</Button>
                 </div>
@@ -467,7 +472,7 @@ export default function ClientDetailPage() {
       <section className="mb-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-foreground">Products</h2>
-          {isAdmin && <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button></div>}
+          {mayAssign && <div className="flex flex-wrap items-center gap-2"><Button size="sm" onClick={() => navigate(`/admin/clients/${companyId}/assign`)}><Plus className="size-3.5" /> Assign a product</Button></div>}
         </div>
         {products.length === 0 ? <p className="text-sm text-muted-foreground">No products yet — use “Assign a product”.</p> : (
           <div className="grid gap-3 md:grid-cols-2">
@@ -508,14 +513,14 @@ export default function ClientDetailPage() {
             <h2 className="text-base font-semibold text-foreground">Ticket assignment</h2>
             <AutoAssignChoice
               value={client?.autoAssignTickets ?? false}
-              disabled={!isAdmin || !client}
+              disabled={!canEdit || !client}
               onChange={setAutoAssign} />
           </section>
           <section className="flex h-full flex-col gap-3 rounded-lg border bg-card p-4">
             <h2 className="text-base font-semibold text-foreground">Contract services</h2>
-            <ContractServicesConfig value={services} readOnly={!isAdmin}
+            <ContractServicesConfig value={services} readOnly={!canEdit}
               onChange={(patch) => setServices((s) => ({ ...s, ...patch }))} />
-            {isAdmin && (
+            {canEdit && (
               <div className="mt-auto flex justify-end pt-2">
                 <Button size="sm" onClick={saveServices}>Save services</Button>
               </div>
@@ -531,7 +536,7 @@ export default function ClientDetailPage() {
           <h2 className="flex items-center gap-1.5 text-base font-semibold text-foreground">
             <ShieldCheck className="size-4" /> Authorised to resolve, reject or close tickets
           </h2>
-          <TicketClosersChoice value={client.ticketClosers ?? []} disabled={!isAdmin} onChange={setClosers} />
+          <TicketClosersChoice value={client.ticketClosers ?? []} disabled={!canEdit} onChange={setClosers} />
         </section>
       )}
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import FreshOnNavigate from '@/lib/FreshOnNavigate';
 import { listUrl, useOnChange, useSyncListParams } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -132,6 +132,8 @@ interface Company {
   region?: string | null;
   accountManagerName?: string | null;
   accountManagerId?: string | null;
+  /** The viewer may edit it — an Admin, its account manager, or a project manager of one of its products. */
+  canEdit?: boolean;
   /** The client's products — the list's Product filter reads them. */
   products?: { id: string; name: string }[];
   logoUrl?: string | null;
@@ -572,6 +574,8 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
 
   // New Client and Edit Client are full pages sharing this one form.
   if (formPage) {
+    // Only those who may edit it (Admin, account manager, project manager) reach the Edit page.
+    if (editPage && editing && !editing.canEdit) return <Navigate to={`/admin/clients/${editing.id}`} replace />;
     if (editPage && !editing) {
       return (
         <div className="mx-auto w-full max-w-6xl">
@@ -913,8 +917,8 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
                   // is Admin-only, so other staff land on the client workspace —
                   // the one place they can go from here.
                   className="cursor-pointer"
-                  title={isAdmin ? `Edit ${c.name}` : `Open ${c.name}`}
-                  onClick={() => (isAdmin ? openEdit(c) : navigate(`/admin/clients/${c.id}`))}
+                  title={c.canEdit ? `Edit ${c.name}` : `Open ${c.name}`}
+                  onClick={() => (c.canEdit ? openEdit(c) : navigate(`/admin/clients/${c.id}`))}
                 >
                   {/* The wide text columns cap their own width and ellipsize, so a long
                       name or address can't push the table into a horizontal scroll. */}
@@ -957,7 +961,7 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
                       >
                         <Boxes className="size-4" />
                       </Button>
-                      {isAdmin && (
+                      {c.canEdit && (
                         <Button variant="ghost" size="icon" className="size-8" title={`Edit ${c.name}`} onClick={() => openEdit(c)}>
                           <Pencil className="size-4" />
                         </Button>

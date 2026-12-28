@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, ChevronDown, Download, X, ArrowRight, ArrowUpDown, CalendarDays, Hourglass } from 'lucide-react';
@@ -304,17 +304,39 @@ function TicketList() {
     [scoped, typeFilter],
   );
 
-  const viewCounts = useMemo(() => ({
-    all: byType.length,
-    mine: byType.filter((t) => t.technicians.some((tt) => tt.user.id === user?.id) || t.secondaryConsultantIds?.includes(user?.id ?? '')).length,
-    today: byType.filter(isCreatedTodayTicket).length,
-    overdue: byType.filter(isOverdueTicket).length,
-    unassigned: byType.filter((t) => t.technicians.length === 0).length,
-    tasks: myTasks.length,
-    pending: byType.filter(awaitsMe).length,
-    team: byType.filter((t) => t.teamTicket).length,
+  // Every filter but the tab — what each tab's count reads, so a count always
+  // matches the rows that tab would show with the filters as they stand (client
+  // request; it used to follow only the date range and the template).
+  const matchesFilters = useCallback((t: (typeof byType)[number]) => {
+    if (priorityFilter.length && !priorityFilter.includes((t.priority ?? '').toLowerCase())) return false;
+    if (categoryFilter !== 'all' && t.ticketCategory !== categoryFilter) return false;
+    if (statusGroup === OPEN_STATUSES) { if (isSettledStatus(t.ticketStatus)) return false; }
+    else if (statusGroup === SETTLED_STATUSES) { if (!isSettledStatus(t.ticketStatus)) return false; }
+    else if (statusFilter.length && !statusFilter.some((s) => (s === REOPENED_STATUS
+      ? isReopenedTicket(t) // + pending reopen requests
+      : t.ticketStatus === s))) return false;
+    if (companyFilter !== 'all' && t.customerCompany?.id !== companyFilter) return false;
+    if (regionFilter.length && !regionFilter.includes(t.customerCompany?.region?.trim() || NO_REGION)) return false;
+    return true;
+  }, [priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, regionFilter]);
+
+  // Ages are read against when the screen was opened.
+  const [now] = useState(() => Date.now());
+
+  const viewCounts = useMemo(() => {
+    const base = byType.filter((t) => matchesFilters(t) && (!ageFilter.length || ageFilter.includes(ageBucket(t.createdAt, now))));
+    return {
+      all: base.length,
+      mine: base.filter((t) => t.technicians.some((tt) => tt.user.id === user?.id) || t.secondaryConsultantIds?.includes(user?.id ?? '')).length,
+      today: base.filter(isCreatedTodayTicket).length,
+      overdue: base.filter(isOverdueTicket).length,
+      unassigned: base.filter((t) => t.technicians.length === 0).length,
+      tasks: myTasks.length,
+      pending: base.filter(awaitsMe).length,
+      team: base.filter((t) => t.teamTicket).length,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
-  }), [byType, user?.id, myTasks.length, isAdmin, isCustomerAdmin, isCustomer]);
+  }, [byType, matchesFilters, ageFilter, now, user?.id, myTasks.length, isAdmin, isCustomerAdmin, isCustomer]);
 
   const beforeAge = useMemo(() => {
     let list = byType;
@@ -324,25 +346,12 @@ function TicketList() {
     if (view === 'unassigned') list = list.filter((t) => t.technicians.length === 0);
     if (view === 'pending') list = list.filter(awaitsMe);
     if (view === 'team') list = list.filter((t) => t.teamTicket);
-    if (priorityFilter.length) list = list.filter((t) => priorityFilter.includes((t.priority ?? '').toLowerCase()));
-    if (categoryFilter !== 'all') list = list.filter((t) => t.ticketCategory === categoryFilter);
-    if (statusGroup === OPEN_STATUSES) list = list.filter((t) => !isSettledStatus(t.ticketStatus));
-    else if (statusGroup === SETTLED_STATUSES) list = list.filter((t) => isSettledStatus(t.ticketStatus));
-    else if (statusFilter.length) {
-      list = list.filter((t) => statusFilter.some((s) => (s === REOPENED_STATUS
-        ? isReopenedTicket(t) // + pending reopen requests
-        : t.ticketStatus === s)));
-    }
-    if (companyFilter !== 'all') list = list.filter((t) => t.customerCompany?.id === companyFilter);
-    if (regionFilter.length) list = list.filter((t) => regionFilter.includes(t.customerCompany?.region?.trim() || NO_REGION));
-    return list;
+    return list.filter(matchesFilters);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- awaitsMe reads only the role flags and user id
-  }, [byType, view, priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, regionFilter, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
+  }, [byType, view, matchesFilters, user?.id, isAdmin, isCustomerAdmin, isCustomer]);
 
   // Aging report (client request): each bucket's count is over the list as every
   // other filter leaves it, so picking a bucket shows exactly that many rows.
-  // Ages are read against when the screen was opened.
-  const [now] = useState(() => Date.now());
   const ageCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const t of beforeAge) {

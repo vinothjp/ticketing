@@ -3,9 +3,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { TicketsService } from '../tickets/tickets.service';
 import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { TasksService } from '../tasks/tasks.service';
+import { plannerPool } from '../tickets/tech-assistance';
 import {
-  MOVABLE_TASK_STATUSES, buildColumns, hhmm, nextDay, todayIn, validateTemplate, zonedDayMinute, zonedInstant,
-  type PlannerTemplate,
+  MOVABLE_TASK_STATUSES, buildColumns, hoursText, nextDay, plannedMinutes, readSegments, segmentsText, todayIn,
+  validateTemplate, zonedDayMinute, zonedInstant, type PlannerTemplate,
 } from './planner-rules';
 import { placeTask, plannerSettings } from './planner-placement';
 import type { PlanTaskDto, PlannerTemplateDto } from './dto/planner.dto';
@@ -19,10 +21,13 @@ const personName = (u: { name: string | null; username: string } | null | undefi
 /**
  * The Resource planner (client request): every active staff member as a row,
  * the Organization template's slots as columns, each planned ticket task as a
- * block. Internal staff only (`StaffGuard`). Blocks move along their row — an
- * Admin, any agent of the block's ticket, the agent of the ticket the planner
- * was opened from, or whoever raised the task — and a move bells the moved
- * task's ticket agents and its assignee (client request).
+ * block (one piece per stretch — work stops for breaks and runs on into the
+ * next day). Internal staff only (`StaffGuard`). Blocks are moved, stretched
+ * and dropped on another row (a reassignment) by an Admin, any agent of the
+ * block's ticket, the agent of the ticket the planner was opened from, or
+ * whoever raised the task — never by the assignee themselves unless they are
+ * the ticket's agent — and a change bells the task's ticket agents and its
+ * assignees, old and new (client request).
  */
 @Injectable()
 export class ResourcePlannerService {
@@ -31,6 +36,7 @@ export class ResourcePlannerService {
     private tickets: TicketsService,
     private activity: ActivityService,
     private notifications: NotificationsService,
+    private tasks: TasksService,
   ) {}
 
   async getTemplate(clientId: string) {
@@ -56,6 +62,28 @@ export class ResourcePlannerService {
     return !!(await this.prisma.ticketTechnician.findFirst({ where: { ticketId, userId: actorId, ticket: { clientId } } }));
   }
 
+  /**
+   * Who may change a task's block (client request): an Admin, any agent of its
+   * ticket, the agent of the ticket the planner was opened from, or whoever
+   * raised it — but never its own assignee once it is placed, unless they are
+   * that ticket's agent (time given to the work is given by someone else).
+   * Returns the reason when refused.
+   */
+  private refusal(
+    actor: PlannerActor, t: { assigneeUserId: string | null; createdBy: string | null; plannedStart: Date | null },
+    agentIds: string[], contextAgent: boolean, firstPlacementBy?: string | null,
+  ): string | null {
+    const isAdmin = actor.roles.includes('Admin');
+    if (isAdmin) return null;
+    const agent = agentIds.includes(actor.id);
+    if (t.plannedStart && t.assigneeUserId === actor.id && !agent) {
+      return "You can't move or stretch your own block — ask the ticket's agent or an Admin";
+    }
+    if (agent || contextAgent || t.createdBy === actor.id) return null;
+    if (!t.plannedStart && firstPlacementBy && firstPlacementBy === actor.id) return null;
+    return "Only an Admin, the ticket's assigned agent or whoever raised the task can move it on the planner";
+  }
+
   async board(actor: PlannerActor, date?: string, ticketId?: string, at?: string) {
     const { template, timeZone } = await plannerSettings(this.prisma, actor.clientId);
     const today = todayIn(timeZone);
@@ -64,8 +92,16 @@ export class ResourcePlannerService {
     const day = date && DAY.test(date) ? date : atDay ?? today;
     const from = zonedInstant(day, 0, timeZone);
     const to = zonedInstant(nextDay(day), 0, timeZone);
-    const isAdmin = actor.roles.includes('Admin');
     const contextAgent = await this.agentOf(ticketId, actor.id, actor.clientId);
+    // Opened from a ticket, the rows are the people its tasks may go to (client
+    // request): the client's consultants on that product and its defaults.
+    const context = ticketId
+      ? await this.prisma.ticket.findFirst({
+          where: { id: ticketId, clientId: actor.clientId },
+          select: { id: true, productId: true, moduleId: true, customerCompanyId: true },
+        })
+      : null;
+    const eligibleIds = context ? await plannerPool(this.prisma, actor.clientId, context) : null;
 
     const [staff, tasks] = await Promise.all([
       this.prisma.user.findMany({
@@ -75,14 +111,16 @@ export class ResourcePlannerService {
         },
         select: { id: true, name: true, username: true, employeeId: true, department: true, designation: true, photoUrl: true },
       }),
+      // Every task with any stretch on this day — a long one started earlier included.
       this.prisma.ticketTask.findMany({
         where: {
-          plannedStart: { gte: from, lt: to }, plannedEnd: { not: null },
+          plannedStart: { lt: to }, plannedEnd: { gt: from },
           status: { not: 'CANCELLED' }, ticket: { clientId: actor.clientId },
         },
         select: {
           id: true, taskNumber: true, title: true, description: true, status: true, assigneeUserId: true,
-          plannedStart: true, plannedEnd: true, overrunMinutes: true, createdBy: true, estimatedHours: true,
+          plannedStart: true, plannedEnd: true, plannedMinutes: true, plannedSegments: true,
+          overrunMinutes: true, createdBy: true, estimatedHours: true,
           ticket: {
             select: {
               id: true, ticketNumber: true, subject: true,
@@ -94,12 +132,16 @@ export class ResourcePlannerService {
       }),
     ]);
     staff.sort((a, b) => personName(a).localeCompare(personName(b)));
-    const blocks = tasks.map((t) => {
-      const s = zonedDayMinute(t.plannedStart!, timeZone);
-      const e = zonedDayMinute(t.plannedEnd!, timeZone);
+    const blocks = tasks.flatMap((t) => {
+      const segs = readSegments(t.plannedSegments, t.plannedStart, t.plannedEnd, timeZone);
+      const pieces = segs.filter((g) => g.date === day).map((g) => ({ from: g.from, to: g.to }));
+      if (!pieces.length) return [];
+      const first = segs[0]; const last = segs[segs.length - 1];
+      const minutes = t.plannedMinutes ?? segs.reduce((n, g) => n + g.to - g.from, 0);
       const agentIds = t.ticket.technicians.map((x) => x.userId);
-      const movable = MOVABLE_TASK_STATUSES.includes(t.status) && day >= today;
-      return {
+      const movable = MOVABLE_TASK_STATUSES.includes(t.status);
+      const why = this.refusal(actor, t, agentIds, contextAgent);
+      return [{
         taskId: t.id,
         ticketId: t.ticket.id,
         ticketNumber: t.ticket.ticketNumber,
@@ -112,18 +154,28 @@ export class ResourcePlannerService {
         estimatedHours: t.estimatedHours,
         start: t.plannedStart,
         end: t.plannedEnd,
-        startMinute: s.minute,
-        // A block never crosses midnight (it fits one working day).
-        endMinute: e.date === s.date ? e.minute : 24 * 60,
+        startDate: first.date,
+        startMinute: first.from,
+        minutes,
+        // Working minutes laid on days before this one — what a stretch on this day adds to.
+        minutesBefore: segs.filter((g) => g.date < day).reduce((n, g) => n + g.to - g.from, 0),
+        pieces,
+        continuesBefore: first.date < day,
+        continuesAfter: last.date > day,
+        when: segmentsText(segs),
         overrunMinutes: t.overrunMinutes,
         agentNames: t.ticket.technicians.map((x) => personName(x.user)).filter(Boolean),
         thisTicket: !!ticketId && t.ticket.id === ticketId,
-        canMove: movable && (isAdmin || contextAgent || agentIds.includes(actor.id) || t.createdBy === actor.id),
-      };
+        // Moving re-places its start (not on a past day); stretching keeps it.
+        canMove: movable && !why && first.date >= today,
+        canResize: movable && !why && last.date >= today,
+        lockedReason: !movable ? 'No longer being worked — its slot stays where it was' : why,
+      }];
     });
     return {
       date: day, today, timeZone, template, columns: buildColumns(template),
-      canBump: isAdmin || contextAgent,
+      canBump: actor.roles.includes('Admin') || contextAgent,
+      eligibleIds,
       staff: staff.map((u) => ({
         id: u.id, name: personName(u), username: u.username, employeeId: u.employeeId,
         department: u.department, designation: u.designation, photoUrl: u.photoUrl,
@@ -133,8 +185,10 @@ export class ResourcePlannerService {
   }
 
   /**
-   * Places or moves a task on its assignee's row. A planned task moves only
-   * while it is still being worked (Open / In progress) and its ticket is open.
+   * Places, moves, stretches or shortens a task's block — and, dropped on
+   * another employee's row, hands it to them (the task's own reassignment
+   * rules apply). Only while it is being worked (Open / In progress) and its
+   * ticket is open.
    */
   async plan(actor: PlannerActor, taskId: string, dto: PlanTaskDto) {
     const task = await this.prisma.ticketTask.findFirst({
@@ -145,55 +199,89 @@ export class ResourcePlannerService {
       },
     });
     if (!task) throw new NotFoundException('Task not found');
-    const isAdmin = actor.roles.includes('Admin');
     const agentIds = task.ticket.technicians.map((x) => x.userId);
     const contextAgent = await this.agentOf(dto.ticketId, actor.id, actor.clientId);
-    const may = isAdmin || contextAgent || agentIds.includes(actor.id) || task.createdBy === actor.id
-      // A technical assistance task nobody planned yet: its category's lead plans it.
-      || (!task.plannedStart && task.techAssistance?.consultantUserId === actor.id);
-    if (!may) {
-      throw new ForbiddenException("Only an Admin, the ticket's assigned agent or whoever raised the task can move it on the planner");
-    }
+    // A technical assistance task nobody planned yet: its category's lead places it.
+    const why = this.refusal(actor, task, agentIds, contextAgent, task.techAssistance?.consultantUserId);
+    if (why) throw new ForbiddenException(why);
     if (!MOVABLE_TASK_STATUSES.includes(task.status)) {
       throw new BadRequestException(`${code(task.taskNumber)} is no longer being worked — its slot stays where it was`);
     }
     await this.tickets.assertTicketOpen(task.ticket, actor.clientId, 'planning its tasks');
     if (!task.assigneeUserId) throw new BadRequestException('Assign the task to someone before planning it');
-    const { start, end } = await placeTask(this.prisma, {
-      clientId: actor.clientId, assigneeUserId: task.assigneeUserId, date: dto.date, startMinute: dto.startMinute,
-      estimatedHours: task.estimatedHours, skipTaskId: task.id,
+    const { timeZone } = await plannerSettings(this.prisma, actor.clientId);
+    const oldSegs = readSegments(task.plannedSegments, task.plannedStart, task.plannedEnd, timeZone);
+    const oldMinutes = task.plannedMinutes ?? (oldSegs.length ? oldSegs.reduce((n, g) => n + g.to - g.from, 0) : null);
+    const minutes = dto.minutes ?? oldMinutes ?? plannedMinutes(task.estimatedHours);
+    if (!minutes) throw new BadRequestException('Stretch the block to the time the task needs');
+    const newAssignee = dto.assigneeUserId && dto.assigneeUserId !== task.assigneeUserId ? dto.assigneeUserId : null;
+    if (newAssignee) {
+      const ok = await this.prisma.user.findFirst({
+        where: { id: newAssignee, clientId: actor.clientId, customerCompanyId: null, isActive: true }, select: { id: true },
+      });
+      if (!ok) throw new BadRequestException('Tasks go to active staff only');
+    }
+    const sameStart = !!oldSegs.length && oldSegs[0].date === dto.date && oldSegs[0].from === dto.startMinute;
+    // Checked before anything is written: a refused place leaves the task as it was.
+    const placed = await placeTask(this.prisma, {
+      clientId: actor.clientId, assigneeUserId: newAssignee ?? task.assigneeUserId,
+      date: dto.date, startMinute: dto.startMinute, minutes, skipTaskId: task.id,
+      keepStart: sameStart && !newAssignee,
     });
-    const was = task.plannedStart;
+    // Another row = a reassignment, through the task's own rules (its judge
+    // alone, someone who may hold it) — and the task-assigned notice.
+    if (newAssignee) {
+      try {
+        await this.tasks.update(
+          task.ticket.id, task.id, actor.clientId, { assigneeUserId: newAssignee }, actor.id,
+          { id: actor.id, roles: actor.roles }, { keepSlot: true },
+        );
+      } catch (e) {
+        // Someone who can't open the task's ticket (an agent bumping another
+        // ticket's block) may move it along its row, never hand it on.
+        if (e instanceof NotFoundException) {
+          throw new ForbiddenException(`Only ${task.ticket.ticketNumber}'s agent or an Admin can give ${code(task.taskNumber)} to someone else — move it along its own row instead`);
+        }
+        throw e;
+      }
+    }
     const updated = await this.prisma.ticketTask.update({
       where: { id: task.id },
-      data: { plannedStart: start, plannedEnd: end },
+      data: {
+        plannedStart: placed.start, plannedEnd: placed.end,
+        plannedMinutes: placed.minutes, plannedSegments: placed.segments as unknown as object,
+      },
     });
-    const { timeZone } = await plannerSettings(this.prisma, actor.clientId);
-    const when = (d: Date, e: Date) => {
-      const a = zonedDayMinute(d, timeZone); const b = zonedDayMinute(e, timeZone);
-      return `${a.date.split('-').reverse().join('/')} ${hhmm(a.minute)}–${hhmm(b.minute)}`;
-    };
-    const slot = when(start, end);
+    const was = oldSegs.length ? segmentsText(oldSegs) : null;
+    const people = await this.prisma.user.findMany({
+      where: { id: { in: [actor.id, task.assigneeUserId, ...(newAssignee ? [newAssignee] : [])] } },
+      select: { id: true, name: true, username: true },
+    });
+    const nameOf = (id: string) => personName(people.find((u) => u.id === id));
+    const what = newAssignee
+      ? `moved from ${nameOf(task.assigneeUserId)} to ${nameOf(newAssignee)}`
+      : !was ? 'planned' : sameStart ? (minutes > (oldMinutes ?? 0) ? 'stretched' : 'shortened') : 'moved';
     await this.activity.log({
       ticketId: task.ticket.id, actorUserId: actor.id, type: 'TASK_PLANNED',
-      summary: was && task.plannedEnd
-        ? `${code(task.taskNumber)} "${task.title}" moved on the resource planner: ${when(was, task.plannedEnd)} → ${slot}`
-        : `${code(task.taskNumber)} "${task.title}" planned on the resource planner: ${slot}`,
-      meta: { taskId: task.id, plannedStart: start, plannedEnd: end },
+      summary: `${code(task.taskNumber)} "${task.title}" ${what} on the resource planner: `
+        + (was ? `${was} → ${placed.text}` : placed.text) + ` (${hoursText(minutes)})`,
+      meta: { taskId: task.id, plannedStart: placed.start, plannedEnd: placed.end, minutes, ...(newAssignee && { assigneeUserId: newAssignee }) },
     });
     // A bump is news to the moved task's people (client request), never to the mover.
-    if (was) {
-      const actorUser = await this.prisma.user.findUnique({ where: { id: actor.id }, select: { name: true, username: true } });
-      const assignee = await this.prisma.user.findUnique({ where: { id: task.assigneeUserId }, select: { name: true, username: true } });
-      const recipients = [...agentIds, task.assigneeUserId].filter((id) => id !== actor.id);
+    if (was || newAssignee) {
+      const recipients = [...new Set([...agentIds, task.assigneeUserId, ...(newAssignee ? [newAssignee] : [])])]
+        .filter((id) => id !== actor.id);
       await this.notifications.notifyMany(recipients, {
         clientId: actor.clientId,
         type: 'TASK_REPLANNED',
-        title: `${task.ticket.ticketNumber} ${code(task.taskNumber)} moved on the resource planner`,
-        body: `${personName(assignee)}'s "${task.title}" is now ${slot} — moved by ${personName(actorUser)}`,
+        title: `${task.ticket.ticketNumber} ${code(task.taskNumber)} ${what} on the resource planner`,
+        body: `"${task.title}" (${nameOf(newAssignee ?? task.assigneeUserId)}) is now ${placed.text} — by ${nameOf(actor.id)}`,
         ticketId: task.ticket.id,
       });
     }
-    return { id: updated.id, plannedStart: updated.plannedStart, plannedEnd: updated.plannedEnd };
+    return {
+      id: updated.id, plannedStart: updated.plannedStart, plannedEnd: updated.plannedEnd,
+      plannedMinutes: updated.plannedMinutes, when: placed.text,
+    };
   }
 }

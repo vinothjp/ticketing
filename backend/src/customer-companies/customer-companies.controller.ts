@@ -1,11 +1,12 @@
 import {
   Controller, Get, Post, Put, Patch, Delete, Body, Param, UseGuards, Request, Res,
-  UseInterceptors, UploadedFile, BadRequestException,
+  UseInterceptors, UploadedFile, BadRequestException, ForbiddenException,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
+import { unlink } from 'fs/promises';
 import { CustomerCompaniesService } from './customer-companies.service';
 import { SupportHoursService } from './support-hours.service';
 import { CustomerProductsService } from './customer-products.service';
@@ -23,6 +24,10 @@ import { TenantGuard } from '../auth/tenant.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { StaffGuard } from '../auth/staff.guard';
 import { Roles } from '../auth/roles.decorator';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  assertAnyClientRights, assertClientRights, assertConsultantRights, assertConsultantRowRights, assertProductRights, clientRights,
+} from './client-rights';
 
 type AuthedRequest = { user: { id: string; clientId: string; roles: string[] } };
 
@@ -65,7 +70,45 @@ export class CustomerCompaniesController {
     private supportHours: SupportHoursService,
     private customerProducts: CustomerProductsService,
     private locations: ClientLocationsService,
+    private prisma: PrismaService,
   ) {}
+
+  // Rights over one client (client-rights.ts): an Admin, its account manager, or
+  // a project manager of one of its products — routes below say which.
+  private client(req: AuthedRequest, id: string, opts?: { assign?: boolean }) {
+    return assertClientRights(this.prisma, req.user, id, opts);
+  }
+
+  private product(req: AuthedRequest, cpId: string, opts?: { assign?: boolean }) {
+    return assertProductRights(this.prisma, req.user, cpId, opts);
+  }
+
+  /** A refused upload leaves no file behind (multer has already written it). */
+  private async uploadAllowed(file: Express.Multer.File | undefined, check: Promise<unknown>) {
+    try { await check; } catch (e) {
+      if (file?.path) await unlink(file.path).catch(() => undefined);
+      throw e;
+    }
+  }
+
+  /**
+   * Which products a client has — assigning or removing one is the Admin's and
+   * the account manager's; a project manager's save may send the list unchanged.
+   */
+  private async keepsProducts(mayAssign: boolean, id: string, productIds?: string[]) {
+    if (mayAssign || !productIds) return;
+    const links = await this.prisma.customerCompanyProduct.findMany({ where: { customerCompanyId: id }, select: { productId: true } });
+    const now = new Set(links.map((l) => l.productId));
+    const next = new Set(productIds);
+    if (now.size !== next.size || [...next].some((p) => !now.has(p))) {
+      throw new ForbiddenException("Only an Admin or the client's account manager can add or remove a product");
+    }
+  }
+
+  /** What a client pays — an Admin's, and the client's account / project manager's (client request). */
+  private async hidesMoney(req: AuthedRequest, id: string) {
+    return !isAdmin(req) && !(await clientRights(this.prisma, req.user, id)).client;
+  }
 
   // ---- Provider: product requests queue (declared before :id routes) ----
   // Admins see and decide every request; a client's account manager sees and
@@ -105,13 +148,15 @@ export class CustomerCompaniesController {
   // ---- Provider: a company's purchased products + AMC/warranty terms ----
   @Get(':id/product-contract')
   @Roles('Admin', 'Viewer')
-  getContract(@Param('id') id: string, @Request() req: AuthedRequest) {
-    return this.customerProducts.getContract(id, req.user.clientId, !isAdmin(req));
+  async getContract(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.customerProducts.getContract(id, req.user.clientId, await this.hidesMoney(req, id));
   }
 
   @Put(':id/product-contract')
-  @Roles('Admin')
-  setContract(@Param('id') id: string, @Body() dto: SetContractDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setContract(@Param('id') id: string, @Body() dto: SetContractDto, @Request() req: AuthedRequest) {
+    const rights = await this.client(req, id);
+    await this.keepsProducts(rights.assignProducts, id, dto.productIds);
     return this.customerProducts.setContract(id, dto, req.user.clientId, req.user.id);
   }
 
@@ -119,45 +164,51 @@ export class CustomerCompaniesController {
   // because going to IMPLEMENTATION clears every AMC term — the Edit Client
   // dialog confirms before it calls this.
   @Put(':id/client-type')
-  @Roles('Admin')
-  setClientType(@Param('id') id: string, @Body() dto: SetClientTypeDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setClientType(@Param('id') id: string, @Body() dto: SetClientTypeDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.customerProducts.setClientType(id, dto.type, req.user.clientId);
   }
 
   // An Implementation client's contract services (CR applicable and limits).
   @Patch(':id/services')
-  @Roles('Admin')
-  setClientServices(@Param('id') id: string, @Body() dto: SetClientServicesDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setClientServices(@Param('id') id: string, @Body() dto: SetClientServicesDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.customerProducts.setClientServices(id, dto, req.user.clientId);
   }
 
   @Post(':id/contract-usage')
-  @Roles('Admin')
-  logContractUsage(@Param('id') id: string, @Body() dto: LogUsageDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async logContractUsage(@Param('id') id: string, @Body() dto: LogUsageDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.customerProducts.logContractUsage(id, dto, req.user.clientId);
   }
 
   @Post(':id/contract-renew')
-  @Roles('Admin')
-  renewContract(@Param('id') id: string, @Body() dto: RenewContractDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async renewContract(@Param('id') id: string, @Body() dto: RenewContractDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.customerProducts.renewContract(id, dto, req.user.clientId);
   }
 
   @Get(':id/purchased-products')
   @Roles('Admin', 'Viewer')
-  purchasedProducts(@Param('id') id: string, @Request() req: AuthedRequest) {
-    return this.customerProducts.listCompanyProducts(id, req.user.clientId, !isAdmin(req));
+  async purchasedProducts(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.customerProducts.listCompanyProducts(id, req.user.clientId, await this.hidesMoney(req, id));
   }
 
   @Post(':id/purchased-products')
-  @Roles('Admin')
-  assignProduct(@Param('id') id: string, @Body() dto: AssignProductDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async assignProduct(@Param('id') id: string, @Body() dto: AssignProductDto, @Request() req: AuthedRequest) {
+    await this.client(req, id, { assign: true });
     return this.customerProducts.assignProduct(id, dto, req.user.clientId, req.user.id);
   }
 
   @Patch('purchased-products/:cpId')
-  @Roles('Admin')
-  updateProductTerms(@Param('cpId') cpId: string, @Body() dto: UpdateProductTermsDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async updateProductTerms(@Param('cpId') cpId: string, @Body() dto: UpdateProductTermsDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.updateTerms(cpId, dto, req.user.clientId, req.user.id);
   }
 
@@ -168,17 +219,19 @@ export class CustomerCompaniesController {
   // open it from the client screen whenever they want.
 
   @Patch('purchased-products/:cpId/po')
-  @Roles('Admin')
-  setProductPoNumber(@Param('cpId') cpId: string, @Body() dto: SetPoNumberDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setProductPoNumber(@Param('cpId') cpId: string, @Body() dto: SetPoNumberDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.setProductPoNumber(cpId, req.user.clientId, dto.poNumber);
   }
 
   @Post('purchased-products/:cpId/po-invoice')
-  @Roles('Admin')
+  @Roles('Admin', 'Viewer')
   @UseInterceptors(poInvoiceUpload('cp', 'cpId'))
-  uploadProductPoInvoice(
+  async uploadProductPoInvoice(
     @Param('cpId') cpId: string, @UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest,
   ) {
+    await this.uploadAllowed(file, this.product(req, cpId));
     if (!file) throw new BadRequestException('No file uploaded');
     return this.customerProducts.setProductPoInvoice(cpId, req.user.clientId, {
       url: `/uploads/po/${file.filename}`, name: file.originalname,
@@ -186,20 +239,23 @@ export class CustomerCompaniesController {
   }
 
   @Delete('purchased-products/:cpId/po-invoice')
-  @Roles('Admin')
-  removeProductPoInvoice(@Param('cpId') cpId: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async removeProductPoInvoice(@Param('cpId') cpId: string, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.clearProductPoInvoice(cpId, req.user.clientId);
   }
 
   @Post('purchased-products/:cpId/renew')
-  @Roles('Admin')
-  renewAmc(@Param('cpId') cpId: string, @Body() dto: RenewAmcDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async renewAmc(@Param('cpId') cpId: string, @Body() dto: RenewAmcDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.renewAmc(cpId, dto, req.user.clientId);
   }
 
   @Post('purchased-products/:cpId/usage')
-  @Roles('Admin')
-  logUsage(@Param('cpId') cpId: string, @Body() dto: LogUsageDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async logUsage(@Param('cpId') cpId: string, @Body() dto: LogUsageDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.logUsage(cpId, dto, req.user.clientId);
   }
 
@@ -210,34 +266,39 @@ export class CustomerCompaniesController {
   }
 
   @Patch('purchased-products/:cpId/deployment-model')
-  @Roles('Admin')
-  setDeploymentModel(@Param('cpId') cpId: string, @Body() dto: SetDeploymentModelDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setDeploymentModel(@Param('cpId') cpId: string, @Body() dto: SetDeploymentModelDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.setDeploymentModel(cpId, dto.model, req.user.clientId);
   }
 
   /** "Moving TRs to production needs customer approval" (S/4HANA, TR Review). */
   @Patch('purchased-products/:cpId/tr-approval')
-  @Roles('Admin')
-  setTrApproval(@Param('cpId') cpId: string, @Body() dto: SetTrApprovalDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setTrApproval(@Param('cpId') cpId: string, @Body() dto: SetTrApprovalDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.setTrApproval(cpId, dto.stage, dto.required, req.user.clientId);
   }
 
   @Patch('purchased-products/:cpId/modules/:moduleId')
-  @Roles('Admin')
-  setModuleActive(@Param('cpId') cpId: string, @Param('moduleId') moduleId: string, @Body() dto: SetModuleActiveDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setModuleActive(@Param('cpId') cpId: string, @Param('moduleId') moduleId: string, @Body() dto: SetModuleActiveDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.setModuleActive(cpId, moduleId, dto.isActive, req.user.clientId);
   }
 
   // The whole product on or off for this client; reuses the module switch's body.
   @Patch('purchased-products/:cpId/active')
-  @Roles('Admin')
-  setProductActive(@Param('cpId') cpId: string, @Body() dto: SetModuleActiveDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setProductActive(@Param('cpId') cpId: string, @Body() dto: SetModuleActiveDto, @Request() req: AuthedRequest) {
+    await this.product(req, cpId);
     return this.customerProducts.setProductActive(cpId, dto.isActive, req.user.clientId);
   }
 
   @Delete('purchased-products/:cpId')
-  @Roles('Admin')
-  removePurchasedProduct(@Param('cpId') cpId: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async removePurchasedProduct(@Param('cpId') cpId: string, @Request() req: AuthedRequest) {
+    await this.product(req, cpId, { assign: true });
     return this.customerProducts.removeProduct(cpId, req.user.clientId);
   }
 
@@ -249,20 +310,23 @@ export class CustomerCompaniesController {
   }
 
   @Post(':id/consultants')
-  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
-  addConsultant(@Param('id') id: string, @Body() dto: AddCustomerConsultantDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer') // a Manager on every client, an account / project manager on theirs (client-rights.ts)
+  async addConsultant(@Param('id') id: string, @Body() dto: AddCustomerConsultantDto, @Request() req: AuthedRequest) {
+    await assertConsultantRights(this.prisma, req.user, id, dto.productId);
     return this.customerProducts.addCustomerConsultant(id, dto, req.user.clientId);
   }
 
   @Delete('consultants/:ccId')
-  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
-  removeCustomerConsultant(@Param('ccId') ccId: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer') // a Manager on every client, an account / project manager on theirs (client-rights.ts)
+  async removeCustomerConsultant(@Param('ccId') ccId: string, @Request() req: AuthedRequest) {
+    await assertConsultantRowRights(this.prisma, req.user, ccId);
     return this.customerProducts.removeCustomerConsultant(ccId, req.user.clientId);
   }
 
   @Put('consultants/:ccId/primary')
-  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
-  setConsultantPrimary(@Param('ccId') ccId: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer') // a Manager on every client, an account / project manager on theirs (client-rights.ts)
+  async setConsultantPrimary(@Param('ccId') ccId: string, @Request() req: AuthedRequest) {
+    await assertConsultantRowRights(this.prisma, req.user, ccId);
     return this.customerProducts.setCustomerPrimary(ccId, req.user.clientId);
   }
 
@@ -273,23 +337,26 @@ export class CustomerCompaniesController {
   }
 
   @Put(':id/tech-consultants')
-  @Roles('Admin', 'Manager') // a Manager assigns consultants too (client request)
-  setTechConsultants(@Param('id') id: string, @Body() dto: SetCustomerTechDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer') // a Manager on every client, an account / project manager on theirs (client-rights.ts)
+  async setTechConsultants(@Param('id') id: string, @Body() dto: SetCustomerTechDto, @Request() req: AuthedRequest) {
+    await assertConsultantRights(this.prisma, req.user, id, dto.productId);
     return this.customerProducts.setTechConsultants(id, dto.productId, dto.categories, req.user.clientId);
   }
 
   @Patch(':id/po')
-  @Roles('Admin')
-  setContractPoNumber(@Param('id') id: string, @Body() dto: SetPoNumberDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setContractPoNumber(@Param('id') id: string, @Body() dto: SetPoNumberDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.customerProducts.setContractPoNumber(id, req.user.clientId, dto.poNumber);
   }
 
   @Post(':id/po-invoice')
-  @Roles('Admin')
+  @Roles('Admin', 'Viewer')
   @UseInterceptors(poInvoiceUpload('contract', 'id'))
-  uploadContractPoInvoice(
+  async uploadContractPoInvoice(
     @Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest,
   ) {
+    await this.uploadAllowed(file, this.client(req, id));
     if (!file) throw new BadRequestException('No file uploaded');
     return this.customerProducts.setContractPoInvoice(id, req.user.clientId, {
       url: `/uploads/po/${file.filename}`, name: file.originalname,
@@ -297,14 +364,15 @@ export class CustomerCompaniesController {
   }
 
   @Delete(':id/po-invoice')
-  @Roles('Admin')
-  removeContractPoInvoice(@Param('id') id: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async removeContractPoInvoice(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.customerProducts.clearContractPoInvoice(id, req.user.clientId);
   }
 
   // ---- Client logo (stored on disk under uploads/logos, served at /uploads) ----
   @Post(':id/logo')
-  @Roles('Admin')
+  @Roles('Admin', 'Viewer')
   @UseInterceptors(
     FileInterceptor('logo', {
       storage: diskStorage({
@@ -323,14 +391,16 @@ export class CustomerCompaniesController {
       limits: { fileSize: 2 * 1024 * 1024 },
     }),
   )
-  uploadLogo(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+  async uploadLogo(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Request() req: AuthedRequest) {
+    await this.uploadAllowed(file, this.client(req, id));
     if (!file) throw new BadRequestException('No file uploaded');
     return this.service.setLogo(id, `/uploads/logos/${file.filename}`, req.user.clientId, req.user.id);
   }
 
   @Delete(':id/logo')
-  @Roles('Admin')
-  removeLogo(@Param('id') id: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async removeLogo(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.service.removeLogo(id, req.user.clientId, req.user.id);
   }
 
@@ -432,8 +502,9 @@ export class CustomerCompaniesController {
 
   /** Customer admins no client holds yet — the New/Edit Client "link existing" picker. */
   @Get('available-admins')
-  @Roles('Admin')
-  availableAdmins(@Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async availableAdmins(@Request() req: AuthedRequest) {
+    if (!isAdmin(req)) await assertAnyClientRights(this.prisma, req.user);
     return this.service.availableAdmins(req.user.clientId);
   }
 
@@ -446,8 +517,9 @@ export class CustomerCompaniesController {
 
   /** Replace a client's locations — the Edit Client page saves its whole list. */
   @Put(':id/locations')
-  @Roles('Admin')
-  setLocations(@Param('id') id: string, @Body() dto: SetLocationsDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setLocations(@Param('id') id: string, @Body() dto: SetLocationsDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.locations.replace(id, req.user.clientId, req.user.id, dto.locations);
   }
 
@@ -455,7 +527,7 @@ export class CustomerCompaniesController {
   @Get(':id')
   @Roles('Admin', 'Viewer')
   getOne(@Param('id') id: string, @Request() req: AuthedRequest) {
-    return this.service.getOne(id, req.user.clientId);
+    return this.service.getOne(id, req.user.clientId, req.user);
   }
 
   // Any authenticated staff member may list companies (needed for the ticket
@@ -464,7 +536,7 @@ export class CustomerCompaniesController {
   @Get()
   @UseGuards(StaffGuard)
   list(@Request() req: AuthedRequest) {
-    return this.service.list(req.user.clientId);
+    return this.service.list(req.user.clientId, req.user);
   }
 
   @Post()
@@ -476,8 +548,17 @@ export class CustomerCompaniesController {
   }
 
   @Patch(':id')
-  @Roles('Admin')
-  update(@Param('id') id: string, @Body() dto: UpdateCompanyDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async update(@Param('id') id: string, @Body() dto: UpdateCompanyDto, @Request() req: AuthedRequest) {
+    const rights = await this.client(req, id);
+    await this.keepsProducts(rights.assignProducts, id, dto.productIds);
+    // Who the account manager is stays an Admin's choice — a value sent unchanged passes.
+    if (!isAdmin(req) && dto.accountManagerId !== undefined) {
+      const current = await this.prisma.customerCompany.findFirst({ where: { id, clientId: req.user.clientId }, select: { accountManagerId: true } });
+      if (current && (dto.accountManagerId || null) !== current.accountManagerId) {
+        throw new ForbiddenException('Only an Admin can change the account manager');
+      }
+    }
     return this.service.update(id, dto, req.user.clientId, req.user.id);
   }
 
@@ -488,8 +569,9 @@ export class CustomerCompaniesController {
   }
 
   @Get(':id/products')
-  @Roles('Admin')
-  getProducts(@Param('id') id: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async getProducts(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.service.getProducts(id, req.user.clientId);
   }
 
@@ -501,34 +583,39 @@ export class CustomerCompaniesController {
   }
 
   @Get(':id/contacts')
-  @Roles('Admin')
-  listContacts(@Param('id') id: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async listContacts(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.service.listContacts(id, req.user.clientId);
   }
 
   /** Gives an admin-less client its one customer admin — link an existing one or create a new login. */
   @Post(':id/admin')
-  @Roles('Admin')
-  setAdmin(@Param('id') id: string, @Body() dto: CustomerAdminDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async setAdmin(@Param('id') id: string, @Body() dto: CustomerAdminDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.service.setAdmin(id, dto, req.user.clientId, req.user.id);
   }
 
   /** Unlinks the client's admin (the user is kept) so another can take the seat. */
   @Delete(':id/admin')
-  @Roles('Admin')
-  unlinkAdmin(@Param('id') id: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async unlinkAdmin(@Param('id') id: string, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.service.unlinkAdmin(id, req.user.clientId, req.user.id);
   }
 
   @Post(':id/contacts')
-  @Roles('Admin')
-  addContact(@Param('id') id: string, @Body() dto: CreateContactDto, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async addContact(@Param('id') id: string, @Body() dto: CreateContactDto, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.service.addContact(id, dto, req.user.clientId, req.user.id);
   }
 
   @Delete(':id/contacts/:userId')
-  @Roles('Admin')
-  removeContact(@Param('id') id: string, @Param('userId') userId: string, @Request() req: AuthedRequest) {
+  @Roles('Admin', 'Viewer')
+  async removeContact(@Param('id') id: string, @Param('userId') userId: string, @Request() req: AuthedRequest) {
+    await this.client(req, id);
     return this.service.removeContact(id, userId, req.user.clientId);
   }
 }

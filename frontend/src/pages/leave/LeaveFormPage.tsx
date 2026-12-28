@@ -171,7 +171,7 @@ export default function LeaveFormPage() {
                 <Label>Day</Label>
                 <div className="flex gap-2">
                   {DAY_PARTS.map((p) => (
-                    <Button key={p.value} type="button" size="sm" variant={dayPart === p.value ? 'default' : 'outline'} onClick={() => setDayPart(p.value)}>{p.label}</Button>
+                    <Button key={p.value} type="button" size="sm" variant={dayPart === p.value ? 'default' : 'outline'} onClick={() => setDayPart(p.value)}>{p.label}{p.hours ? ` (${p.hours})` : ''}</Button>
                   ))}
                 </div>
               </div>

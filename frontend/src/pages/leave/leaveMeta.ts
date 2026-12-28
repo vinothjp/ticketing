@@ -1,8 +1,11 @@
 /** Leave & Permission vocabularies — mirrors `backend/src/leave/leave-meta.ts`. */
 /** Only the fallback: leave types are the tenant's `leaveType` option list (Option List screen). */
 export const LEAVE_TYPES = ['Casual', 'Sick', 'Earned', 'Loss of pay', 'Other'];
-export const DAY_PARTS: { value: string; label: string }[] = [
-  { value: 'FULL', label: 'Full day' }, { value: 'FIRST_HALF', label: 'First half' }, { value: 'SECOND_HALF', label: 'Second half' },
+/** Half-day timings are HR's (fixed, like `attendance-rules.ts` on the backend). */
+export const DAY_PARTS: { value: string; label: string; hours?: string }[] = [
+  { value: 'FULL', label: 'Full day' },
+  { value: 'FIRST_HALF', label: 'First half', hours: '9:30 AM – 1:30 PM' },
+  { value: 'SECOND_HALF', label: 'Second half', hours: '1:30 PM – 6:30 PM' },
 ];
 export const STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
 export const STATUS_LABEL: Record<string, string> = { PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Rejected', CANCELLED: 'Cancelled' };

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Trash2, Timer, Gauge, Info, RotateCcw, CheckCircle2, FileText, Clock, CalendarRange, AlertTriangle, type LucideIcon } from 'lucide-react';
+import { Trash2, Timer, Info, RotateCcw, CheckCircle2, FileText, Clock, CalendarRange, AlertTriangle, type LucideIcon } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
@@ -172,6 +172,13 @@ export default function TicketTaskDialog({
       .filter((l) => l.createdAt && new Date(l.createdAt).getTime() >= roundStart)
       .reduce((sum, l) => sum + Number(l.hours), 0);
   const reopenCount = task?.reopenCount ?? 0;
+  // A task with a Resource planner block asks for no time (client request):
+  // resolving it books the block's hours, and Start / End come from the block.
+  const hasBlock = !!task?.plannedStart && !!task?.plannedEnd;
+  const blockHours = hasBlock
+    ? ((task as Task & { plannedMinutes?: number | null }).plannedMinutes
+      ?? (new Date(task!.plannedEnd!).getTime() - new Date(task!.plannedStart!).getTime()) / 60_000) / 60
+    : 0;
 
   const completed = task?.status === COMPLETED_TASK_STATUS;
   // The move handed over by the grid, ignored once the task already stands there.
@@ -200,7 +207,7 @@ export default function TicketTaskDialog({
   // Resolved books the consultant's own hours; the lead's Completed after it
   // asks only when nothing has been booked yet.
   const fromResolved = task?.status === RESOLVED_TASK_STATUS;
-  const asksForTime = !reopening && ((pending === COMPLETED_TASK_STATUS && !(fromResolved && roundLogged > 0))
+  const asksForTime = !hasBlock && !reopening && ((pending === COMPLETED_TASK_STATUS && !(fromResolved && roundLogged > 0))
     || pending === RESOLVED_TASK_STATUS || pending === UNRESOLVED_TASK_STATUS
     // The head's "Not completed" asks only when nobody has booked this round's time yet.
     || (pending === NOT_COMPLETED_TASK_STATUS && roundLogged <= 0));
@@ -291,11 +298,18 @@ export default function TicketTaskDialog({
         ? replanDraftFor(task, handedTo, (() => { const u = usersFor(task).find((x) => x.id === handedTo); return u ? u.name?.trim() || u.username : null; })())
         : null;
       onClose();
-      toast.success(data.reopenNote ? 'Task reopened' : 'Task saved');
-      if (next) {
+      const booked = hasBlock && !data.reopenNote && task?.status !== RESOLVED_TASK_STATUS
+        && (data.status === RESOLVED_TASK_STATUS || data.status === COMPLETED_TASK_STATUS || data.status === NOT_COMPLETED_TASK_STATUS);
+      toast.success(data.reopenNote ? 'Task reopened' : booked ? `Task saved — ${hrs(blockHours)} booked from its planner block` : 'Task saved');
+      // A reopened task's rework gets a block of its own (client request): the
+      // server cleared the old one, so the planner opens for the new one.
+      const rework = !next && !!data.reopenNote && hasBlock && task?.assigneeUserId
+        ? replanDraftFor(task, task.assigneeUserId, task.assigneeName)
+        : null;
+      if (next || rework) {
         setReplanAt(task?.plannedStart ?? null);
-        setReplan(next);
-        toast.info('Plan the task on its new assignee\'s row');
+        setReplan(next ?? rework);
+        toast.info(next ? 'Plan the task on its new assignee\'s row' : 'Plan the rework on the Resource planner');
       }
     },
     // Keep the server's message: an exhausted support-hours pool, or an excess
@@ -343,10 +357,11 @@ export default function TicketTaskDialog({
   const [replanAt, setReplanAt] = useState<string | null>(null);
   const { fmtDateTime: fmtStamp } = useDateFormat();
   const replanDraftFor = (t: Task & { description?: string | null }, assigneeUserId: string | null | undefined, assigneeName?: string | null): PlannerDraft | null => {
-    const minutes = plannedMinutes(t.estimatedHours);
-    if (!assigneeUserId || !minutes) return null;
+    if (!assigneeUserId) return null;
+    // Its planned length; a task never planned starts from its estimate, else one slot.
+    const minutes = (t as Task & { plannedMinutes?: number | null }).plannedMinutes ?? plannedMinutes(t.estimatedHours);
     return {
-      kind: 'replan', taskId: t.id, title: t.title, description: t.description ?? null, hours: minutes / 60,
+      kind: 'replan', taskId: t.id, title: t.title, description: t.description ?? null, minutes,
       assigneeUserId, assigneeName: assigneeName || 'the assignee', label: taskCode(t),
     };
   };
@@ -507,26 +522,15 @@ export default function TicketTaskDialog({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
-              {/* Read-only, and deliberately so: the estimate is what the task
-                  was raised against, typed once on Add task. One that could be
-                  revised afterwards to match the hours actually spent would not
-                  be an estimate of anything. */}
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium">Estimated hours</label>
-                <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm tabular-nums">
-                  <Gauge className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className={task.estimatedHours ? 'text-foreground' : 'text-muted-foreground'}>
-                    {task.estimatedHours ? hrs(Number(task.estimatedHours)) : 'Not estimated'}
-                  </span>
-                </div>
-              </div>
+              {/* No Estimated hours here (client request): a task's length is its
+                  block on the Resource planner — Start / End time below. */}
               {/* One cell, two states. Normally the booked total, read-only —
                   hours are never typed straight into a total. While a move to
                   Completed is being filled in, it becomes the box that asks what
                   the task took, prefilled from the estimate less what is already
                   booked. Time is asked for on completion alone: starting,
                   pausing or cancelling a task books nothing. */}
-              {asksForTime ? (
+              {hasBlock ? null : asksForTime ? (
                 <div className="space-y-1.5">
                   {/* One line, like the neighbouring labels, so the box lines up with theirs. */}
                   <label className="flex items-center gap-1 whitespace-nowrap text-sm font-medium">
@@ -584,19 +588,36 @@ export default function TicketTaskDialog({
                   </span>
                 </div>
               </div>
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium">End time</label>
-                <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm tabular-nums">
-                  <CalendarRange className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className={task.plannedEnd ? 'text-foreground' : 'text-muted-foreground'}>
-                    {task.plannedEnd ? fmtStamp(task.plannedEnd) : 'Not planned'}
-                  </span>
-                </div>
-              </div>
+              {/* Shown once the work is finished — and already while a move to
+                  Resolved (or Completed / Unable to complete) is being filled in
+                  (client request): the block's end when it is done in time, else
+                  the finish — now, for a move not saved yet — in red. The
+                  inefficiency note follows once the move is saved. */}
+              {task.plannedEnd && (() => {
+                const finishing = (s?: string | null) => s === RESOLVED_TASK_STATUS || s === COMPLETED_TASK_STATUS || s === NOT_COMPLETED_TASK_STATUS;
+                const done = finishing(task.status);
+                const previewing = !done && finishing(pending);
+                if (!done && !previewing) return null;
+                const plannedEndMs = new Date(task.plannedEnd).getTime();
+                const finishMs = previewing ? Date.now() : plannedEndMs + (task.overrunMinutes ?? 0) * 60_000;
+                const late = finishMs > plannedEndMs + 59_999;
+                const end = new Date(late ? finishMs : plannedEndMs).toISOString();
+                return (
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium">End time</label>
+                    <div className={`flex h-9 items-center gap-2 rounded-md border px-3 text-sm tabular-nums ${late ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300' : 'bg-muted/40 text-foreground'}`}
+                      title={late ? `Planned to end ${fmtStamp(task.plannedEnd)}` : undefined}>
+                      <CalendarRange className="size-3.5 shrink-0 opacity-70" />
+                      <span className={late ? 'font-semibold' : ''}>{fmtStamp(end)}</span>
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="flex items-end">
-                {plannable && (() => {
+                {/* Technical assistance stays off the planner for now (client request). */}
+                {plannable && (!task.technicalAssistance || !!task.plannedStart) && (() => {
                   const d = replanDraftFor(task, task.assigneeUserId, task.assigneeName);
-                  const why = !task.assigneeUserId ? 'Assign the task first' : !d ? 'The task has no estimated hours to plan' : '';
+                  const why = !task.assigneeUserId ? 'Assign the task first' : '';
                   return (
                     <Button variant="outline" className="w-full" disabled={!d} title={why || undefined}
                       onClick={() => { if (!d) return; setReplanAt(task.plannedStart ?? null); setReplan(d); }}>

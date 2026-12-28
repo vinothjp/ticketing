@@ -12,7 +12,7 @@ import {
 } from './plannerMeta';
 
 /**
- * The Organization screen's **Resource planner template** (client request): the
+ * The Organization screen's **Resource planner settings** (client request): the
  * working day, the slot length and the breaks the planner's columns are cut
  * from. Admins edit; the preview shows the columns as they will read.
  */
@@ -21,7 +21,7 @@ export default function PlannerTemplateButton() {
   return (
     <>
       <Button variant="outline" onClick={() => setOpen(true)}>
-        <CalendarClock className="size-4" /> Resource planner template
+        <CalendarClock className="size-4" /> Resource planner settings
       </Button>
       <PlannerTemplateDialog open={open} onOpenChange={setOpen} />
     </>
@@ -46,7 +46,7 @@ function PlannerTemplateDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['resource-planner-template'] });
       qc.invalidateQueries({ queryKey: ['resource-planner'] });
-      toast.success('Resource planner template saved');
+      toast.success('Resource planner settings saved');
       onOpenChange(false);
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the template'),
@@ -59,7 +59,7 @@ function PlannerTemplateDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex flex-col overflow-hidden sm:max-w-2xl">
-        <DialogHeader><DialogTitle>Resource planner template</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>Resource planner settings</DialogTitle></DialogHeader>
         {!t ? <p className="text-sm text-muted-foreground">Loading…</p> : (
           <div className="min-h-0 space-y-5 overflow-y-auto pr-1">
             <p className="text-sm text-muted-foreground">
@@ -133,7 +133,7 @@ function PlannerTemplateDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         )}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={() => save.mutate()} disabled={!t || save.isPending}>{save.isPending ? 'Saving…' : 'Save template'}</Button>
+          <Button onClick={() => save.mutate()} disabled={!t || save.isPending}>{save.isPending ? 'Saving…' : 'Save settings'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

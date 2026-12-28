@@ -24,7 +24,9 @@ interface CatAgent { track: string; isPrimary?: boolean; user: { id: string; use
 interface CatModule { id: string; name: string; consultants: CatAgent[] }
 interface CatProduct { techCategories?: string[]; id: string; name: string; imageUrl?: string | null; consultantMode?: 'PRODUCT' | 'MODULES'; modules: CatModule[]; consultants: CatAgent[] }
 interface Purchased { productId: string }
-interface Client { id: string; name: string; clientType?: string; contractScope?: 'PRODUCT' | 'CUSTOMER'; autoAssignTickets?: boolean }
+interface Client { id: string; name: string; clientType?: string; contractScope?: 'PRODUCT' | 'CUSTOMER'; autoAssignTickets?: boolean;
+  /** Assigning a product is the Admin's and the account manager's (server: client-rights.ts). */
+  rights?: { assignProducts: boolean } | null }
 interface StaffUser { id: string; username: string; name?: string | null }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -39,6 +41,10 @@ export default function ClientAssignProductPage() {
   const qc = useQueryClient();
 
   const { data: client } = useQuery<Client>({ queryKey: ['client', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}`)).data });
+  // Anyone else is sent back to the client (the route admits all staff).
+  useEffect(() => {
+    if (client && !client.rights?.assignProducts) navigate(`/admin/clients/${companyId}`, { replace: true });
+  }, [client, companyId, navigate]);
   const { data: products = [] } = useQuery<Purchased[]>({ queryKey: ['client-products', companyId], queryFn: async () => (await api.get(`/api/customer-companies/${companyId}/purchased-products`)).data });
   const { data: catalog = [] } = useQuery<CatProduct[]>({ queryKey: ['products'], queryFn: async () => (await api.get('/api/products')).data });
   const { data: staff = [] } = useQuery<StaffUser[]>({ queryKey: ['users'], queryFn: async () => (await api.get('/api/users')).data });

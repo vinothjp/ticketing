@@ -1,5 +1,6 @@
 import type { SheetColumn } from '../lib/spreadsheet';
 import { formatTenantDate } from '../tickets/ticket-email';
+import { DAY_STATUS_LABELS, type DayStatus } from './attendance-rules';
 
 /** One attendance day as the Team view's export writes it. */
 export interface AttendanceSheetRow {
@@ -23,6 +24,8 @@ export interface AttendanceSheetRow {
   checkOutLng?: number | null;
   durationMinutes?: number | null;
   status: string;
+  /** HR's rules: Present / Absent / Half-day leave / Leave / Not checked out. */
+  dayStatus: DayStatus;
   missedReason?: string | null;
   missedDecisionNote?: string | null;
 }
@@ -59,6 +62,7 @@ export const ATTENDANCE_COLUMNS = (org: Org): SheetColumn<AttendanceSheetRow>[] 
     { header: 'Check-out location', value: (r) => r.checkOutLocationName ?? '', width: 20 },
     { header: 'Check-out distance (m)', value: (r) => r.checkOutDistanceM ?? '', width: 12 },
     { header: 'Total duration', value: (r) => durationText(r.durationMinutes), width: 12 },
+    { header: 'Attendance', value: (r) => DAY_STATUS_LABELS[r.dayStatus] ?? '', width: 16 },
     { header: 'Status', value: (r) => r.status, width: 30 },
     { header: 'Missed check-out reason', value: (r) => r.missedReason ?? '', width: 30 },
     { header: 'Admin note', value: (r) => r.missedDecisionNote ?? '', width: 24 },

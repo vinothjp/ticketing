@@ -11,6 +11,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 @Module({
   imports: [TicketsModule, ActivityModule, NotificationsModule],
   providers: [TasksService, TechAssistanceService],
+  exports: [TasksService],
   controllers: [TasksController, MyTasksController, TechAssistanceController],
 })
 export class TasksModule {}

@@ -10,9 +10,10 @@ import type { CheckInDto, CheckOutDto, ExceptionDecisionDto, MissedCheckOutDto, 
 import { LOCATION_TYPES } from './dto/attendance.dto';
 import { distanceMeters, distanceText, nearest } from '../lib/geo';
 import { isMarketingDepartment, TRIP_SOURCE } from './marketing';
+import { DAY_STATUSES, dayStatus, type LeaveOnDay } from './attendance-rules';
 
 export type AttendanceActor = { id: string; clientId: string; roles: string[] };
-export type AttendanceFilters = { scope?: string; from?: string; to?: string; userId?: string; locationType?: string; durationBand?: string };
+export type AttendanceFilters = { scope?: string; from?: string; to?: string; userId?: string; locationType?: string; durationBand?: string; dayStatus?: string };
 
 /**
  * Hours worked in a day, in four colour bands (client request): under 2h red,
@@ -30,6 +31,10 @@ export const durationBand = (minutes: number | null) =>
   minutes == null ? null : DURATION_BANDS.find((b) => minutes >= b.min && (b.max == null || minutes < b.max))?.key ?? null;
 
 const isAdmin = (a: AttendanceActor) => a.roles.includes('Admin');
+type ViewRow = {
+  userId: string; durationMinutes: number | null; attendanceDate: string; checkInAt: Date; checkOutAt: Date | null;
+  missedStatus: string | null; exceptionStatus?: string | null;
+};
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** How long after check-in a missed check-out's "left at" may be. */
 const MAX_DAY_MS = 24 * 60 * 60 * 1000;
@@ -120,9 +125,54 @@ export class AttendanceService {
     return 'Not checked out';
   }
 
-  /** A row as the screens read it; the duration is withheld from the employee's own rows. */
-  private view<T extends { userId: string; durationMinutes: number | null; attendanceDate: string; checkOutAt: Date | null; missedStatus: string | null; exceptionStatus?: string | null }>(
+  /**
+   * Approved leave on the rows' dates, keyed "userId|YYYY-MM-DD" — what HR's day
+   * status reads (a full day, or which half).
+   */
+  private async leavesOn(clientId: string, rows: { userId: string; attendanceDate: string }[]) {
+    const map = new Map<string, LeaveOnDay>();
+    if (!rows.length) return map;
+    const dates = rows.map((r) => r.attendanceDate).sort();
+    const leaves = await this.prisma.leaveRequest.findMany({
+      where: {
+        clientId, kind: 'LEAVE', status: 'APPROVED', userId: { in: [...new Set(rows.map((r) => r.userId))] },
+        fromDate: { lte: dates[dates.length - 1] }, toDate: { gte: dates[0] },
+      },
+      select: { userId: true, fromDate: true, toDate: true, dayPart: true },
+    });
+    for (const r of rows) {
+      const on = leaves.filter((l) => l.userId === r.userId && l.fromDate <= r.attendanceDate && l.toDate >= r.attendanceDate);
+      if (!on.length) continue;
+      // A full day wins; two different halves of one date are the whole day.
+      const parts = new Set(on.map((l) => l.dayPart));
+      const part: LeaveOnDay = parts.has('FULL') || (parts.has('FIRST_HALF') && parts.has('SECOND_HALF'))
+        ? 'FULL'
+        : parts.has('FIRST_HALF') ? 'FIRST_HALF' : 'SECOND_HALF';
+      map.set(`${r.userId}|${r.attendanceDate}`, part);
+    }
+    return map;
+  }
+
+  /** Rows as the screens read them, with HR's day status (leave looked up once for all). */
+  private async views<T extends ViewRow>(
+    rows: T[], actor: AttendanceActor, today: string,
+    people?: Map<string, { name: string | null; username: string; employeeId: string | null }>,
+  ) {
+    const [leaves, timeZone] = await Promise.all([this.leavesOn(actor.clientId, rows), this.timeZone(actor.clientId)]);
+    return rows.map((r) => this.view(r, actor, today, { leaves, timeZone }, people));
+  }
+
+  private async viewOne<T extends ViewRow>(
     r: T, actor: AttendanceActor, today: string,
+    people?: Map<string, { name: string | null; username: string; employeeId: string | null }>,
+  ) {
+    return (await this.views([r], actor, today, people))[0];
+  }
+
+  /** A row as the screens read it; the duration is withheld from the employee's own rows. */
+  private view<T extends ViewRow>(
+    r: T, actor: AttendanceActor, today: string,
+    ctx: { leaves: Map<string, LeaveOnDay>; timeZone: string },
     people?: Map<string, { name: string | null; username: string; employeeId: string | null }>,
   ) {
     const own = r.userId === actor.id && !isAdmin(actor);
@@ -132,6 +182,8 @@ export class AttendanceService {
       durationMinutes: own ? null : r.durationMinutes,
       durationBand: durationBand(r.durationMinutes),
       status: this.status(r, today),
+      // HR's rules (5 hours to be present, half-day leave) — shown to the employee too.
+      dayStatus: dayStatus(r, today, ctx.leaves.get(`${r.userId}|${r.attendanceDate}`), ctx.timeZone),
       ...(people ? { employeeName: p ? p.name?.trim() || p.username : null, employeeId: p?.employeeId ?? null } : {}),
     };
   }
@@ -162,8 +214,8 @@ export class AttendanceService {
       // Marketing staff's attendance comes from their trips — the screen shows that instead of check-in.
       fromTrips: isMarketingDepartment(user.department),
       today,
-      record: record ? this.view(record, actor, today) : null,
-      missed: missed.map((r) => this.view(r, actor, today)),
+      record: record ? await this.viewOne(record, actor, today) : null,
+      missed: await this.views(missed, actor, today),
     };
   }
 
@@ -223,7 +275,7 @@ export class AttendanceService {
           },
         });
         if (exceptionReason) await this.bellAdminsOfException(actor, created.attendanceDate, customerName!, check!.distanceM, exceptionReason);
-        return this.view(created, actor, today);
+        return this.viewOne(created, actor, today);
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
           throw new BadRequestException('You have already checked in today');
@@ -287,7 +339,7 @@ export class AttendanceService {
       });
       if (!done.count) throw new BadRequestException('You have already checked out today');
       const updated = await this.prisma.attendance.findUniqueOrThrow({ where: { id: record.id } });
-      return this.view(updated, actor, today);
+      return this.viewOne(updated, actor, today);
     } catch (e) {
       await this.discard(file);
       throw e;
@@ -325,7 +377,7 @@ export class AttendanceService {
       title: `${name} did not check out on ${record.attendanceDate}`,
       body: reason, link: '/attendance?tab=missed',
     }).catch((e) => this.logger.warn(`Missed check-out bell failed: ${e}`));
-    return this.view(updated, actor, today);
+    return this.viewOne(updated, actor, today);
   }
 
   // ---- the customer-visit location check -------------------------------------------
@@ -406,7 +458,7 @@ export class AttendanceService {
     });
     const today = this.dayIn(await this.timeZone(actor.clientId));
     const people = await this.people(actor.clientId, rows.map((r) => r.userId));
-    return rows.map((r) => this.view(r, actor, today, people));
+    return this.views(rows, actor, today, people);
   }
 
   /** Approved: the day stands. Rejected: no attendance — the duration is cleared, and they may check in again today. */
@@ -430,7 +482,7 @@ export class AttendanceService {
       body: note ?? undefined, link: '/attendance',
     }).catch((e) => this.logger.warn(`Location exception decision bell failed: ${e}`));
     const today = this.dayIn(await this.timeZone(actor.clientId));
-    return this.view(updated, actor, today, await this.people(actor.clientId, [record.userId]));
+    return this.viewOne(updated, actor, today, await this.people(actor.clientId, [record.userId]));
   }
 
   // ---- the Admin's approvals --------------------------------------------------------
@@ -442,7 +494,7 @@ export class AttendanceService {
     });
     const today = this.dayIn(await this.timeZone(actor.clientId));
     const people = await this.people(actor.clientId, rows.map((r) => r.userId));
-    return rows.map((r) => this.view(r, actor, today, people));
+    return this.views(rows, actor, today, people);
   }
 
   /** Approving makes the time they left the check-out; rejecting leaves the day without a duration. */
@@ -468,7 +520,7 @@ export class AttendanceService {
       body: note ?? undefined, link: '/attendance',
     }).catch((e) => this.logger.warn(`Missed check-out decision bell failed: ${e}`));
     const today = this.dayIn(await this.timeZone(actor.clientId));
-    return this.view(updated, actor, today, await this.people(actor.clientId, [record.userId]));
+    return this.viewOne(updated, actor, today, await this.people(actor.clientId, [record.userId]));
   }
 
   // ---- lists ------------------------------------------------------------------------
@@ -515,7 +567,10 @@ export class AttendanceService {
     });
     const today = this.dayIn(await this.timeZone(actor.clientId));
     const people = await this.people(actor.clientId, rows.map((r) => r.userId));
-    return rows.map((r) => this.view(r, actor, today, people));
+    const views = await this.views(rows, actor, today, people);
+    // HR's day status is worked out on read, so its filter runs here (team views).
+    const wanted = f.scope === 'team' && (DAY_STATUSES as readonly string[]).includes(f.dayStatus ?? '') ? f.dayStatus : null;
+    return wanted ? views.filter((v) => v.dayStatus === wanted) : views;
   }
 
   /** Who the Team view's employee filter offers: everyone for an Admin, the reportees for a Manager. */

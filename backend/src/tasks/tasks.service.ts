@@ -804,7 +804,21 @@ export class TasksService {
     // entered is what satisfies it, and before the status is written, so an
     // exhausted pool refuses the whole move rather than settling the task with
     // nothing behind it.
-    const logHours = Number(dto.logHours ?? 0);
+    // A planned task books its Resource planner block (client request): resolving
+    // it — or completing it straight from work, or giving it up — charges the
+    // block's hours, whatever time is typed (the screen asks for none). Finishing
+    // late charges no more: the overrun is a record. One block, one booking — a
+    // reopen clears the block, and the rework is planned as a new one.
+    const blockMinutes = existing.plannedStart && existing.plannedEnd
+      ? existing.plannedMinutes ?? Math.round((existing.plannedEnd.getTime() - existing.plannedStart.getTime()) / 60_000)
+      : null;
+    const booksBlock = !!blockMinutes && !handingOver && existing.status !== RESOLVED_TASK_STATUS
+      && (movingTo === RESOLVED_TASK_STATUS || movingTo === COMPLETED_TASK_STATUS || movingTo === NOT_COMPLETED_TASK_STATUS);
+    const logHours = booksBlock ? Math.round((blockMinutes! / 60) * 100) / 100 : Number(dto.logHours ?? 0);
+    const overrun = existing.plannedEnd && !handingOver && (movingTo === RESOLVED_TASK_STATUS
+      || (movingTo === COMPLETED_TASK_STATUS && existing.status !== RESOLVED_TASK_STATUS))
+      ? Math.max(0, Math.round((Date.now() - existing.plannedEnd.getTime()) / 60_000))
+      : null;
     if (logHours > 0) {
       await this.tickets.addWorklog(
         ticketId,
@@ -870,9 +884,13 @@ export class TasksService {
           // The planner's inefficiency record (client request): how far past its
           // planned end the work was finished — the assignee's Resolved, or a
           // Completed that wasn't preceded by one.
-          ...(existing.plannedEnd && !handingOver && (movingTo === RESOLVED_TASK_STATUS
-            || (movingTo === COMPLETED_TASK_STATUS && existing.status !== RESOLVED_TASK_STATUS))
-            && { overrunMinutes: Math.max(0, Math.round((Date.now() - existing.plannedEnd.getTime()) / 60_000)) }),
+          ...(overrun !== null && { overrunMinutes: overrun }),
+        }),
+        // A reopen's rework gets a block of its own (client request): the old one
+        // was booked on its resolve, so it is cleared here — its lateness is kept
+        // in History — and the task window opens the planner for the new one.
+        ...(reopening && existing.plannedStart && {
+          plannedStart: null, plannedEnd: null, plannedMinutes: null, plannedSegments: Prisma.DbNull, overrunMinutes: null,
         }),
         ...((unfinished || cancelling) && { outcomeNote }),
       },
@@ -910,6 +928,9 @@ export class TasksService {
           ? `"${task.title}" completed — ${hoursText(await this.taskHours(ticketId, taskId))} support hours spent`
           : `Task "${task.title}": ${label(existing.status)} → ${label(movingTo)}`
           + (reopening ? ` — reopened: ${reopenNote}` : '')
+          // The planner's record (client request): the block it booked, and how late it finished.
+          + (booksBlock ? ` — ${hoursText(logHours)} h booked from its planner block` : '')
+          + (overrun ? ` — finished ${overrun} min after its planned end` : '')
           // Names who could not finish it, so the record reads on its own.
           + (unfinished ? ` — ${existing.assigneeName ?? 'unassigned'}: ${outcomeNote}` : '')
           + (cancelling ? ` — ${outcomeNote}` : ''),

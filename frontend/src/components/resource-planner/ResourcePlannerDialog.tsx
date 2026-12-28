@@ -1,16 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CalendarDays, ChevronLeft, ChevronRight, GripVertical, Search } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, GripVertical, Minus, Plus, Search } from 'lucide-react';
 import api from '@/lib/api';
 import { assetUrl } from '@/lib/assetUrl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
-  fitTask, hhmm, overrunText, shiftDay, type PlannerBlock, type PlannerBoard, type PlannerColumn, type PlannerStaff,
+  hhmm, hoursText, layTask, overrunText, segmentsText, shiftDay, slotMinutesBetween, stepMinutes,
+  type PlannedSegment, type PlannerBlock, type PlannerBoard, type PlannerColumn, type PlannerPiece, type PlannerStaff,
 } from './plannerMeta';
 
 /**
@@ -23,39 +27,67 @@ export interface PlannerDraft {
   taskId?: string;
   title: string;
   description?: string | null;
-  /** Whole hours — the block's length. */
-  hours: number;
+  /** Its length in working minutes when it has one (a re-plan); else it lands as one slot. */
+  minutes?: number | null;
   assigneeUserId: string;
   assigneeName: string;
   /** "New task" / "DEMO-T44 T-002". */
   label: string;
+  /** The rows it may be dropped on (Add task's assignee list); omitted = anyone. */
+  allowedAssignees?: string[];
 }
+
+/** Where a planned task lands: its row, first slot and length. */
+export interface PlannerSlot { assigneeUserId: string; date: string; startMinute: number; minutes: number }
 
 const PAGE = 20;
 const FINISHED = (s: string) => s !== 'OPEN' && s !== 'IN_PROGRESS';
-type Drag = { kind: 'draft' } | { kind: 'block'; block: PlannerBlock };
-type Tip = { x: number; y: number; block?: PlannerBlock; draft?: boolean } | null;
+const PENDING = '__pending__';
+type Drag = { kind: 'draft' } | { kind: 'ticket' } | { kind: 'pending' } | { kind: 'block'; block: PlannerBlock };
+type Tip = { x: number; y: number; item: Item } | null;
+/** What is being placed: Add task's draft, or a task planned from the ticket chip. */
+type Pending = { source: 'draft' | 'ticket'; row: string; date: string; startMinute: number; minutes: number };
+
+/** A task as drawn on the viewed day: one piece per stretch between breaks. */
+interface Item {
+  key: string; row: string; pieces: PlannerPiece[]; block?: PlannerBlock;
+  label: string; title: string; description?: string | null; status: string;
+  thisTicket: boolean; overrunMinutes?: number | null; agentNames: string[];
+  canMove: boolean; canResize: boolean; lockedReason?: string | null;
+  startDate: string; startMinute: number; minutes: number; minutesBefore: number;
+  continuesBefore: boolean; continuesAfter: boolean; when: string;
+}
+
 
 /**
  * The Resource planner (client request): every active staff member as a row,
  * the Organization template's slots as columns, each planned ticket task as a
  * block showing its ticket number (cut short, full text and the task's
- * description on hover). With a `draft`, the task is dragged onto its
- * assignee's free slots and confirmed; a block already there is dragged along
- * its row to free a slot (a bump — Admins and the ticket's agent; the moved
- * task's agent and assignee are belled).
+ * description on hover). A task steps over breaks and runs on into the next
+ * day. The ticket number in the header is dragged onto an employee's slot,
+ * stretched by its right edge to the time the task needs, and the task's
+ * details are asked for there; Add task's draft is placed the same way. A
+ * block already there is moved — along its row, or onto another employee's
+ * (a reassignment) — or stretched; the server decides who may.
  */
 export default function ResourcePlannerDialog({
-  open, onOpenChange, ticketId, draft, onConfirm, onChanged, initialDate, initialAt,
+  open, onOpenChange, ticketId, ticketNumber, canCreate = false, usesTransports = false,
+  draft, onConfirm, onChanged, initialDate, initialAt,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The ticket it was opened from — its agent may move anyone's block. */
   ticketId?: string;
+  /** Shown as the draggable chip in the header when `canCreate`. */
+  ticketNumber?: string;
+  /** The viewer may raise tasks on this ticket from the planner. */
+  canCreate?: boolean;
+  /** The ticket's product is SAP S/4HANA — the planner's task form offers TR required. */
+  usesTransports?: boolean;
   draft?: PlannerDraft | null;
-  /** New task: called with the slot once it is placed and confirmed (it creates the task). */
-  onConfirm?: (slot: { date: string; startMinute: number }) => Promise<unknown>;
-  /** After a block was moved or a re-plan was saved. */
+  /** Add task's draft: called with the slot once it is placed and confirmed (it creates the task). */
+  onConfirm?: (slot: PlannerSlot) => Promise<unknown>;
+  /** After a block was moved or stretched, a re-plan saved or a task created. */
   onChanged?: () => void;
   initialDate?: string;
   /** Open on the day of this instant (a task's planned start) — the server knows the tenant's time zone. */
@@ -66,16 +98,26 @@ export default function ResourcePlannerDialog({
   const [dept, setDept] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
-  const [placed, setPlaced] = useState<{ date: string; startMinute: number } | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  // An existing block picked for − / + (its length changed, then saved).
+  const [edit, setEdit] = useState<{ block: PlannerBlock; minutes: number } | null>(null);
+  // A stretch being dragged: the item and the length under the pointer.
+  const [resize, setResize] = useState<{ key: string; minutes: number } | null>(null);
+  const [form, setForm] = useState({ title: '', description: '', trRequired: false });
   const [saving, setSaving] = useState(false);
   const [over, setOver] = useState<{ row: string; col: number; ok: boolean } | null>(null);
   const [tip, setTip] = useState<Tip>(null);
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
+  const heads = useRef<(HTMLDivElement | null)[]>([]);
+  const replanSeeded = useRef(false);
 
-  // Each opening starts afresh: the draft unplaced, on the day asked for.
+  // Each opening starts afresh, on the day asked for.
   useEffect(() => {
     if (!open) return;
-    setPlaced(null); setDate(initialDate); setPage(0); setQ(''); setDept(''); setOver(null);
+    setPending(null); setEdit(null); setResize(null); setDate(initialDate); setPage(0); setQ(''); setDept(''); setOver(null);
+    setForm({ title: '', description: '', trRequired: false });
+    replanSeeded.current = false;
   }, [open, initialDate, draft?.taskId, draft?.kind]);
 
   const board = useQuery<PlannerBoard>({
@@ -86,49 +128,134 @@ export default function ResourcePlannerDialog({
   const data = board.data;
   const day = data?.date ?? date ?? '';
   const pastDay = !!data && data.date < data.today;
-  const cols: PlannerColumn[] = data?.columns ?? [];
-  const minutes = draft ? draft.hours * 60 : 0;
+  const cols: PlannerColumn[] = useMemo(() => data?.columns ?? [], [data]);
+  const staffName = (id: string) => data?.staff.find((s) => s.id === id)?.name ?? 'the assignee';
 
-  // The blocks on screen: a re-planned task's own block gives way to its draft.
-  const blocks = useMemo(
-    () => (data?.blocks ?? []).filter((b) => !(draft?.kind === 'replan' && b.taskId === draft.taskId)),
-    [data, draft],
-  );
-  const draftBlock = useMemo<PlannerBlock | null>(() => (draft && placed && placed.date === day ? {
-    taskId: '__draft__', ticketId: ticketId ?? '', ticketNumber: draft.label, taskCode: '', title: draft.title,
-    description: draft.description, status: 'OPEN', assigneeUserId: draft.assigneeUserId,
-    start: '', end: '', startMinute: placed.startMinute, endMinute: placed.startMinute + minutes,
-    agentNames: [], thisTicket: true, canMove: true,
-  } : null), [draft, placed, day, ticketId, minutes]);
+  // A re-plan of a task already on the board starts from where it is.
+  useEffect(() => {
+    if (!data || draft?.kind !== 'replan' || replanSeeded.current) return;
+    replanSeeded.current = true;
+    const b = data.blocks.find((x) => x.taskId === draft.taskId);
+    if (b && b.assigneeUserId) {
+      setPending({ source: 'draft', row: b.assigneeUserId, date: b.startDate, startMinute: b.startMinute, minutes: b.minutes });
+    }
+  }, [data, draft]);
+
+  const pendingLayout = useMemo(() => {
+    if (!pending || !cols.length) return null;
+    const laid = layTask(cols, pending.date, pending.startMinute, pending.minutes);
+    return 'error' in laid ? null : laid.segments;
+  }, [pending, cols]);
+
+  /** A layout's stretches on the viewed day, and what it lays before it. */
+  const onDay = (segs: PlannedSegment[]) => ({
+    pieces: segs.filter((g) => g.date === day).map((g) => ({ from: g.from, to: g.to })),
+    before: segs.filter((g) => g.date < day).reduce((n, g) => n + g.to - g.from, 0),
+    continuesBefore: segs[0]?.date < day,
+    continuesAfter: segs[segs.length - 1]?.date > day,
+  });
+
+  const items = useMemo<Item[]>(() => {
+    const out: Item[] = [];
+    for (const b of data?.blocks ?? []) {
+      if (!b.assigneeUserId) continue;
+      // A re-planned task's own block gives way to its draft.
+      if (draft?.kind === 'replan' && b.taskId === draft.taskId) continue;
+      let pieces = b.pieces;
+      let minutes = b.minutes;
+      let flags = { continuesBefore: b.continuesBefore, continuesAfter: b.continuesAfter, before: b.minutesBefore };
+      // Its length being changed (− / + or a stretch): drawn at the new length.
+      const len = resize?.key === b.taskId ? resize.minutes : edit?.block.taskId === b.taskId ? edit.minutes : null;
+      if (len && len !== b.minutes) {
+        const laid = layTask(cols, b.startDate, b.startMinute, len);
+        if (!('error' in laid)) {
+          const d = onDay(laid.segments);
+          pieces = d.pieces; minutes = len;
+          flags = { continuesBefore: d.continuesBefore, continuesAfter: d.continuesAfter, before: d.before };
+        }
+      }
+      if (!pieces.length) continue;
+      out.push({
+        key: b.taskId, row: b.assigneeUserId, pieces, block: b, label: b.ticketNumber, title: b.title,
+        description: b.description, status: b.status, thisTicket: b.thisTicket, overrunMinutes: b.overrunMinutes,
+        agentNames: b.agentNames, canMove: b.canMove && !pastDay, canResize: b.canResize && !pastDay,
+        lockedReason: b.lockedReason, startDate: b.startDate, startMinute: b.startMinute, minutes,
+        minutesBefore: flags.before, continuesBefore: flags.continuesBefore, continuesAfter: flags.continuesAfter,
+        when: len && len !== b.minutes ? '' : b.when,
+      });
+    }
+    if (pending && pendingLayout) {
+      const len = resize?.key === PENDING ? resize.minutes : pending.minutes;
+      const laid = len === pending.minutes ? { segments: pendingLayout } : layTask(cols, pending.date, pending.startMinute, len);
+      if (!('error' in laid)) {
+        const d = onDay(laid.segments);
+        if (d.pieces.length) {
+          out.push({
+            key: PENDING, row: pending.row, pieces: d.pieces,
+            label: pending.source === 'ticket' ? ticketNumber ?? 'New task' : draft?.label ?? 'New task',
+            title: pending.source === 'ticket' ? form.title || 'New task' : draft?.title ?? '',
+            description: pending.source === 'ticket' ? form.description : draft?.description,
+            status: 'OPEN', thisTicket: true, agentNames: [], canMove: !pastDay, canResize: !pastDay,
+            startDate: pending.date, startMinute: pending.startMinute, minutes: len, minutesBefore: d.before,
+            continuesBefore: d.continuesBefore, continuesAfter: d.continuesAfter, when: segmentsText(laid.segments),
+          });
+        }
+      }
+    }
+    return out;
+    // `onDay` reads `day` only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, draft, pending, pendingLayout, resize, edit, cols, day, pastDay, ticketNumber, form.title, form.description]);
 
   const byRow = useMemo(() => {
-    const m = new Map<string, PlannerBlock[]>();
-    for (const b of [...blocks, ...(draftBlock ? [draftBlock] : [])]) {
-      if (!b.assigneeUserId) continue;
-      m.set(b.assigneeUserId, [...(m.get(b.assigneeUserId) ?? []), b]);
-    }
+    const m = new Map<string, Item[]>();
+    for (const it of items) m.set(it.row, [...(m.get(it.row) ?? []), it]);
     return m;
-  }, [blocks, draftBlock]);
+  }, [items]);
 
+  // Opened from a ticket, only the people its tasks may go to are rows (client
+  // request): the client's consultants on the product and its defaults — and
+  // whoever the task being planned is already with.
+  const eligible = (id: string) => !data?.eligibleIds || data.eligibleIds.includes(id) || id === draft?.assigneeUserId;
   const departments = useMemo(
-    () => [...new Set((data?.staff ?? []).map((s) => s.department?.trim()).filter(Boolean) as string[])].sort(),
-    [data],
+    () => [...new Set((data?.staff ?? []).filter((s) => eligible(s.id)).map((s) => s.department?.trim()).filter(Boolean) as string[])].sort(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, draft],
   );
+  const pinnedRow = draft?.assigneeUserId ?? null;
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const list = (data?.staff ?? []).filter((s) =>
+    const list = (data?.staff ?? []).filter((s) => eligible(s.id)).filter((s) =>
       (!dept || (s.department ?? '').trim() === dept)
       && (!needle || `${s.name} ${s.username} ${s.employeeId ?? ''}`.toLowerCase().includes(needle)));
     // The assignee being planned for leads the list.
-    if (draft) {
-      const i = list.findIndex((s) => s.id === draft.assigneeUserId);
+    if (pinnedRow) {
+      const i = list.findIndex((s) => s.id === pinnedRow);
       if (i > 0) list.unshift(...list.splice(i, 1));
     }
     return list;
-  }, [data, dept, q, draft]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, dept, q, pinnedRow, draft]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const shown = rows.slice(page * PAGE, page * PAGE + PAGE);
   useEffect(() => { if (page >= pages) setPage(0); }, [page, pages]);
+
+  /** The length a dragged thing lands with on `col`. */
+  const lengthFor = (d: Drag, col: PlannerColumn) => {
+    const slot = col.to - col.from;
+    if (d.kind === 'block') return d.block.minutes;
+    if (d.kind === 'pending') return pending?.minutes ?? slot;
+    if (d.kind === 'draft') return (pending?.source === 'draft' ? pending.minutes : null) ?? draft?.minutes ?? slot;
+    return (pending?.source === 'ticket' ? pending.minutes : null) ?? slot;
+  };
+  const sourceOf = (d: Drag) => (d.kind === 'ticket' || (d.kind === 'pending' && pending?.source === 'ticket') ? 'ticket' : 'draft');
+
+  /** Is any of the row's other work on the viewed day inside these stretches? */
+  const clashOn = (row: string, segs: PlannedSegment[], skip: string) => {
+    const mine = segs.filter((g) => g.date === day);
+    return (byRow.get(row) ?? []).find((it) => it.key !== skip && it.status !== 'CANCELLED'
+      && it.pieces.some((p) => mine.some((g) => g.from < p.to && p.from < g.to)));
+  };
 
   /** Why the dragged thing can't go to (row, col) — or '' when it can. */
   const refusal = (row: string, colIndex: number, d: Drag | null): string => {
@@ -136,27 +263,50 @@ export default function ResourcePlannerDialog({
     if (pastDay) return 'This day has passed — pick today or a later day';
     const col = cols[colIndex];
     if (!col || col.kind !== 'slot') return 'Drop it on a slot';
-    const len = d.kind === 'draft' ? minutes : d.block.endMinute - d.block.startMinute;
-    const owner = d.kind === 'draft' ? draft!.assigneeUserId : d.block.assigneeUserId;
-    if (row !== owner) {
-      return d.kind === 'draft'
-        ? `Plan it on ${draft!.assigneeName}'s row — they are the assignee`
-        : 'A block moves along its own row — change the assignee on the task to give it to someone else';
+    if ((d.kind === 'draft' || (d.kind === 'pending' && pending?.source === 'draft'))
+      && draft?.allowedAssignees && !draft.allowedAssignees.includes(row)) {
+      return `${staffName(row)} can't take this task — drop it on one of the people Add task offered`;
     }
-    const fit = fitTask(cols, data.template.dayEnd, col.from, len);
-    if ('error' in fit) return fit.error;
-    const skip = d.kind === 'block' ? d.block.taskId : '__draft__';
-    const clash = (byRow.get(row) ?? []).find((b) => b.taskId !== skip && b.status !== 'CANCELLED'
-      && b.startMinute < fit.end && b.endMinute > col.from);
-    if (clash) return `${hhmm(col.from)}–${hhmm(fit.end)} is taken by ${clash.ticketNumber} ${clash.taskCode} — drag that block to another slot first`;
+    const laid = layTask(cols, day, col.from, lengthFor(d, col));
+    if ('error' in laid) return laid.error;
+    const clash = clashOn(row, laid.segments, d.kind === 'block' ? d.block.taskId : PENDING);
+    if (clash) return `That time is taken by ${clash.label}${clash.block ? ` ${clash.block.taskCode}` : ''} — move that block to another slot first`;
     return '';
+  };
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['resource-planner'] });
+    qc.invalidateQueries({ queryKey: ['ticket-tasks'] });
+    qc.invalidateQueries({ queryKey: ['ticket-task'] });
+    qc.invalidateQueries({ queryKey: ['ticket-activity'] });
+  };
+
+  /** Saves a block's new place / length / row at once (a bump, a stretch, a reassignment). */
+  const saveBlock = async (b: PlannerBlock, place: { date: string; startMinute: number; minutes: number; row?: string }) => {
+    const toRow = place.row && place.row !== b.assigneeUserId ? place.row : undefined;
+    try {
+      const res = await api.patch(`/api/resource-planner/tasks/${b.taskId}`, {
+        date: place.date, startMinute: place.startMinute, minutes: place.minutes, assigneeUserId: toRow, ticketId,
+      });
+      const tell = b.thisTicket ? '' : ' — its agent has been notified';
+      toast.success(toRow
+        ? `${b.ticketNumber} ${b.taskCode} moved to ${staffName(toRow)} — ${res.data.when}${tell}`
+        : `${b.ticketNumber} ${b.taskCode} is now ${res.data.when}${tell}`);
+      refresh();
+      onChanged?.();
+      return true;
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Could not change the block');
+      refresh();
+      return false;
+    }
   };
 
   const onDragStart = (e: DragEvent, d: Drag) => {
     drag.current = d;
     setTip(null);
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', d.kind === 'draft' ? 'draft' : d.block.taskId);
+    e.dataTransfer.setData('text/plain', d.kind === 'block' ? d.block.taskId : d.kind);
   };
   const onDragOver = (e: DragEvent, row: string, col: number) => {
     if (!drag.current) return;
@@ -172,81 +322,188 @@ export default function ResourcePlannerDialog({
     const why = refusal(row, colIndex, d);
     if (why) { toast.error(why); return; }
     const col = cols[colIndex];
-    if (d!.kind === 'draft') {
-      setPlaced({ date: day, startMinute: col.from });
+    if (d!.kind !== 'block') {
+      setEdit(null);
+      setPending({ source: sourceOf(d!), row, date: day, startMinute: col.from, minutes: lengthFor(d!, col) });
       return;
     }
-    // A bump: moving a block already on the board saves at once.
-    try {
-      await api.patch(`/api/resource-planner/tasks/${d!.block.taskId}`, { date: day, startMinute: col.from, ticketId });
-      toast.success(`${d!.block.ticketNumber} ${d!.block.taskCode} moved to ${hhmm(col.from)}`
-        + (d!.block.thisTicket ? '' : ' — its agent has been notified'));
-      qc.invalidateQueries({ queryKey: ['resource-planner'] });
-      qc.invalidateQueries({ queryKey: ['ticket-tasks'] });
-      qc.invalidateQueries({ queryKey: ['ticket-task'] });
-      onChanged?.();
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Could not move the block');
-      qc.invalidateQueries({ queryKey: ['resource-planner'] });
+    await saveBlock(d!.block, { date: day, startMinute: col.from, minutes: d!.block.minutes, row });
+  };
+
+  /** Stretching by the block's right edge: the slot under the pointer becomes its last. */
+  const startResize = (e: ReactPointerEvent, it: Item) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setTip(null);
+    const from = it.pieces[0].from;
+    const firstCol = cols.findIndex((c) => c.kind === 'slot' && c.from === from);
+    let latest = it.minutes;
+    const lengthAt = (x: number) => {
+      let i = heads.current.findIndex((h) => { const r = h?.getBoundingClientRect(); return !!r && x >= r.left && x < r.right; });
+      if (i < 0) i = x < (heads.current[firstCol]?.getBoundingClientRect().left ?? 0) ? firstCol : cols.length - 1;
+      while (i > firstCol && cols[i].kind !== 'slot') i--;
+      i = Math.max(i, firstCol);
+      return it.minutesBefore + slotMinutesBetween(cols, from, cols[i].to);
+    };
+    const move = (ev: PointerEvent) => {
+      latest = lengthAt(ev.clientX);
+      setResize((r) => (r?.minutes === latest ? r : { key: it.key, minutes: latest }));
+    };
+    const up = async () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (latest === it.minutes) { setResize(null); return; }
+      if (it.key === PENDING) {
+        const laid = layTask(cols, it.startDate, it.startMinute, latest);
+        const clash = !('error' in laid) && clashOn(it.row, laid.segments, PENDING);
+        if (clash) toast.error(`That time is taken by ${clash.label} — move that block first`);
+        else setPending((p) => (p ? { ...p, minutes: latest } : p));
+        setResize(null);
+        return;
+      }
+      await saveBlock(it.block!, { date: it.startDate, startMinute: it.startMinute, minutes: latest });
+      setResize(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** − / + one slot on the pending task or the picked block. */
+  const step = (dir: 1 | -1) => {
+    if (edit) {
+      const b = edit.block;
+      setEdit({ block: b, minutes: stepMinutes(cols, b.startDate, b.startMinute, edit.minutes, dir) });
+    } else if (pending) {
+      setPending({ ...pending, minutes: stepMinutes(cols, pending.date, pending.startMinute, pending.minutes, dir) });
     }
   };
 
   const confirm = async () => {
-    if (!draft || !placed) return;
+    if (!pending || !draft) return;
+    const slot: PlannerSlot = { assigneeUserId: pending.row, date: pending.date, startMinute: pending.startMinute, minutes: pending.minutes };
     setSaving(true);
     try {
       if (draft.kind === 'new') {
-        await onConfirm?.(placed);
+        await onConfirm?.(slot);
       } else {
-        await api.patch(`/api/resource-planner/tasks/${draft.taskId}`, { ...placed, ticketId });
-        toast.success(`${draft.label} planned for ${placed.date.split('-').reverse().join('/')} ${hhmm(placed.startMinute)}–${hhmm(placed.startMinute + minutes)}`);
+        const res = await api.patch(`/api/resource-planner/tasks/${draft.taskId}`, {
+          date: slot.date, startMinute: slot.startMinute, minutes: slot.minutes,
+          assigneeUserId: slot.assigneeUserId !== draft.assigneeUserId ? slot.assigneeUserId : undefined, ticketId,
+        });
+        toast.success(`${draft.label} planned for ${res.data.when}`);
         onChanged?.();
       }
-      qc.invalidateQueries({ queryKey: ['resource-planner'] });
+      refresh();
       onOpenChange(false);
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Could not save the slot');
-      qc.invalidateQueries({ queryKey: ['resource-planner'] });
+      refresh();
     } finally {
       setSaving(false);
     }
   };
 
-  const gridCols = `15rem ${cols.map((c) => (c.kind === 'break' ? '3.25rem' : 'minmax(5.5rem,1fr)')).join(' ')}`;
+  /** The ticket chip's task: created here, on the row and slot it was dropped on. */
+  const createFromChip = async () => {
+    if (!pending || !ticketId) return;
+    if (!form.title.trim()) { toast.error('A task needs a title'); return; }
+    setSaving(true);
+    try {
+      const res = await api.post(`/api/tickets/${ticketId}/tasks`, {
+        title: form.title.trim(),
+        description: form.description.trim() || undefined,
+        trRequired: (usesTransports && form.trRequired) || undefined,
+        assigneeUserId: pending.row,
+        plan: { date: pending.date, startMinute: pending.startMinute, minutes: pending.minutes },
+      });
+      const n = res.data?.taskNumber;
+      toast.success(`Task ${n ? `T-${String(n).padStart(3, '0')} ` : ''}created for ${staffName(pending.row)}`);
+      setPending(null);
+      setForm({ title: '', description: '', trRequired: false });
+      refresh();
+      qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
+      qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
+      onChanged?.();
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Could not create the task');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!edit) return;
+    setSaving(true);
+    const ok = await saveBlock(edit.block, { date: edit.block.startDate, startMinute: edit.block.startMinute, minutes: edit.minutes });
+    setSaving(false);
+    if (ok) setEdit(null);
+  };
+
+  const pickBlock = (it: Item) => {
+    if (!it.block || !it.canResize || pending) return;
+    setEdit({ block: it.block, minutes: it.block.minutes });
+  };
+
+  const gridCols = `12rem ${cols.map((c) => (c.kind === 'break' ? '2.6rem' : 'minmax(4.4rem,1fr)')).join(' ')}`;
   const slotNos = slotNumbers(cols);
+  const showChip = !draft && canCreate && !!ticketNumber;
+  const pendingWhen = pending && pendingLayout ? segmentsText(pendingLayout) : '';
+  const editWhen = edit ? (() => {
+    const laid = layTask(cols, edit.block.startDate, edit.block.startMinute, edit.minutes);
+    return 'error' in laid ? edit.block.when : segmentsText(laid.segments);
+  })() : '';
+  const chipPlaced = !!pending;
+
+  const lengthControl = (minutes: number) => (
+    <span className="inline-flex items-center gap-1">
+      <Button size="icon" variant="outline" className="size-7" title="One slot shorter" onClick={() => step(-1)}><Minus className="size-3.5" /></Button>
+      <span className="min-w-16 text-center text-sm font-semibold tabular-nums">{hoursText(minutes)}</span>
+      <Button size="icon" variant="outline" className="size-7" title="One slot longer" onClick={() => step(1)}><Plus className="size-3.5" /></Button>
+    </span>
+  );
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) { drag.current = null; setTip(null); } onOpenChange(o); }}>
-      <DialogContent className="flex h-[calc(100svh-2rem)] flex-col overflow-hidden sm:max-w-[min(96vw,90rem)]">
-        <DialogHeader>
-          <DialogTitle>Resource planner</DialogTitle>
-        </DialogHeader>
-
-        {draft && (
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 px-3 py-2 dark:bg-amber-950/30">
+      {/* Centred on the content area, beside the sidebar (client request) —
+          --app-content-left is the sidebar's width, published by Layout. */}
+      <DialogContent className="left-[calc(var(--app-content-left)+(100vw-var(--app-content-left))/2)] flex h-[calc(100svh-3rem)] w-[min(calc(100vw-var(--app-content-left)-3rem),max(64vw,52rem))] max-w-none flex-col gap-3 overflow-hidden sm:max-w-none">
+        <DialogHeader className="flex-row flex-wrap items-center gap-3 space-y-0 pr-8 text-left">
+          <DialogTitle className="shrink-0">Resource planner</DialogTitle>
+          {showChip && (
             <div
-              draggable={!placed || placed.date !== day}
+              draggable={!pastDay}
+              onDragStart={(e) => onDragStart(e, { kind: 'ticket' })}
+              onDragEnd={() => { drag.current = null; setOver(null); }}
+              title={pastDay ? 'Go to today or a later day to plan a task' : `Drag ${ticketNumber} onto an employee's free slot to plan a task`}
+              data-planner-chip="ticket"
+              className={`flex h-9 max-w-64 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground shadow-sm ${pastDay ? 'opacity-40' : 'cursor-grab'}`}
+            >
+              <GripVertical className="size-4 shrink-0" />
+              <span className="truncate">{ticketNumber}</span>
+            </div>
+          )}
+          {draft && (
+            <div
+              draggable={!pastDay}
               onDragStart={(e) => onDragStart(e, { kind: 'draft' })}
               onDragEnd={() => { drag.current = null; setOver(null); }}
-              className={`flex h-9 w-56 items-center gap-1.5 rounded-md bg-amber-400 px-2 text-xs font-semibold text-amber-950 shadow-sm ${placed && placed.date === day ? 'opacity-40' : 'cursor-grab'}`}
               title={draft.title}
+              data-planner-chip="draft"
+              className={`flex h-9 max-w-72 items-center gap-1.5 rounded-md bg-amber-400 px-3 text-sm font-semibold text-amber-950 shadow-sm ${chipPlaced || pastDay ? 'opacity-40' : 'cursor-grab'}`}
             >
-              <GripVertical className="size-3.5 shrink-0" />
-              <span className="truncate">{draft.label} · {draft.title} · {draft.hours}h</span>
+              <GripVertical className="size-4 shrink-0" />
+              <span className="truncate">{draft.label} · {draft.title}</span>
             </div>
-            <p className="min-w-0 flex-1 text-xs text-amber-950 dark:text-amber-200">
-              {placed
-                ? <>Placed on <b>{placed.date.split('-').reverse().join('/')} {hhmm(placed.startMinute)}–{hhmm(placed.startMinute + minutes)}</b>. Drag the amber block to change it, then confirm.</>
-                : <>Drag the block onto <b>{draft.assigneeName}</b>&apos;s free slots ({draft.hours} hour{draft.hours === 1 ? '' : 's'}, inside one working day).
-                  {draft.kind === 'new' && <> The task is created only when you confirm.</>}
-                  {data?.canBump && <> A slot is taken? Drag that block to another free slot first.</>}</>}
+          )}
+          {(showChip || draft) && (
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              {draft
+                ? <>Drag it onto <b className="text-foreground">{draft.assigneeName}</b>&apos;s free slot{draft.allowedAssignees ? ' (or another person Add task offered)' : ''}, then drag its right edge to the time it needs.</>
+                : <>Drag the ticket number onto an employee&apos;s free slot, drag its right edge to the time the task needs, then fill in the task.</>}
+              {data?.canBump && <> A slot is taken? Drag that block somewhere else first.</>}
             </p>
-            <Button size="sm" onClick={confirm} disabled={!placed || saving}>
-              {saving ? 'Saving…' : draft.kind === 'new' ? 'Confirm & create task' : 'Save slot'}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-          </div>
-        )}
+          )}
+        </DialogHeader>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1">
@@ -264,11 +521,11 @@ export default function ResourcePlannerDialog({
               <Button size="sm" variant="ghost" onClick={() => setDate(data.today)}>Today</Button>
             )}
           </div>
-          <div className="relative w-full max-w-xs">
+          <div className="relative w-56">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input className="pl-8" placeholder="Search employee" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
           </div>
-          <div className="w-52">
+          <div className="w-44">
             <Combobox
               value={dept}
               options={[{ value: '', label: 'All departments' }, ...departments.map((d) => ({ value: d, label: d }))]}
@@ -278,44 +535,108 @@ export default function ResourcePlannerDialog({
             />
           </div>
           <span className="ml-auto text-xs text-muted-foreground">
-            {pastDay ? 'A past day — read only' : `${rows.length} employee${rows.length === 1 ? '' : 's'}`}
+            {pastDay ? 'A past day — read only' : `${rows.length} ${data?.eligibleIds ? 'consultant' : 'employee'}${rows.length === 1 ? '' : 's'}`}
           </span>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
-          {board.isLoading || !data ? (
-            <p className="p-6 text-sm text-muted-foreground">Loading…</p>
-          ) : (
-            <div className="grid min-w-max text-sm" style={{ gridTemplateColumns: gridCols }}>
-              <div className="sticky left-0 top-0 z-30 flex items-center border-b border-r bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">Employee</div>
-              {cols.map((c, i) => (
-                <div key={i} className={`sticky top-0 z-20 border-b border-r px-2 py-1.5 text-xs ${c.kind === 'break' ? 'bg-muted text-center text-muted-foreground' : 'bg-muted'}`}>
-                  {c.kind === 'break'
-                    ? <span className="block truncate" title={`${c.label} ${hhmm(c.from)}–${hhmm(c.to)}`}>{c.label}</span>
-                    : <><span className="block font-semibold text-foreground">Slot {slotNos[i]}</span><span className="text-muted-foreground">{c.label}</span></>}
-                </div>
-              ))}
+        <div className="flex min-h-0 flex-1 gap-3">
+          <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border">
+            {board.isLoading || !data ? (
+              <p className="p-6 text-sm text-muted-foreground">Loading…</p>
+            ) : (
+              <div className="grid min-w-max text-sm" style={{ gridTemplateColumns: gridCols }}>
+                <div className="sticky left-0 top-0 z-30 flex items-center border-b border-r bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">Employee</div>
+                {cols.map((c, i) => (
+                  <div key={i} ref={(el) => { heads.current[i] = el; }}
+                    className={`sticky top-0 z-20 border-b border-r px-2 py-1.5 text-xs ${c.kind === 'break' ? 'bg-muted text-center text-muted-foreground' : 'bg-muted'}`}>
+                    {c.kind === 'break'
+                      ? <span className="block truncate" title={`${c.label} ${hhmm(c.from)}–${hhmm(c.to)}`}>{c.label}</span>
+                      : <><span className="block font-semibold text-foreground">Slot {slotNos[i]}</span><span className="text-muted-foreground">{c.label}</span></>}
+                  </div>
+                ))}
 
-              {shown.map((s) => (
-                <PlannerRow
-                  key={s.id}
-                  staff={s}
-                  cols={cols}
-                  blocks={byRow.get(s.id) ?? []}
-                  pinned={!!draft && s.id === draft.assigneeUserId}
-                  over={over?.row === s.id ? over : null}
-                  onDragOver={onDragOver}
-                  onDrop={onDrop}
-                  onDragLeave={() => setOver(null)}
-                  onDragStartBlock={(e, b) => (b.taskId === '__draft__' ? onDragStart(e, { kind: 'draft' }) : onDragStart(e, { kind: 'block', block: b }))}
-                  onDragEnd={() => { drag.current = null; setOver(null); }}
-                  onHover={setTip}
-                  pastDay={pastDay}
-                />
-              ))}
-              {shown.length === 0 && (
-                <div className="col-span-full p-6 text-sm text-muted-foreground">No employee matches.</div>
+                {shown.map((s) => (
+                  <PlannerRow
+                    key={s.id}
+                    staff={s}
+                    cols={cols}
+                    items={byRow.get(s.id) ?? []}
+                    pinned={s.id === pinnedRow}
+                    over={over?.row === s.id ? over : null}
+                    hoverKey={hoverKey}
+                    pickedKey={edit?.block.taskId ?? null}
+                    onDragOver={onDragOver}
+                    onDrop={onDrop}
+                    onDragLeave={() => setOver(null)}
+                    onDragStartItem={(e, it) => onDragStart(e, it.key === PENDING ? { kind: 'pending' } : { kind: 'block', block: it.block! })}
+                    onDragEnd={() => { drag.current = null; setOver(null); }}
+                    onHover={(t) => { setTip(t); setHoverKey(t?.item.key ?? null); }}
+                    onResizeStart={startResize}
+                    onPick={pickBlock}
+                  />
+                ))}
+                {shown.length === 0 && (
+                  <div className="col-span-full p-6 text-sm text-muted-foreground">
+                    {data.eligibleIds && !data.eligibleIds.length
+                      ? 'This client has no consultants on this product yet — add them, or default consultants, on the client screen.'
+                      : 'No employee matches.'}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          {/* The task being placed, or a block picked for − / +: a narrow column
+              beside the grid (client request), so the grid keeps its height. */}
+          {pending && (
+            <div className="flex w-64 shrink-0 flex-col gap-2.5 overflow-y-auto rounded-lg border-2 border-amber-400 bg-amber-50 p-3 text-sm dark:bg-amber-950/30" data-planner-panel="pending">
+              <div>
+                <div className="font-semibold">{pending.source === 'ticket' ? `New task on ${ticketNumber}` : draft?.label}</div>
+                <div className="text-xs">for <b>{staffName(pending.row)}</b></div>
+                <div className="mt-0.5 text-xs text-muted-foreground">{pendingWhen || 'Doesn’t fit — change its length'}</div>
+              </div>
+              {lengthControl(pending.minutes)}
+              {pending.source === 'ticket' && (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="rp-title" className="text-xs">Title <span className="text-red-600">*</span></Label>
+                    <Input id="rp-title" autoFocus className="h-8 text-sm" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="What has to be done" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="rp-desc" className="text-xs">Description</Label>
+                    <Textarea id="rp-desc" rows={3} className="min-h-0 text-sm" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                  </div>
+                  {usesTransports && (
+                    <label className="flex items-center gap-2 text-xs">
+                      <Checkbox checked={form.trRequired} onCheckedChange={(v) => setForm({ ...form, trRequired: v === true })} />
+                      TR required
+                    </label>
+                  )}
+                </>
               )}
+              <div className="mt-auto flex gap-2">
+                {pending.source === 'ticket' ? (
+                  <Button size="sm" className="flex-1" onClick={createFromChip} disabled={saving || !form.title.trim() || !pendingWhen}>{saving ? 'Creating…' : 'Create task'}</Button>
+                ) : (
+                  <Button size="sm" className="flex-1" onClick={confirm} disabled={saving || !pendingWhen}>
+                    {saving ? 'Saving…' : draft?.kind === 'new' ? 'Confirm & create' : 'Save slot'}
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onClick={() => (pending.source === 'ticket' || !draft ? setPending(null) : onOpenChange(false))}>Cancel</Button>
+              </div>
+            </div>
+          )}
+          {edit && !pending && (
+            <div className="flex w-64 shrink-0 flex-col gap-2.5 overflow-y-auto rounded-lg border-2 border-primary/50 bg-primary/5 p-3 text-sm" data-planner-panel="edit">
+              <div>
+                <div className="font-semibold">{edit.block.ticketNumber} {edit.block.taskCode}</div>
+                <div className="truncate text-xs" title={edit.block.title}>{edit.block.title}</div>
+                <div className="mt-0.5 text-xs text-muted-foreground">{editWhen}</div>
+              </div>
+              {lengthControl(edit.minutes)}
+              <div className="mt-auto flex gap-2">
+                <Button size="sm" className="flex-1" onClick={saveEdit} disabled={saving || edit.minutes === edit.block.minutes}>{saving ? 'Saving…' : 'Save'}</Button>
+                <Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
+              </div>
             </div>
           )}
         </div>
@@ -323,9 +644,9 @@ export default function ResourcePlannerDialog({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-primary" />This ticket</span>
           <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-sky-600" />Other tickets</span>
-          {draft && <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-amber-400" />Being planned</span>}
+          <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-amber-400" />Being planned</span>
           <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-red-600" />Finished after its planned end</span>
-          <span>Hover a block for its ticket and task.</span>
+          <span>Drag a block to move it (to another row to reassign it), drag its right edge to change its length, or click it for − / +.</span>
           {pages > 1 && (
             <span className="ml-auto flex items-center gap-1">
               <Button size="icon" variant="ghost" className="size-7" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft className="size-4" /></Button>
@@ -336,21 +657,24 @@ export default function ResourcePlannerDialog({
         </div>
 
         {/* Portalled: the dialog's transform would shift a fixed panel inside it, and its overflow clip it. */}
-        {tip?.block && createPortal(
+        {tip && !resize && createPortal(
           <div
             data-floating-panel
             className="pointer-events-none fixed z-[100] max-w-xs rounded-lg bg-slate-900 px-3 py-2 text-xs text-white shadow-xl"
             style={{ left: Math.min(tip.x + 14, window.innerWidth - 300), top: tip.y + 16 }}
           >
-            <div className="text-sm font-semibold">{tip.block.ticketNumber}{tip.block.taskCode ? ` · ${tip.block.taskCode}` : ''}</div>
-            <div className="mt-0.5">{tip.block.title}</div>
-            {tip.block.description && <div className="mt-1.5 whitespace-pre-line opacity-85">{tip.block.description}</div>}
+            <div className="text-sm font-semibold">{tip.item.label}{tip.item.block ? ` · ${tip.item.block.taskCode}` : ''}</div>
+            <div className="mt-0.5">{tip.item.title}</div>
+            {tip.item.description && <div className="mt-1.5 whitespace-pre-line opacity-85">{tip.item.description}</div>}
             <div className="mt-1.5 opacity-70">
-              {hhmm(tip.block.startMinute)}–{hhmm(tip.block.endMinute)}
-              {tip.block.agentNames.length > 0 && ` · agent ${tip.block.agentNames.join(', ')}`}
+              {tip.item.when} · {hoursText(tip.item.minutes)}
+              {tip.item.agentNames.length > 0 && ` · agent ${tip.item.agentNames.join(', ')}`}
             </div>
-            {!!tip.block.overrunMinutes && (
-              <div className="mt-1 font-medium text-red-300">Finished {overrunText(tip.block.overrunMinutes)} after its planned end</div>
+            {!!tip.item.overrunMinutes && (
+              <div className="mt-1 font-medium text-red-300">Finished {overrunText(tip.item.overrunMinutes)} after its planned end</div>
+            )}
+            {tip.item.block && !tip.item.canMove && !tip.item.canResize && tip.item.lockedReason && (
+              <div className="mt-1 opacity-70">{tip.item.lockedReason}</div>
             )}
           </div>,
           document.body,
@@ -361,65 +685,86 @@ export default function ResourcePlannerDialog({
 }
 
 function PlannerRow({
-  staff, cols, blocks, pinned, over, onDragOver, onDrop, onDragLeave, onDragStartBlock, onDragEnd, onHover, pastDay,
+  staff, cols, items, pinned, over, hoverKey, pickedKey, onDragOver, onDrop, onDragLeave, onDragStartItem, onDragEnd,
+  onHover, onResizeStart, onPick,
 }: {
   staff: PlannerStaff;
   cols: PlannerColumn[];
-  blocks: PlannerBlock[];
+  items: Item[];
   pinned: boolean;
   over: { col: number; ok: boolean } | null;
+  hoverKey: string | null;
+  pickedKey: string | null;
   onDragOver: (e: DragEvent, row: string, col: number) => void;
   onDrop: (e: DragEvent, row: string, col: number) => void;
   onDragLeave: () => void;
-  onDragStartBlock: (e: DragEvent, b: PlannerBlock) => void;
+  onDragStartItem: (e: DragEvent, it: Item) => void;
   onDragEnd: () => void;
   onHover: (t: Tip) => void;
-  pastDay: boolean;
+  onResizeStart: (e: ReactPointerEvent, it: Item) => void;
+  onPick: (it: Item) => void;
 }) {
   const rowBg = pinned ? 'bg-amber-50 dark:bg-amber-950/20' : 'bg-background';
   const photo = assetUrl(staff.photoUrl);
-  const cells: ReactNode[] = segments(cols, blocks).map((seg) => {
+  const cells: ReactNode[] = rowCells(cols, items).map((seg) => {
     const i = seg.col;
     const c = cols[i];
-    if (seg.block) {
-      const b = seg.block;
-      const draft = b.taskId === '__draft__';
-      const tone = draft ? 'bg-amber-400 text-amber-950 ring-2 ring-amber-600'
-        : b.thisTicket ? 'bg-primary text-primary-foreground' : 'bg-sky-600 text-white';
-      const movable = !pastDay && (draft || b.canMove);
+    if (seg.item) {
+      const it = seg.item;
+      const pending = it.key === PENDING;
+      const lastPiece = seg.piece === it.pieces[it.pieces.length - 1];
+      const firstPiece = seg.piece === it.pieces[0];
+      const tone = pending ? 'bg-amber-400 text-amber-950 ring-2 ring-amber-600'
+        : it.thisTicket ? 'bg-primary text-primary-foreground' : 'bg-sky-600 text-white';
+      const linked = hoverKey === it.key || pickedKey === it.key ? 'ring-2 ring-offset-1 ring-slate-900 dark:ring-white' : '';
       return (
-        <div key={i} className={`border-b border-r p-1 ${rowBg}`} style={{ gridColumn: `span ${seg.span}` }}
+        <div key={i} className={`relative border-b border-r p-1 ${rowBg}`} style={{ gridColumn: `span ${seg.span}` }}
           onDragOver={(e) => onDragOver(e, staff.id, i)} onDrop={(e) => onDrop(e, staff.id, i)}>
           <div
-            draggable={movable}
-            onDragStart={(e) => onDragStartBlock(e, b)}
+            draggable={it.canMove}
+            data-planner-block={it.key}
+            onDragStart={(e) => onDragStartItem(e, it)}
             onDragEnd={onDragEnd}
-            onMouseMove={(e) => onHover({ x: e.clientX, y: e.clientY, block: b })}
+            onClick={() => onPick(it)}
+            onMouseMove={(e) => onHover({ x: e.clientX, y: e.clientY, item: it })}
             onMouseLeave={() => onHover(null)}
-            className={`relative flex h-10 items-center overflow-hidden rounded-md px-2 text-xs font-semibold ${tone} ${FINISHED(b.status) ? 'opacity-70' : ''} ${b.overrunMinutes ? 'pr-3 ring-2 ring-red-500' : ''} ${movable ? 'cursor-grab' : 'cursor-default'}`}
+            className={`relative flex h-8 items-center gap-1 overflow-hidden rounded-md px-2 text-xs font-semibold ${tone} ${linked} ${FINISHED(it.status) ? 'opacity-70' : ''} ${it.overrunMinutes ? 'pr-3 ring-2 ring-red-500' : ''} ${it.canMove ? 'cursor-grab' : it.canResize ? 'cursor-pointer' : 'cursor-default'}`}
           >
-            <span className="truncate">{b.ticketNumber}</span>
+            {firstPiece && it.continuesBefore && <ChevronLeft className="size-3 shrink-0 opacity-80" />}
+            <span className="truncate">{it.label}</span>
+            {lastPiece && it.continuesAfter && <ChevronRight className="ml-auto size-3 shrink-0 opacity-80" />}
             {/* Finished late: a red edge — the overrun itself is in the hover. */}
-            {!!b.overrunMinutes && <span className="absolute inset-y-0 right-0 w-1.5 bg-red-600" />}
+            {!!it.overrunMinutes && <span className="absolute inset-y-0 right-0 w-1.5 bg-red-600" />}
           </div>
+          {/* The stretch handle — a sibling, so grabbing it never starts a move. */}
+          {lastPiece && it.canResize && (
+            <div
+              data-planner-resize={it.key}
+              title="Drag to change its length"
+              onPointerDown={(e) => onResizeStart(e, it)}
+              className="absolute inset-y-1 right-0.5 z-10 flex w-2.5 cursor-ew-resize items-center justify-center rounded-r-md hover:bg-black/20"
+            >
+              <span className="h-5 w-0.5 rounded bg-white/80" />
+            </div>
+          )}
         </div>
       );
     }
     const hl = over && over.col === i ? (over.ok ? 'bg-primary/15' : 'bg-red-100 dark:bg-red-950/40') : '';
     return c.kind === 'break'
       ? <div key={i} className="border-b border-r bg-[repeating-linear-gradient(45deg,var(--color-muted),var(--color-muted)_5px,transparent_5px,transparent_10px)]" />
-      : <div key={i} className={`h-12 border-b border-r ${hl || rowBg}`}
+      : <div key={i} data-planner-cell={`${staff.id}|${i}`} className={`h-[2.4rem] border-b border-r ${hl || rowBg}`}
         onDragOver={(e) => onDragOver(e, staff.id, i)} onDrop={(e) => onDrop(e, staff.id, i)} onDragLeave={onDragLeave} />;
   });
   return (
     <>
-      <div className={`sticky left-0 z-10 flex items-center gap-2 border-b border-r px-3 py-1.5 ${rowBg}`}>
+      <div className={`sticky left-0 z-10 flex items-center gap-2 border-b border-r px-2.5 py-1 ${rowBg}`}>
         {photo
-          ? <img src={photo} alt="" className="size-8 shrink-0 rounded-full object-cover" />
-          : <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-slate-500 text-[11px] font-semibold text-white">{staff.name.slice(0, 2).toUpperCase()}</span>}
+          ? <img src={photo} alt="" className="size-6.5 shrink-0 rounded-full object-cover" />
+          : <span className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-slate-500 text-[10px] font-semibold text-white">{staff.name.slice(0, 2).toUpperCase()}</span>}
         <div className="min-w-0">
-          <div className="truncate font-medium" title={staff.name}>{staff.name}</div>
-          <div className="truncate text-xs text-muted-foreground">{[staff.employeeId, staff.department].filter(Boolean).join(' · ') || staff.username}</div>
+          <div className="truncate text-[13px] font-medium leading-tight" title={staff.name}>{staff.name}</div>
+          <div className="truncate text-[11px] leading-tight text-muted-foreground">{[staff.employeeId, staff.department].filter(Boolean).join(' · ') || staff.username}</div>
         </div>
       </div>
       {cells}
@@ -433,17 +778,23 @@ function slotNumbers(cols: PlannerColumn[]): number[] {
   return cols.map((c) => (c.kind === 'slot' ? ++n : 0));
 }
 
-/** A row cut into cells: a block spans every column it covers, from the first slot it covers. */
-function segments(cols: PlannerColumn[], blocks: PlannerBlock[]): { col: number; span: number; block?: PlannerBlock }[] {
-  const out: { col: number; span: number; block?: PlannerBlock }[] = [];
+/** A row cut into cells: each piece of a task spans the slot columns it covers. */
+function rowCells(cols: PlannerColumn[], items: Item[]): { col: number; span: number; item?: Item; piece?: PlannerPiece }[] {
+  const out: { col: number; span: number; item?: Item; piece?: PlannerPiece }[] = [];
   let i = 0;
   while (i < cols.length) {
     const c = cols[i];
-    const b = c.kind === 'slot' ? blocks.find((x) => x.startMinute < c.to && x.endMinute > c.from) : undefined;
-    if (!b) { out.push({ col: i, span: 1 }); i++; continue; }
+    let hit: { item: Item; piece: PlannerPiece } | undefined;
+    if (c.kind === 'slot') {
+      for (const it of items) {
+        const piece = it.pieces.find((p) => p.from < c.to && p.to > c.from);
+        if (piece) { hit = { item: it, piece }; break; }
+      }
+    }
+    if (!hit) { out.push({ col: i, span: 1 }); i++; continue; }
     let span = 1;
-    while (i + span < cols.length && b.endMinute > cols[i + span].from) span++;
-    out.push({ col: i, span, block: b });
+    while (i + span < cols.length && cols[i + span].kind === 'slot' && hit.piece.to > cols[i + span].from) span++;
+    out.push({ col: i, span, item: hit.item, piece: hit.piece });
     i += span;
   }
   return out;

@@ -1272,6 +1272,11 @@ model TicketTask {
   // null = never finished against a plan.
   overrunMinutes Int?
   sortOrder      Int       @default(0)
+  // The planned length in working minutes (whole slots) and its layout:
+  // [{date, from, to}] per stretch — a task steps over breaks and runs on into
+  // the next day. Null on a row planned before these existed (one stretch).
+  plannedMinutes Int?
+  plannedSegments Json?
   completedAt    DateTime?
   // Time the task stood in IN_PROGRESS, summed from its status trail. Audit only
   // and displayed nowhere: the billable figure is `TicketWorklog`, entered on the

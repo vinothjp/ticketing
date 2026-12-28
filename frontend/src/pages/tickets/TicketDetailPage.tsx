@@ -1087,7 +1087,14 @@ export default function TicketDetailPage() {
                         <Button size="sm" variant="outline" className="ml-3 shrink-0" onClick={() => setPlannerOpen(true)}>
                           <CalendarRange className="size-4" /> Resource planner
                         </Button>
-                        <ResourcePlannerDialog open={plannerOpen} onOpenChange={setPlannerOpen} ticketId={ticket.id} />
+                        <ResourcePlannerDialog
+                          open={plannerOpen} onOpenChange={setPlannerOpen} ticketId={ticket.id} ticketNumber={ticket.ticketNumber}
+                          // Its ticket-number chip raises a task (client request) — whoever may
+                          // work the ticket while it is open; the server decides who may add.
+                          canCreate={mayEditTicket && slaClockRunning
+                            && !['PENDING', 'PENDING_CUSTOMER', 'REJECTED'].includes(ticket.approvalStatus ?? '')}
+                          usesTransports={hasDeploymentModel(ticket.productName)}
+                        />
                       </>
                     )}
                     {takesEstimate && (

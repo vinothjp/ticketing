@@ -5,9 +5,9 @@
  * The Organization's template (working day, slot length, breaks) is cut into
  * columns: slots run from the day's start in slot-length steps, a break carves
  * its own column, and the slot just before a break is shortened to meet it.
- * A task is placed by its start, which must be a slot's start; it then runs
- * through consecutive slots (never across a break or past the day's end) for
- * its estimated hours. Times are minutes from midnight on the tenant's
+ * A task is placed by its start, which must be a slot's start, and its length
+ * in minutes (whole slots); it steps over breaks and carries on into the next
+ * day (`layTask`). Times are minutes from midnight on the tenant's
  * `timeZone`; stored instants are UTC.
  */
 import { BadRequestException } from '@nestjs/common';
@@ -93,22 +93,47 @@ export function buildColumns(t: PlannerTemplate): PlannerColumn[] {
   return out;
 }
 
+/** One stretch of a planned task: a day and the minutes it covers on it. */
+export interface PlannedSegment { date: string; from: number; to: number }
+
+/** Longest a task may be laid out over (working days), so a typo can't fill a year. */
+export const MAX_PLAN_DAYS = 31;
+
 /**
- * Where a task of `minutes` starting at `startMin` ends, or why it can't sit
- * there: it must start on a slot and run through consecutive slots, inside the
- * day (client request — a task must fit the day).
+ * Lays a task of `minutes` out from `startMin` on `date` (client request): it
+ * starts on a slot, runs through whole slots, steps over every break — the
+ * work stops for lunch and carries on after it — and runs past the day's end
+ * into the next day's first slots. Every calendar day is a working day (the
+ * template has no weekends). Consecutive slots merge into one segment.
  */
-export function fitTask(t: PlannerTemplate, startMin: number, minutes: number): { end: number } | { error: string } {
-  const cols = buildColumns(t);
-  const i = cols.findIndex((c) => c.kind === 'slot' && c.from === startMin);
+export function layTask(
+  t: PlannerTemplate, date: string, startMin: number, minutes: number,
+): { segments: PlannedSegment[] } | { error: string } {
+  const cols = buildColumns(t).filter((c) => c.kind === 'slot');
+  const i = cols.findIndex((c) => c.from === startMin);
   if (i < 0) return { error: `${hhmm(startMin)} is not the start of a slot` };
-  const end = startMin + minutes;
-  for (let k = i; k < cols.length; k++) {
-    const c = cols[k];
-    if (c.kind === 'break') return { error: `It would run into ${c.label} — ${hoursText(minutes)} doesn't fit from ${hhmm(startMin)}` };
-    if (c.to >= end) return { end };
+  if (!Number.isFinite(minutes) || minutes <= 0) return { error: 'Give the task at least one slot' };
+  const segments: PlannedSegment[] = [];
+  let left = minutes;
+  let day = date;
+  let k = i;
+  for (let d = 0; d < MAX_PLAN_DAYS && left > 0; d++) {
+    for (; k < cols.length && left > 0; k++) {
+      const c = cols[k];
+      const len = c.to - c.from;
+      if (len > left) {
+        return { error: `${hoursText(minutes)} doesn't end on a slot — stretch it to whole slots` };
+      }
+      const last = segments[segments.length - 1];
+      if (last && last.date === day && last.to === c.from) last.to = c.to;
+      else segments.push({ date: day, from: c.from, to: c.to });
+      left -= len;
+    }
+    day = nextDay(day);
+    k = 0;
   }
-  return { error: `It doesn't fit before the day ends at ${t.dayEnd} — ${hoursText(minutes)} from ${hhmm(startMin)}` };
+  if (left > 0) return { error: `A task can be planned over ${MAX_PLAN_DAYS} days at most` };
+  return { segments };
 }
 
 export const hoursText = (minutes: number) => {
@@ -116,11 +141,34 @@ export const hoursText = (minutes: number) => {
   return `${Number.isInteger(h) ? h : h.toFixed(2)} hour${h === 1 ? '' : 's'}`;
 };
 
-/** The planned length of a task: its estimate, in whole hours (rounded up for older decimal estimates). */
+/** An estimate in hours as planner minutes (null = none). */
 export function plannedMinutes(estimatedHours: unknown): number | null {
   const h = Number(estimatedHours ?? 0);
   if (!Number.isFinite(h) || h <= 0) return null;
-  return Math.ceil(h) * 60;
+  return Math.round(h * 60);
+}
+
+/** A task's stored segments (JSON), else its one [start, end] stretch for a row planned before segments existed. */
+export function readSegments(raw: unknown, start: Date | null, end: Date | null, timeZone: string): PlannedSegment[] {
+  if (Array.isArray(raw)) {
+    const ok = (raw as PlannedSegment[]).filter((s) => s && DAY.test(s.date) && Number.isFinite(s.from) && s.to > s.from);
+    if (ok.length) return ok;
+  }
+  if (!start || !end) return [];
+  const a = zonedDayMinute(start, timeZone); const b = zonedDayMinute(end, timeZone);
+  return [{ date: a.date, from: a.minute, to: b.date === a.date ? b.minute : 24 * 60 }];
+}
+
+/** Do two layouts share any minute? */
+export function segmentsOverlap(a: PlannedSegment[], b: PlannedSegment[]) {
+  return a.some((x) => b.some((y) => x.date === y.date && x.from < y.to && y.from < x.to));
+}
+
+/** "28/12/2026 10:00–13:00, 14:00–15:00 · 29/12/2026 10:00–12:00" */
+export function segmentsText(segs: PlannedSegment[]) {
+  const byDay = new Map<string, string[]>();
+  for (const s of segs) byDay.set(s.date, [...(byDay.get(s.date) ?? []), `${hhmm(s.from)}–${hhmm(s.to)}`]);
+  return [...byDay].map(([d, r]) => `${d.split('-').reverse().join('/')} ${r.join(', ')}`).join(' · ');
 }
 
 // ---- Time zones ----------------------------------------------------------------

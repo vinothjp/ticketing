@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Trash2, Timer, Gauge, Info, RotateCcw, CheckCircle2, FileText, Clock, CalendarRange, AlertTriangle, type LucideIcon } from 'lucide-react';
+import { Trash2, Timer, Info, RotateCcw, CheckCircle2, FileText, Clock, CalendarRange, AlertTriangle, type LucideIcon } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import api from '../../../lib/api';
 import { Button } from '@/components/ui/button';
@@ -343,10 +343,11 @@ export default function TicketTaskDialog({
   const [replanAt, setReplanAt] = useState<string | null>(null);
   const { fmtDateTime: fmtStamp } = useDateFormat();
   const replanDraftFor = (t: Task & { description?: string | null }, assigneeUserId: string | null | undefined, assigneeName?: string | null): PlannerDraft | null => {
-    const minutes = plannedMinutes(t.estimatedHours);
-    if (!assigneeUserId || !minutes) return null;
+    if (!assigneeUserId) return null;
+    // Its planned length; a task never planned starts from its estimate, else one slot.
+    const minutes = (t as Task & { plannedMinutes?: number | null }).plannedMinutes ?? plannedMinutes(t.estimatedHours);
     return {
-      kind: 'replan', taskId: t.id, title: t.title, description: t.description ?? null, hours: minutes / 60,
+      kind: 'replan', taskId: t.id, title: t.title, description: t.description ?? null, minutes,
       assigneeUserId, assigneeName: assigneeName || 'the assignee', label: taskCode(t),
     };
   };
@@ -507,19 +508,8 @@ export default function TicketTaskDialog({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
-              {/* Read-only, and deliberately so: the estimate is what the task
-                  was raised against, typed once on Add task. One that could be
-                  revised afterwards to match the hours actually spent would not
-                  be an estimate of anything. */}
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium">Estimated hours</label>
-                <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm tabular-nums">
-                  <Gauge className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className={task.estimatedHours ? 'text-foreground' : 'text-muted-foreground'}>
-                    {task.estimatedHours ? hrs(Number(task.estimatedHours)) : 'Not estimated'}
-                  </span>
-                </div>
-              </div>
+              {/* No Estimated hours here (client request): a task's length is its
+                  block on the Resource planner — Start / End time below. */}
               {/* One cell, two states. Normally the booked total, read-only —
                   hours are never typed straight into a total. While a move to
                   Completed is being filled in, it becomes the box that asks what
@@ -594,9 +584,10 @@ export default function TicketTaskDialog({
                 </div>
               </div>
               <div className="flex items-end">
-                {plannable && (() => {
+                {/* Technical assistance stays off the planner for now (client request). */}
+                {plannable && (!task.technicalAssistance || !!task.plannedStart) && (() => {
                   const d = replanDraftFor(task, task.assigneeUserId, task.assigneeName);
-                  const why = !task.assigneeUserId ? 'Assign the task first' : !d ? 'The task has no estimated hours to plan' : '';
+                  const why = !task.assigneeUserId ? 'Assign the task first' : '';
                   return (
                     <Button variant="outline" className="w-full" disabled={!d} title={why || undefined}
                       onClick={() => { if (!d) return; setReplanAt(task.plannedStart ?? null); setReplan(d); }}>

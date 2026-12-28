@@ -27,7 +27,7 @@ import { useTechAssistance } from './TechAssistancePanel';
 import { staffLabel } from '@/lib/staffLabel';
 import { TaskTransportsDialog } from '../../transports/TaskTransports';
 import { trPill, trSummary } from '../../transports/transportMeta';
-import ResourcePlannerDialog, { type PlannerDraft } from '@/components/resource-planner/ResourcePlannerDialog';
+import ResourcePlannerDialog, { type PlannerDraft, type PlannerSlot } from '@/components/resource-planner/ResourcePlannerDialog';
 
 export interface Task {
   id: string;
@@ -114,7 +114,6 @@ export default function TasksTab({
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [estimate, setEstimate] = useState('');
   const [assignee, setAssignee] = useState('');
   const [dueDate, setDueDate] = useState('');
   // "Technical assistance" (client request): optional; ticking it picks the
@@ -275,7 +274,7 @@ export default function TasksTab({
   };
   const closeAdd = () => {
     setAddOpen(false);
-    setTitle(''); setDescription(''); setEstimate(''); setAssignee(''); setDueDate(''); setTechnical(false); setTrRequired(false);
+    setTitle(''); setDescription(''); setAssignee(''); setDueDate(''); setTechnical(false); setTrRequired(false);
     setForEntry(''); setFollowsTask(null);
   };
   const openAdd = () => {
@@ -307,45 +306,50 @@ export default function TasksTab({
   };
   const addTeam = (addsAsLead && !forEntry ? leadTeam : teamFor(forEntry))
     .filter((u) => u.id !== followsTask?.assigneeUserId);
+  // Technical assistance stays out of the planner for now (client request): a
+  // category task, a lead's own Tech task or the Technical assistance tick is
+  // created straight here, without an estimate.
+  const technicalAdd = !!forEntry || addsAsLead || technical;
   const create = useMutation({
-    mutationFn: (plan: { date: string; startMinute: number }) => api.post(`/api/tickets/${ticketId}/tasks`, {
+    mutationFn: (slot: PlannerSlot | null) => api.post(`/api/tickets/${ticketId}/tasks`, {
       title,
       description: description.trim() || undefined,
-      // Sent as a number or not at all — an empty box means "no estimate", not zero.
-      estimatedHours: estimate.trim() ? Number(estimate) : undefined,
-      assigneeUserId: assignee || undefined,
+      // Planned: the block's length is the estimate (the server sets it).
+      assigneeUserId: slot?.assigneeUserId ?? (assignee || undefined),
       dueDate: dueDate || undefined,
       technicalAssistance: technical || undefined,
       techAssistanceId: forEntry || undefined,
       followsTaskId: followsTask?.id,
       trRequired: (usesTransports && trRequired) || undefined,
-      plan,
+      ...(slot && { plan: { date: slot.date, startMinute: slot.startMinute, minutes: slot.minutes } }),
     }),
-    onSuccess: () => {
+    onSuccess: (_res, slot) => {
       invalidate();
       qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
       planCreated.current = true;
       closeAdd();
-      toast.success('Task created and planned');
+      toast.success(slot ? 'Task created and planned' : 'Task created');
     },
     // The planner shows the refusal and stays open on the slot.
   });
   /**
-   * Add task's **Assign** (client request): assignee and a whole-hour estimate
-   * are required, and the task goes to the Resource planner to be dropped on
-   * the assignee's free slots — it is created when that slot is confirmed.
+   * Add task's **Create** (client request): title and assignee are required,
+   * and the task goes to the Resource planner — dropped on the assignee's (or
+   * another offered person's) free slots and stretched to its length, which is
+   * its estimate. It is created when that slot is confirmed.
    */
   const startPlanning = () => {
     if (!title.trim()) return toast.error('A task needs a title');
     if (!assignee) return toast.error('Pick an assignee — every task is planned on someone’s row');
-    const h = Number(estimate);
-    if (!estimate.trim() || !Number.isInteger(h) || h < 1) {
-      return toast.error('Estimated hours must be a whole number of hours (1 or more)');
+    if (technicalAdd) {
+      create.mutate(null, { onError: (e: any) => toast.error(e.response?.data?.message || 'Error creating task') });
+      return;
     }
     const who = addTeam.find((u) => u.id === assignee) ?? (techLead.data?.lead?.id === assignee ? techLead.data.lead : null);
     setPlanFor({
-      kind: 'new', title: title.trim(), description: description.trim() || null, hours: h,
+      kind: 'new', title: title.trim(), description: description.trim() || null,
       assigneeUserId: assignee, assigneeName: who ? (who.name?.trim() || who.username) : 'the assignee', label: 'New task',
+      allowedAssignees: addTeam.map((u) => u.id),
     });
     planCreated.current = false;
     setAddOpen(false);
@@ -518,19 +522,10 @@ export default function TasksTab({
                   placeholder="What does this task involve?"
                 />
               </div>
-              {/* The estimate is asked for here because it is what the log-time
-                  prompt offers as its default when the task's status moves — so
-                  the usual case is a confirm rather than a figure typed twice. */}
+              {/* No Estimated hours (client request): a planned task's length on
+                  the Resource planner is its estimate; a technical task, created
+                  here without the planner, has none. */}
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-sm font-medium">Estimated hours <span className="text-destructive">*</span></label>
-                  <Input
-                    type="number" min="1" step="1" inputMode="numeric"
-                    value={estimate}
-                    onChange={(e) => setEstimate(e.target.value)}
-                    placeholder="e.g. 2"
-                  />
-                </div>
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium">Due date</label>
                   <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
@@ -587,7 +582,10 @@ export default function TasksTab({
             </div>
             <DialogFooter>
               <Button variant="ghost" onClick={closeAdd}>Cancel</Button>
-              <Button onClick={startPlanning} disabled={!title.trim()}>Assign → plan in resource planner</Button>
+              <Button onClick={startPlanning} disabled={!title.trim() || create.isPending}
+                title={technicalAdd ? undefined : 'Opens the Resource planner — the task is created once it is placed there'}>
+                Create
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

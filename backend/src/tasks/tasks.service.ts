@@ -22,12 +22,12 @@ import {
   NOT_FINISHED_REASON_LIST,
 } from './task-status';
 import {
-  categoryLabels, categoryTeam, functionalPool, techAssistanceEnabled, technicalTaskTeam, TECH_COMPLETED, TECH_OPEN,
+  categoryLabels, categoryTeam, functionalPool, plannerPool, techAssistanceEnabled, technicalTaskTeam, TECH_COMPLETED, TECH_OPEN,
   isFunctionalOwner, leadsTicketCategory,
 } from '../tickets/tech-assistance';
 import { technicalLeadFor } from '../tickets/technical-lead';
-import { placeTask } from '../resource-planner/planner-placement';
-import { hhmm } from '../resource-planner/planner-rules';
+import { placeTask, type Placement } from '../resource-planner/planner-placement';
+import { Prisma } from '@prisma/client';
 import {
   assertNoLiveTransports, assertTicketTaskTransportsDone, assertTrRequiredChange,
 } from '../transports/transport-rules';
@@ -301,6 +301,9 @@ export class TasksService {
     const team = await functionalPool(this.prisma, clientId, ticket);
     // No functional list at all (a ticket with no product) restricts nothing.
     if (!team.length || team.includes(userId) || ticket.technicians?.some((t) => t.user.id === userId)) return;
+    // The people the Resource planner offers (client request): the client's own
+    // consultants on this product, any track, and its default consultants.
+    if ((await plannerPool(this.prisma, clientId, ticket))?.includes(userId)) return;
     throw new BadRequestException('A functional task goes to a functional consultant of this product');
   }
 
@@ -551,14 +554,13 @@ export class TasksService {
     // Every task is somebody's (client request): the assignee is required — the
     // form's pick, or the lead a technical assistance task goes to.
     if (!assigneeUserId) throw new BadRequestException('Pick an assignee for the task');
-    // Its place on the Resource planner: a whole-hour estimate, dropped on the
-    // assignee's free slots inside the working day.
-    let planned: { start: Date; end: Date } | null = null;
+    // Its place on the Resource planner (client request): dropped on the
+    // assignee's free slots and stretched to its length — that length is the
+    // task's estimate, so Add task no longer asks for one.
+    let planned: Placement | null = null;
     if (dto.plan) {
-      const h = Number(dto.estimatedHours ?? 0);
-      if (!Number.isInteger(h) || h < 1) throw new BadRequestException('Estimated hours must be a whole number of hours (1 or more)');
       planned = await placeTask(this.prisma, {
-        clientId, assigneeUserId, date: dto.plan.date, startMinute: dto.plan.startMinute, estimatedHours: h,
+        clientId, assigneeUserId, date: dto.plan.date, startMinute: dto.plan.startMinute, minutes: dto.plan.minutes,
       });
     }
     const last = await this.prisma.ticketTask.aggregate({
@@ -577,11 +579,13 @@ export class TasksService {
         assigneeUserId,
         assigneeName: await this.assigneeName(assigneeUserId),
         dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
-        estimatedHours: dto.estimatedHours ?? null,
+        estimatedHours: planned ? Math.round((planned.minutes / 60) * 100) / 100 : dto.estimatedHours ?? null,
         trRequired: !!dto.trRequired,
         sortOrder: (last._max.sortOrder ?? -1) + 1,
         plannedStart: planned?.start ?? null,
         plannedEnd: planned?.end ?? null,
+        plannedMinutes: planned?.minutes ?? null,
+        plannedSegments: planned ? (planned.segments as unknown as object) : undefined,
         createdBy: actorId,
       },
     });
@@ -589,9 +593,7 @@ export class TasksService {
       ticketId, actorUserId: actorId, type: 'TASK_ADDED',
       summary: `${technical ? 'Technical assistance task' : 'Task'} added: ${dto.title}`
         // Where it sits on the Resource planner (client request).
-        + (planned && dto.plan
-          ? ` — planned ${dto.plan.date.split('-').reverse().join('/')} ${hhmm(dto.plan.startMinute)}–${hhmm(dto.plan.startMinute + Number(dto.estimatedHours) * 60)}`
-          : ''),
+        + (planned ? ` — planned ${planned.text}` : ''),
     });
     if (assigneeUserId) await this.logAssignment(ticketId, actorId, task.title, assigneeUserId, null);
     // A task is often raised unassigned and picked up later; only an assignment
@@ -612,7 +614,11 @@ export class TasksService {
     return task;
   }
 
-  async update(ticketId: string, taskId: string, clientId: string, dto: UpdateTaskDto, actorId: string, viewer: TicketViewer) {
+  async update(
+    ticketId: string, taskId: string, clientId: string, dto: UpdateTaskDto, actorId: string, viewer: TicketViewer,
+    // The planner's row-to-row move is a reassignment that keeps the slot it sets itself.
+    opts?: { keepSlot?: boolean },
+  ) {
     const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
     // A Resolved or Closed ticket's tasks are frozen — every edit, Admins included
     // (client request). Reopening the ticket opens them again.
@@ -843,7 +849,9 @@ export class TasksService {
         }),
         // The planned slot was the old assignee's (client request): a handover
         // clears it, and the task window asks for it to be planned again.
-        ...(handingOver && { plannedStart: null, plannedEnd: null, overrunMinutes: null }),
+        ...(handingOver && !opts?.keepSlot && {
+          plannedStart: null, plannedEnd: null, plannedMinutes: null, plannedSegments: Prisma.DbNull, overrunMinutes: null,
+        }),
         ...(dueChanges && { dueDate: dto.dueDate ? new Date(dto.dueDate) : null }),
         ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
         ...(trRequiredChanges && { trRequired: !!dto.trRequired }),

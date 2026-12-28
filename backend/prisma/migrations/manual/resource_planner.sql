@@ -7,3 +7,6 @@ ALTER TABLE "Client" ADD COLUMN IF NOT EXISTS "plannerBreaks" JSONB NOT NULL DEF
 ALTER TABLE "TicketTask" ADD COLUMN IF NOT EXISTS "plannedStart" TIMESTAMP(3);
 ALTER TABLE "TicketTask" ADD COLUMN IF NOT EXISTS "plannedEnd" TIMESTAMP(3);
 ALTER TABLE "TicketTask" ADD COLUMN IF NOT EXISTS "overrunMinutes" INTEGER;
+-- A task's planned length and its layout over breaks and days (round 2).
+ALTER TABLE "TicketTask" ADD COLUMN IF NOT EXISTS "plannedMinutes" INTEGER;
+ALTER TABLE "TicketTask" ADD COLUMN IF NOT EXISTS "plannedSegments" JSONB;

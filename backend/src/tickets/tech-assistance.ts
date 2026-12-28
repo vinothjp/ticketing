@@ -183,6 +183,32 @@ export async function functionalPool(
 }
 
 /**
+ * Who the Resource planner offers a ticket's tasks to (client request): the
+ * client's own consultants on the ticket's product (every module and track)
+ * and the client's default consultants — nobody else. Null = no
+ * limit (a ticket with no product). An internal ticket has no client lists, so
+ * it offers the product's functional pool.
+ */
+export async function plannerPool(
+  prisma: PrismaService, clientId: string, t: TicketScope & { id: string },
+): Promise<string[] | null> {
+  if (!t.productId) return null;
+  if (!t.customerCompanyId) {
+    const pool = await functionalPool(prisma, clientId, t);
+    return pool.length ? pool : null;
+  }
+  const rows = await prisma.customerConsultant.findMany({
+    where: {
+      clientId, customerCompanyId: t.customerCompanyId,
+      OR: [{ productId: t.productId }, { productId: null, moduleId: null }],
+    },
+    select: { userId: true },
+    orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+  });
+  return activeStaff(prisma, clientId, rows.map((r) => r.userId));
+}
+
+/**
  * The technical consultants of one category for a ticket: the client product's
  * own list, then the product's. The first is the head of that category.
  */

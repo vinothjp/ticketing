@@ -39,7 +39,7 @@ export const ADMIN_HELP: HelpEntry[] = [
         '**Organization information**: name, logo, helpdesk email, time zone, date and time formats, currency.',
         '**Tickets**: the reopen window, how many times a ticket may be reopened, the auto-close days, the most open tickets per agent and the default issue type.',
         'The technical leads, the critical-ticket admin, the bug-report developer, leave approval and permission hours.',
-        '**Resource planner template**: the working day, slot length and breaks the planner uses.',
+        '**Resource planner settings**: the working day, slot length and breaks the planner uses.',
         'Save each section.',
       ],
       notes: ['Dates and times everywhere follow these formats and the time zone, not each user’s computer.'],

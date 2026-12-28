@@ -102,6 +102,7 @@ const STATUS_TONE: Record<string, Tone> = {
   'in progress': TONES.blue,
   'on hold': TONES.amber,
   'awaiting vendor update': TONES.amber,
+  'awaiting for customer action': TONES.amber,
   'currently not feasible - awaiting from sap': TONES.amber,
   'awaiting end-user response': TONES.amber,
   resolved: TONES.green,
@@ -199,6 +200,14 @@ export default function DashboardPage() {
   const periodQs = [period.from && `from=${period.from}`, period.to && `to=${period.to}`].filter(Boolean).join('&');
   const withPeriod = (path: string) => (periodQs ? `${path}${path.includes('?') ? '&' : '?'}${periodQs}` : path);
 
+  // The status list's labels — a tile names a status as the Option List does, not by
+  // its stored value (a renamed status keeps its value: "Awaiting Vendor Update" reads
+  // "Awaiting for Customer Action").
+  const { data: statusOptions = [] } = useQuery<{ value: string; label: string }[]>({
+    queryKey: ['picklist-options', 'ticketStatus'],
+    queryFn: async () => (await api.get('/api/picklist-options', { params: { listKey: 'ticketStatus' } })).data,
+  });
+  const statusName = (v: string) => statusOptions.find((o) => o.value === v)?.label ?? v;
   const { data: tickets = [], isLoading } = useQuery<TicketSummary[]>({
     queryKey: ['tickets'],
     queryFn: async () => (await api.get('/api/tickets')).data,
@@ -501,9 +510,9 @@ export default function DashboardPage() {
                     key={s.status}
                     to={`/tickets?status=${encodeURIComponent(s.status)}`}
                     icon={<CircleDot />}
-                    label={STATUS_LABELS[s.status] ?? s.status}
+                    label={STATUS_LABELS[s.status] ?? statusName(s.status)}
                     value={s.count}
-                    tone={statusTone(s.status)}
+                    tone={statusTone(statusName(s.status))}
                   />
                 ))}
                 <Tile to="/tickets?view=today" icon={<CalendarPlus />} label="Created today" value={createdTodayCount} tone={TONES.indigo} />

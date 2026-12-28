@@ -199,7 +199,7 @@ async function main() {
     { value: 'Open', label: 'Open' },
     { value: 'On Hold', label: 'On Hold' },
     { value: 'In Progress', label: 'In Progress' },
-    { value: 'Awaiting Vendor Update', label: 'Awaiting Vendor Update' },
+    { value: 'Awaiting Vendor Update', label: 'Awaiting for Customer Action' },
     { value: 'Awaiting End-user Response', label: 'Awaiting End-user Response' },
     { value: 'Assigned', label: 'Assigned' },
     { value: 'Approval Pending', label: 'Approval Pending' },

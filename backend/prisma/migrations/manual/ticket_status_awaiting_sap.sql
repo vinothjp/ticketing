@@ -13,7 +13,7 @@ ALTER TABLE "Ticket" ADD COLUMN IF NOT EXISTS "awaitingSapNote" TEXT;
 INSERT INTO "PicklistOption" (id, "clientId", "listKey", value, label, "sortOrder", "isActive", "createdAt", "updatedAt")
 SELECT gen_random_uuid()::text, p."clientId", 'ticketStatus',
        'Currently Not Feasible - Awaiting from SAP', 'Currently Not Feasible - Awaiting from SAP',
-       COALESCE(MAX(p."sortOrder") FILTER (WHERE lower(trim(p.label)) = 'awaiting vendor update'), MIN(p."sortOrder") + 1),
+       COALESCE(MAX(p."sortOrder") FILTER (WHERE lower(trim(p.label)) IN ('awaiting vendor update', 'awaiting for customer action')), MIN(p."sortOrder") + 1),
        true, NOW(), NOW()
 FROM "PicklistOption" p
 WHERE p."listKey" = 'ticketStatus'

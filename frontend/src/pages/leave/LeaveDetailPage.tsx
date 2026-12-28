@@ -99,7 +99,7 @@ export default function LeaveDetailPage() {
               <Field label="Leave type">{r.leaveType}</Field>
               <Field label="Dates">{when}</Field>
               <Field label="Duration">
-                {r.days} day{r.days === 1 ? '' : 's'}{r.dayPart !== 'FULL' ? ` (${DAY_PARTS.find((p) => p.value === r.dayPart)?.label.toLowerCase()})` : ''}
+                {r.days} day{r.days === 1 ? '' : 's'}{r.dayPart !== 'FULL' ? (() => { const p = DAY_PARTS.find((x) => x.value === r.dayPart); return p ? ` (${p.label.toLowerCase()}${p.hours ? `, ${p.hours}` : ''})` : ''; })() : ''}
               </Field>
             </>
           ) : (

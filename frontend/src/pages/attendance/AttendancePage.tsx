@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   Building2, Calendar, Camera, Car, CircleDot, Clock, Download, LogIn, LogOut, MapPin, MapPinCheckInside, MessageSquare,
-  RefreshCw, Timer, User, type LucideIcon,
+  RefreshCw, Timer, User, UserCheck, type LucideIcon,
 } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -21,7 +21,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import CameraCapture from './CameraCapture';
 import {
-  LOCATION_LABEL, coordsText, dayDate, distanceText, durationText, mapUrl, readPosition, statusTone, DURATION_BANDS, durationBandMeta,
+  LOCATION_LABEL, coordsText, dayDate, distanceText, durationText, mapUrl, readPosition, statusTone, DURATION_BANDS, durationBandMeta, DAY_STATUSES, DAY_STATUS_RULE, dayStatusMeta,
   type AttendanceRow, type LocationType, type MyAttendance, type Position,
 } from './attendanceMeta';
 import ScreenHelp from '@/components/ScreenHelp';
@@ -186,6 +186,8 @@ function TodayCard() {
           <span><span className="text-muted-foreground">Name </span><b>{me.employee.name}</b></span>
           <span><span className="text-muted-foreground">Attendance date </span><b>{fmtDate(dayDate(me.today))}</b></span>
           {record && <span className={`ml-auto rounded px-2 py-0.5 text-xs font-bold ${statusTone(record.status)}`}>{record.status}</span>}
+          {/* HR's rule, once the day has an outcome (5 hours to be present). */}
+          {record?.dayStatus && record.dayStatus !== 'OPEN' && <DayStatusPill status={record.dayStatus} />}
         </div>
 
         <div className="grid gap-4 p-4 md:grid-cols-2">
@@ -397,6 +399,17 @@ function DurationPill({ minutes, band }: { minutes?: number | null; band?: strin
   );
 }
 
+/** HR's day status (5 hours to be present, half-day leave), the rule on hover. */
+function DayStatusPill({ status }: { status: string }) {
+  const meta = dayStatusMeta(status);
+  if (!meta) return null;
+  return (
+    <span className={`inline-block max-w-full truncate whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-bold ${meta.cls}`} title={DAY_STATUS_RULE}>
+      {meta.label}
+    </span>
+  );
+}
+
 function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'mine' | 'team'; members?: { id: string; name: string; employeeId?: string | null }[]; isAdmin?: boolean }) {
   const { fmtDate, fmtDateTime, timePattern } = useDateFormat();
   const fmtTime = (v: string) => formatWithPattern(v, timePattern);
@@ -408,10 +421,13 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
   // Hours-worked band filter — the Admins' alone (client request).
   const [durationBand, setDurationBand] = useState('');
   const bandFilter = team && isAdmin;
+  // HR's day status (Present / Absent / …) — on the team views.
+  const [dayStatus, setDayStatus] = useState('');
   const params = useMemo(() => ({
     scope, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(userId ? { userId } : {}), ...(locationType ? { locationType } : {}),
     ...(bandFilter && durationBand ? { durationBand } : {}),
-  }), [scope, from, to, userId, locationType, bandFilter, durationBand]);
+    ...(team && dayStatus ? { dayStatus } : {}),
+  }), [scope, from, to, userId, locationType, bandFilter, durationBand, team, dayStatus]);
   const { data: rows = [], isLoading } = useQuery<AttendanceRow[]>({
     queryKey: ['attendance', 'list', params],
     queryFn: async () => (await api.get('/api/attendance', { params })).data,
@@ -433,6 +449,12 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
           <select value={durationBand} onChange={(e) => setDurationBand(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm" title="Hours worked">
             <option value="">All durations</option>
             {DURATION_BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+          </select>
+        )}
+        {team && (
+          <select value={dayStatus} onChange={(e) => setDayStatus(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm" title={DAY_STATUS_RULE}>
+            <option value="">All attendance</option>
+            {DAY_STATUSES.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
           </select>
         )}
         <select value={locationType} onChange={(e) => setLocationType(e.target.value)} className="h-9 rounded-md border border-input bg-background px-2 text-sm">
@@ -458,14 +480,15 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
               {/* Total duration — the figure is never on the employee's own days, only
                   its colour band (client request). */}
               <TableHead className="w-[10%] border-r"><HeadLabel icon={Timer}>{team ? 'Duration' : 'Hours'}</HeadLabel></TableHead>
+              <TableHead className="w-[11%] border-r"><HeadLabel icon={UserCheck}>Attendance</HeadLabel></TableHead>
               <TableHead className="w-[17%]"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 7 : 6} className="text-center text-muted-foreground">Loading…</TableCell></TableRow>
+              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 8 : 7} className="text-center text-muted-foreground">Loading…</TableCell></TableRow>
             ) : rows.length === 0 ? (
-              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 7 : 6} className="text-center text-muted-foreground">No attendance for these filters.</TableCell></TableRow>
+              <TableRow className="hover:bg-transparent"><TableCell colSpan={team ? 8 : 7} className="text-center text-muted-foreground">No attendance for these filters.</TableCell></TableRow>
             ) : rows.map((r) => (
               <TableRow key={r.id}>
                 {team && (
@@ -498,6 +521,7 @@ function AttendanceTable({ scope, members = [], isAdmin = false }: { scope: 'min
                     : <span className="text-muted-foreground">—</span>}
                 </TableCell>
                 <TableCell className="overflow-hidden border-r"><DurationPill minutes={r.durationMinutes} band={r.durationBand} /></TableCell>
+                <TableCell className="overflow-hidden border-r">{r.dayStatus ? <DayStatusPill status={r.dayStatus} /> : <span className="text-muted-foreground">—</span>}</TableCell>
                 <TableCell className="overflow-hidden">
                   <span className={`inline-block max-w-full truncate rounded px-1.5 py-0.5 text-xs font-bold ${statusTone(r.status)}`} title={r.status}>{r.status}</span>
                   {r.missedReason && <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={r.missedReason}>{r.missedReason}</span>}

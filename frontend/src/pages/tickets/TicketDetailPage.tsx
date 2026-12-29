@@ -27,6 +27,8 @@ import ReopenControl from './detail/ReopenControl';
 import TasksTab from './detail/TasksTab';
 import ChangeModuleControl, { useOwnership } from './detail/ChangeModuleControl';
 import { TechAssistanceField, useTechAssistance } from './detail/TechAssistancePanel';
+import { techShown } from './detail/techDraft';
+import TicketTransportsField from '../transports/TicketTransportsField';
 import { useIsTabActive, useTabTitle, useUnsavedTab } from '@/components/workTabsContext';
 import CommentsTab from './detail/CommentsTab';
 import ApprovalsTab from './detail/ApprovalsTab';
@@ -183,6 +185,8 @@ const OMIT_FROM_TEMPLATE_FIELDS = new Set([
   'subject', 'description', 'attachments', 'templateName', 'createdDate', 'closedDate', 'ticketStatus', 'sla',
   // Shown beside Product and Module instead.
   'consultantType',
+  // The side panel's Priority dropdown already shows it (client request).
+  'priority',
 ]);
 
 /** Two decimals at most, trailing zeros trimmed — every figure in the header bar. */
@@ -1210,9 +1214,18 @@ export default function TicketDetailPage() {
                       </>
                     )}
                     {/* Beside Module: clicking it opens the categories in a dialog. */}
-                    {isStaff && !ticket.teamViewer && !readOnlyViewer && tech && (
-                      <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} usesTransports={hasDeploymentModel(ticket.productName)}
-                        onOpenPlanner={() => { setPlannerTech(true); setPlannerOpen(true); }} />
+                    {/* TR required (client request) sits under it: TRs raised on the ticket itself. */}
+                    {isStaff && !ticket.teamViewer && !readOnlyViewer && (tech || hasDeploymentModel(ticket.productName)) && (
+                      <div>
+                        {tech && (
+                          <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} usesTransports={hasDeploymentModel(ticket.productName)}
+                            onOpenPlanner={() => { setPlannerTech(true); setPlannerOpen(true); }} />
+                        )}
+                        {hasDeploymentModel(ticket.productName) && (
+                          <TicketTransportsField ticketId={ticket.id} number={ticket.ticketNumber}
+                            withLabel={!tech || !techShown(tech) || !tech.canManage} />
+                        )}
+                      </div>
                     )}
 
                     {/* The values captured for the template's own fields, on a row of their own.

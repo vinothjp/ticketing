@@ -1,8 +1,9 @@
-import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { TR_STATUSES, TR_TYPES } from '../transport-status';
 
 export class AddTransportDto {
-  @IsIn(['TICKET_TASK', 'CR_TASK']) taskKind!: 'TICKET_TASK' | 'CR_TASK';
+  /** TICKET = raised on the ticket itself (client request); taskId is then the ticket's id. */
+  @IsIn(['TICKET_TASK', 'CR_TASK', 'TICKET']) taskKind!: 'TICKET_TASK' | 'CR_TASK' | 'TICKET';
   @IsString() @IsNotEmpty() taskId!: string;
   @IsString() @IsNotEmpty() @MaxLength(20) trNumber!: string;
   @IsIn(TR_TYPES as unknown as string[]) trType!: string;
@@ -11,8 +12,13 @@ export class AddTransportDto {
 
 export class MoveTransportDto {
   @IsIn(TR_STATUSES as unknown as string[]) status!: string;
-  /** Required for QA failed and Cancelled. */
+  /** Required for Rejected (QA failed) and Cancelled. */
   @IsOptional() @IsString() @MaxLength(1000) remarks?: string;
+}
+
+/** The ticket's TR required box (Details tab). */
+export class SetTicketTrRequiredDto {
+  @IsBoolean() required!: boolean;
 }
 
 /** Hand a TR to another Basis consultant (Admin or the starred Basis lead). */

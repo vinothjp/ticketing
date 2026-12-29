@@ -1103,6 +1103,11 @@ model Ticket {
   // What SAP owes while the ticket is "Currently Not Feasible - Awaiting from
   // SAP" (client request): required on the move into it, shown on the ticket.
   awaitingSapNote       String?
+  // SAP S/4HANA only (client request): Transport Requests raised on the ticket
+  // itself, not on a task — the Details tab's TR required box. A ticket marked
+  // TR required resolves only once it has a TR and every live one is in PRD.
+  trRequired            Boolean      @default(false)
+  transports            TransportRequest[]
   // Estimated hours (client request): set once by an Admin, the ticket's agent or
   // its functional lead, never changed after — not on a reopen either. It is what
   // the client's support-hours pool is charged for the ticket (at `estimatedAt`),
@@ -2781,6 +2786,9 @@ model TransportRequest {
   ticketTask      TicketTask?        @relation(fields: [ticketTaskId], references: [id], onDelete: Cascade)
   crTaskId        String?
   crTask          ChangeRequestTask? @relation(fields: [crTaskId], references: [id], onDelete: Cascade)
+  // A TR raised on the ticket itself (client request) — then neither task is set.
+  ticketId        String?
+  ticket          Ticket?            @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   trNumber        String                                        // e.g. S4DK900123, upper-cased
   trType          String                                        // WORKBENCH | CUSTOMIZING
   description     String?
@@ -2799,6 +2807,7 @@ model TransportRequest {
   @@unique([clientId, trNumber])
   @@index([ticketTaskId])
   @@index([crTaskId])
+  @@index([ticketId])
 }
 
 // Every status move of a TR — its Status history.

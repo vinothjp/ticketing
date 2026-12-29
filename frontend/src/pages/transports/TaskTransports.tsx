@@ -14,15 +14,20 @@ import { trTypeLabel, type TrTaskKind } from './transportMeta';
  * status and row actions, and the add row for whoever may add one. Rendered in
  * the ticket task window and the CR task grid's TR dialog.
  */
-export default function TaskTransports({ kind, taskId, ticked = false }: {
+export default function TaskTransports({ kind, taskId, ticked = false, readOnly = kind !== 'CR_TASK' }: {
   kind: TrTaskKind; taskId: string;
   /** TR required is ticked in the window but not saved yet — show the add row at once (adding a TR saves the tick). */
   ticked?: boolean;
+  /**
+   * No status moves here (client request): on the ticket screen TRs are only
+   * created — their status is moved on TR Review. On by default for a ticket and its tasks.
+   */
+  readOnly?: boolean;
 }) {
   const { data } = useTaskTransports(kind, taskId);
   if (!data?.applies) return null;
   if (!data.trRequired && !ticked && !data.rows.length) {
-    return <p className="text-sm text-muted-foreground">This task is not marked TR required.</p>;
+    return <p className="text-sm text-muted-foreground">{kind === 'TICKET' ? 'This ticket is not marked TR required.' : 'This task is not marked TR required.'}</p>;
   }
   return (
     // min-w-0: a dialog body is a grid, whose items otherwise grow to the table's width.
@@ -35,8 +40,8 @@ export default function TaskTransports({ kind, taskId, ticked = false }: {
                 <TableHead className="border-r"><HeadLabel icon={Hash}>TR no</HeadLabel></TableHead>
                 <TableHead className="border-r"><HeadLabel icon={Layers}>Type</HeadLabel></TableHead>
                 <TableHead className="w-full border-r"><HeadLabel icon={AlignLeft}>Description</HeadLabel></TableHead>
-                <TableHead className="border-r"><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
-                <TableHead className="w-px" />
+                <TableHead className={readOnly ? '' : 'border-r'}><HeadLabel icon={CircleDot}>Status</HeadLabel></TableHead>
+                {!readOnly && <TableHead className="w-px" />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -45,19 +50,26 @@ export default function TaskTransports({ kind, taskId, ticked = false }: {
                   <TableCell className="border-r font-mono text-xs whitespace-nowrap">{r.trNumber}</TableCell>
                   <TableCell className="border-r whitespace-nowrap">{trTypeLabel(r.trType)}</TableCell>
                   <TableCell className="w-full border-r"><span className="block max-w-72 truncate" title={r.description ?? ''}>{r.description || '—'}</span></TableCell>
-                  <TableCell className="border-r"><TrPill status={r.status} /></TableCell>
-                  <TableCell className="w-px whitespace-nowrap"><TrRowActions row={r} /></TableCell>
+                  <TableCell className={readOnly ? '' : 'border-r'}>
+                    <TrPill status={r.status} />
+                    {/* Why a rejected TR ended — its last history entry. */}
+                    {r.status === 'REJECTED' && r.events.at(-1)?.remarks && (
+                      <span className="mt-1 block max-w-60 truncate text-xs text-red-600 dark:text-red-400" title={r.events.at(-1)!.remarks!}>{r.events.at(-1)!.remarks}</span>
+                    )}
+                  </TableCell>
+                  {!readOnly && <TableCell className="w-px whitespace-nowrap"><TrRowActions row={r} /></TableCell>}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">No TR yet — the task shows as TR pending on TR Review.</p>
+        <p className="text-sm text-muted-foreground">No TR yet — the {kind === 'TICKET' ? 'ticket' : 'task'} shows as TR pending on TR Review.</p>
       )}
       {data.canAdd && <AddTrForm kind={kind} taskId={taskId} />}
       <p className="text-xs text-muted-foreground">
-        A new TR starts as Created (DEV). <Link to="/transport-review" className="text-primary hover:underline">Open TR Review</Link>
+        A new TR starts as Created (DEV){readOnly ? ' — its status is moved on TR Review' : ''}. A rejected TR is final: add a new one for the fix.{' '}
+        <Link to="/transport-review" className="text-primary hover:underline">Open TR Review</Link>
       </p>
     </div>
   );

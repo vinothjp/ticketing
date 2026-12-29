@@ -60,7 +60,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
   const [historyOf, setHistoryOf] = useState<TrRow | null>(null);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<TrStatusOrPending | 'all'>('all');
-  const [source, setSource] = useState<'all' | 'TICKET_TASK' | 'CR_TASK'>('all');
+  const [source, setSource] = useState<'all' | 'TICKET_TASK' | 'CR_TASK' | 'TICKET'>('all');
   const [client, setClient] = useState('all');
   const [deploy, setDeploy] = useState('all');
   const [page, setPage] = useState(1);
@@ -91,7 +91,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
 
   const sourceLink = (r: TrRow) => (r.task.kind === 'CR_TASK'
     ? `/${customer ? 'my-change-requests' : 'change-requests'}/${r.source.id}`
-    : `/tickets/${r.source.id}${customer ? '' : '?tab=tasks'}`);
+    : `/tickets/${r.source.id}${customer || r.task.kind === 'TICKET' ? '' : '?tab=tasks'}`);
   // The customer's tiles: no "TR pending" — that is the provider's own to-do.
   const tileStatuses = customer ? TR_STATUS_ORDER.filter((s) => s !== 'PENDING') : TR_STATUS_ORDER;
   const decidable = paged.filter((r) => r.canDecide);
@@ -144,6 +144,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
           <SelectTrigger className="w-48"><SelectValue placeholder="All sources" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All sources</SelectItem>
+            <SelectItem value="TICKET">Tickets (raised on the ticket)</SelectItem>
             <SelectItem value="TICKET_TASK">Ticket tasks</SelectItem>
             <SelectItem value="CR_TASK">Implementation tasks</SelectItem>
           </SelectContent>
@@ -241,11 +242,13 @@ export default function TransportReviewPage({ side = 'provider' }: {
                         : <span className="text-muted-foreground">—</span>}
                     </TableCell>
                     <TableCell className="border-r whitespace-nowrap">
-                      <Link to={sourceLink(r)} className="text-primary hover:underline" title={r.source.title}>{r.source.number} / {r.task.code}</Link>
+                      <Link to={sourceLink(r)} className="text-primary hover:underline" title={r.source.title}>{r.task.kind === 'TICKET' ? r.source.number : `${r.source.number} / ${r.task.code}`}</Link>
                       <span className="ml-1.5 rounded border px-1 text-[10px] font-semibold text-muted-foreground">{r.task.kind === 'CR_TASK' ? 'CR' : 'Ticket'}</span>
                     </TableCell>
                     <TableCell className="w-full border-r">
-                      <span className="block max-w-60 truncate text-foreground" title={r.task.title}>{r.task.title}</span>
+                      {r.task.kind === 'TICKET'
+                        ? <span className="block max-w-60 truncate text-muted-foreground" title={r.task.title}>Raised on the ticket</span>
+                        : <span className="block max-w-60 truncate text-foreground" title={r.task.title}>{r.task.title}</span>}
                       {r.description && <span className="block max-w-60 truncate text-xs text-muted-foreground" title={r.description}>{r.description}</span>}
                     </TableCell>
                     {customer && <TableCell className="border-r"><span className="block max-w-40 truncate" title={r.agentName ?? ''}>{r.agentName ?? <span className="text-muted-foreground">Unassigned</span>}</span></TableCell>}
@@ -277,7 +280,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
                             <>
                               <Button size="icon" variant="ghost" className="size-8 text-emerald-700 dark:text-emerald-400" title={r.status === 'QA_APPROVAL' ? 'Approve — the Basis team can then import it to QA' : 'Approve — the Basis team can then import it to production'}
                                 onClick={() => setDeciding({ ids: [r.id], approve: true })}><Check className="size-4" /></Button>
-                              <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Reject — it goes back to the consultant"
+                              <Button size="icon" variant="ghost" className="size-8 text-destructive hover:text-destructive" title="Reject — the TR ends as Rejected; the consultant raises a new one"
                                 onClick={() => setDeciding({ ids: [r.id], approve: false })}><X className="size-4" /></Button>
                             </>
                           )}
@@ -291,7 +294,18 @@ export default function TransportReviewPage({ side = 'provider' }: {
                             <PlusCircle className="size-4" />
                           </Button>
                         </div>
-                      ) : <TrRowActions row={r} />}
+                      ) : (
+                        <div className="flex items-center justify-end">
+                          {/* Several TRs per task or ticket (client request): add another beside this one. */}
+                          {r.canAdd && (
+                            <Button size="icon" variant="ghost" className="size-8" onClick={() => setAddFor(r)}
+                              title={`Add another TR to ${r.task.kind === 'TICKET' ? r.source.number : `${r.source.number} / ${r.task.code}`}`}>
+                              <PlusCircle className="size-4" />
+                            </Button>
+                          )}
+                          <TrRowActions row={r} />
+                        </div>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -312,8 +326,8 @@ export default function TransportReviewPage({ side = 'provider' }: {
 
       <p className="mt-3 text-xs text-muted-foreground">
         {customer
-          ? 'A TR waits for your approval twice: once it is released, before it is imported to your QA system, and once it has passed testing in QA, before it is imported to your production system. Rejecting sends it back to the consultant with your reason.'
-          : 'Path: Created (DEV) → Released → (Awaiting customer approval (QA) → Customer approved (QA), where the client approves TRs) → Imported to QA → QA passed → (Awaiting customer approval (PRD) → Customer approved (PRD)) → Imported to PRD. QA failed, a rejection before QA and Customer rejected (PRD) go back to Created (DEV). The consultant releases, the Basis team imports to QA and PRD, the functional consultant records the QA result; an Admin may make any move but the customer’s approval.'}
+          ? 'A TR waits for your approval twice: once it is released, before it is imported to your QA system, and once it has passed testing in QA, before it is imported to your production system. Rejecting ends the TR as Rejected, with your reason; the consultant raises a new TR for the fix.'
+          : 'Path: Created (DEV) → Released → (Awaiting customer approval (QA) → Customer approved (QA), where the client approves TRs) → Imported to QA → QA passed → (Awaiting customer approval (PRD) → Customer approved (PRD)) → Imported to PRD. QA failed and a customer rejection (before QA or before production) end the TR as Rejected — final, like Cancelled; raise a new TR for the fix. TRs are raised on a task (several per task) or on the ticket itself, and their status is moved here only. The consultant releases, the Basis team imports to QA and PRD, the functional consultant records the QA result; an Admin may make any move but the customer’s approval.'}
       </p>
 
       {deciding && (
@@ -326,7 +340,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
       {addFor && (
         <Dialog open onOpenChange={(o) => !o && setAddFor(null)}>
           <DialogContent className="sm:max-w-2xl">
-            <DialogHeader><DialogTitle>Add TR · {addFor.source.number} / {addFor.task.code} {addFor.task.title}</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>Add TR · {addFor.task.kind === 'TICKET' ? `${addFor.source.number} (on the ticket)` : `${addFor.source.number} / ${addFor.task.code} ${addFor.task.title}`}</DialogTitle></DialogHeader>
             <AddTrForm kind={addFor.task.kind} taskId={addFor.task.id} onAdded={() => setAddFor(null)} />
             <DialogFooter><Button variant="outline" onClick={() => setAddFor(null)}>Close</Button></DialogFooter>
           </DialogContent>
@@ -359,7 +373,7 @@ function DecideDialog({ ids, approve, rows, onClose, onDone }: {
           <p className="text-sm text-muted-foreground">
             {approve
               ? `${names} will be imported to ${target} by our Basis team.`
-              : `${names} goes back to the consultant to fix.`}
+              : `${names} ends as Rejected — the consultant raises a new TR for the fix.`}
           </p>
           <div className="space-y-1.5">
             <label className="text-sm font-medium">

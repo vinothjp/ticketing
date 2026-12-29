@@ -6,15 +6,17 @@ export const TRANSPORT_HELP: HelpEntry[] = [
     path: '/transport-review',
     guide: {
       title: 'TR Review',
-      intro: 'Every SAP transport request (TR) raised on ticket tasks and change request tasks, and how far each has moved towards production.',
+      intro: 'Every SAP transport request (TR) raised on tickets, ticket tasks and change request tasks, and how far each has moved towards production. This is the only place a TR’s status is moved.',
       steps: [
         'The tiles count TRs by status along the path **Created (DEV) → Released → Imported to QA → QA passed → Imported to PRD** — click one to filter.',
-        'Filter by client, source (ticket tasks or implementation tasks) and deployment model.',
-        'Click a TR’s ticket or change request to open it — a TR is updated from its task’s **Transports** section.',
+        'Filter by client, source (tickets, ticket tasks or implementation tasks) and deployment model.',
+        'Move a TR with its **➜** button. **⊕** adds another TR to the same task or ticket — a task or ticket can have several.',
+        'TRs are created on the ticket (Details tab → **TR required**) or in a task window; their status is moved only here.',
       ],
       notes: [
         'Where the client’s product needs it, the customer admin approves a TR before it goes to QA and again before PRD.',
-        'A ticket task marked TR required completes only once its TRs are in PRD.',
+        'A ticket task marked TR required completes only once its TRs are in PRD; a ticket marked TR required resolves only once its own TRs are in PRD.',
+        '**QA failed** and a customer rejection end the TR as **Rejected** — final, like Cancelled. Raise a new TR for the fix; a rejected TR no longer counts.',
       ],
     },
   },
@@ -30,7 +32,7 @@ export const TRANSPORT_HELP: HelpEntry[] = [
       ],
       notes: [
         'You approve twice: before a TR is imported to QA, and before it goes to production (PRD).',
-        'A rejected TR goes back to the provider’s development system.',
+        'A TR you reject is final — the provider raises a new TR for the fix.',
       ],
     },
   },

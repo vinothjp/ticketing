@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTrInvalidate } from './trQueries';
-import { TR_REMARKS_REQUIRED, TR_TYPES, trLabel, trPill, type TrStatus, type TrTaskKind } from './transportMeta';
+import { TR_FINAL, TR_REMARKS_REQUIRED, TR_TYPES, trLabel, trPill, type TrStatus, type TrTaskKind } from './transportMeta';
 
 /** One row as `GET api/transports` and `GET api/transports/task` return it. */
 export interface TrRow {
@@ -33,7 +33,7 @@ export interface TrRow {
   agentName?: string | null;
   /** The status moves this viewer may make (the server's answer). */
   moves: TrStatus[];
-  /** A "TR pending" row the viewer may add a TR to. */
+  /** The viewer may add a TR to this row's task or ticket (a "TR pending" row, or another TR beside this one). */
   canAdd: boolean;
   /** The client product needs the customer's approval before QA and before PRD. */
   approvalRequired: boolean;
@@ -56,8 +56,9 @@ export function TrRowActions({ row }: { row: TrRow }) {
   const [moving, setMoving] = useState(false);
   const [history, setHistory] = useState(false);
   if (row.pending) return null;
-  const title = row.moves.length ? 'Move status' : row.status === 'PRD' || row.status === 'CANCELLED'
-    ? 'Nothing further — this TR is settled' : 'The next step is someone else’s';
+  const title = row.moves.length ? 'Move status' : row.status === 'REJECTED'
+    ? 'Rejected — final. Raise a new TR for the fix' : TR_FINAL.includes(row.status)
+      ? 'Nothing further — this TR is settled' : 'The next step is someone else’s';
   return (
     <div className="flex items-center justify-end">
       <Button size="icon" variant="ghost" className="size-8 disabled:opacity-40" title={title} disabled={!row.moves.length} onClick={() => setMoving(true)}>
@@ -95,14 +96,17 @@ export function MoveTrDialog({ row, onClose }: { row: TrRow; onClose: () => void
             <label className="text-sm font-medium">New status</label>
             <Select value={to} onValueChange={(v) => { if (v) setTo(v as TrStatus); }}>
               <SelectTrigger className="w-full"><SelectValue placeholder="Pick a status" /></SelectTrigger>
-              <SelectContent>{row.moves.map((s) => <SelectItem key={s} value={s}>{trLabel(s)}</SelectItem>)}</SelectContent>
+              <SelectContent>{row.moves.map((s) => <SelectItem key={s} value={s}>{s === 'REJECTED' ? 'Rejected (QA failed)' : trLabel(s)}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">
             <label className="text-sm font-medium">Remarks {needsRemarks ? <span className="text-destructive">*</span> : <span className="font-normal text-muted-foreground">(optional)</span>}</label>
             <Textarea rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)}
-              placeholder={to === 'QA_FAILED' ? 'What failed in testing' : to === 'CANCELLED' ? 'Why the TR is dropped' : ''} />
+              placeholder={to === 'REJECTED' ? 'What failed in testing' : to === 'CANCELLED' ? 'Why the TR is dropped' : ''} />
           </div>
+          {to === 'REJECTED' && (
+            <p className="text-xs text-muted-foreground">Rejected is final — it does not go back to DEV. The consultant raises a new TR for the fix.</p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>

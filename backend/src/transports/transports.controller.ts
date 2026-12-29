@@ -3,7 +3,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { StaffGuard } from '../auth/staff.guard';
 import { TransportsService } from './transports.service';
-import { AddTransportDto, MoveTransportDto, SetTransportBasisDto } from './dto/transport.dto';
+import { AddTransportDto, MoveTransportDto, SetTicketTrRequiredDto, SetTransportBasisDto } from './dto/transport.dto';
 
 type AuthedRequest = { user: { id: string; clientId: string; roles: string[] } };
 
@@ -21,8 +21,14 @@ export class TransportsController {
   /** One task's TRs. Declared before the `:id` routes. */
   @Get('task')
   forTask(@Query('kind') kind: string, @Query('taskId') taskId: string, @Request() req: AuthedRequest) {
-    if ((kind !== 'TICKET_TASK' && kind !== 'CR_TASK') || !taskId) throw new BadRequestException('kind and taskId are required');
+    if ((kind !== 'TICKET_TASK' && kind !== 'CR_TASK' && kind !== 'TICKET') || !taskId) throw new BadRequestException('kind and taskId are required');
     return this.transports.forTask(kind, taskId, req.user);
+  }
+
+  /** The ticket's TR required box (client request — TRs raised on the ticket itself). */
+  @Post('ticket/:ticketId/required')
+  setTicketRequired(@Param('ticketId') ticketId: string, @Body() dto: SetTicketTrRequiredDto, @Request() req: AuthedRequest) {
+    return this.transports.setTicketRequired(ticketId, dto.required, req.user);
   }
 
   @Post()

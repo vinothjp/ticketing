@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isS4Hana } from '../customer-companies/deployment-model';
-import { TR_RELEASED_OR_LATER, trLabel } from './transport-status';
+import { TR_DEAD, TR_RELEASED_OR_LATER, trLabel } from './transport-status';
 
 /**
  * The TR rules the task services enforce (client request — the TR Review
@@ -14,10 +14,10 @@ export type TrTaskKind = 'TICKET_TASK' | 'CR_TASK';
 const taskKey = (kind: TrTaskKind, taskId: string) =>
   kind === 'TICKET_TASK' ? { ticketTaskId: taskId } : { crTaskId: taskId };
 
-/** A task's TRs that still count — every one not Cancelled. */
+/** A task's TRs that still count — every one not Cancelled or Rejected (a rejected TR is replaced by a new one). */
 export function liveTransports(prisma: PrismaService, kind: TrTaskKind, taskId: string) {
   return prisma.transportRequest.findMany({
-    where: { ...taskKey(kind, taskId), status: { not: 'CANCELLED' } },
+    where: { ...taskKey(kind, taskId), status: { notIn: TR_DEAD } },
     select: { trNumber: true, status: true },
     orderBy: { createdAt: 'asc' },
   });
@@ -102,10 +102,29 @@ export async function assertCrTaskTransportsReleased(prisma: PrismaService, task
   }
 }
 
+/**
+ * A ticket marked TR required (client request — TRs raised on the ticket itself)
+ * resolves only once it has a TR and every live one is Imported to PRD.
+ */
+export async function assertTicketTransportsDone(prisma: PrismaService, ticketId: string) {
+  const t = await prisma.ticket.findUnique({ where: { id: ticketId }, select: { trRequired: true } });
+  if (!t?.trRequired) return;
+  const live = await prisma.transportRequest.findMany({
+    where: { ticketId, status: { notIn: TR_DEAD } }, select: { trNumber: true, status: true }, orderBy: { createdAt: 'asc' },
+  });
+  if (!live.length) throw new BadRequestException('This ticket is marked TR required — add its Transport Request first (Details tab)');
+  const waiting = live.filter((x) => x.status !== 'PRD');
+  if (waiting.length) {
+    throw new BadRequestException(
+      `The ticket can be resolved once its TRs are Imported to PRD — ${waiting.map((x) => `${x.trNumber} is ${trLabel(x.status)}`).join(', ')}`,
+    );
+  }
+}
+
 /** Leaving Release needs every live TR on the CR's tasks Imported to PRD. */
 export async function assertCrTransportsInPrd(prisma: PrismaService, changeRequestId: string) {
   const waiting = await prisma.transportRequest.findMany({
-    where: { crTask: { changeRequestId }, status: { notIn: ['CANCELLED', 'PRD'] } },
+    where: { crTask: { changeRequestId }, status: { notIn: [...TR_DEAD, 'PRD'] } },
     select: { trNumber: true, status: true },
   });
   if (waiting.length) {

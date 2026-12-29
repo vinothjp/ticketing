@@ -8,7 +8,7 @@ import { categoryLabels, categoryTeam, isFunctionalOwner } from '../tickets/tech
 import { isS4Hana } from '../customer-companies/deployment-model';
 import { TrTaskKind } from './transport-rules';
 import {
-  TR_AWAITING_CUSTOMER, TR_CUSTOMER_DECISION, TR_MOVER, TR_REMARKS_REQUIRED, TR_STATUS_LABELS, TrApproval, TrStatus, trLabel, trNext,
+  TR_AWAITING_CUSTOMER, TR_CUSTOMER_DECISION, TR_DEAD, TR_FINAL, TR_MOVER, TR_REMARKS_REQUIRED, TR_STATUS_LABELS, TrApproval, TrStatus, trLabel, trNext,
 } from './transport-status';
 import { AddTransportDto, DecideTransportsDto, MoveTransportDto } from './dto/transport.dto';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -22,9 +22,12 @@ type Viewer = { id: string; clientId: string; roles: string[] };
 /** A customer contact — the TR approvals are their Customer admin's. */
 type CustomerViewer = Viewer & { customerCompanyId?: string | null };
 
-/** One ticket task or CR task, with what the TR rules need to know about it. */
+/** What a TR hangs on: a ticket task, a CR task, or the ticket itself (client request). */
+export type TrOwnerKind = TrTaskKind | 'TICKET';
+
+/** One ticket task, CR task or ticket, with what the TR rules need to know about it. */
 interface TaskCtx {
-  kind: TrTaskKind;
+  kind: TrOwnerKind;
   id: string;
   code: string;
   title: string;
@@ -52,6 +55,14 @@ const TICKET_TASK_SELECT = {
       customerCompany: { select: { name: true } },
     },
   },
+} as const;
+
+/** A ticket as the owner of TRs raised on it (client request). */
+const TICKET_SELECT = {
+  id: true, ticketNumber: true, subject: true, customerCompanyId: true, productId: true, moduleId: true, ticketStatus: true,
+  trRequired: true, createdBy: true, resolvedAt: true, closedDate: true,
+  customerCompany: { select: { name: true } },
+  technicians: { select: { userId: true }, take: 1 },
 } as const;
 
 const CR_TASK_SELECT = {
@@ -150,6 +161,33 @@ export class TransportsService {
       // A ticket holds a plain productId — the name is filled in by `withProductNames`.
       productId: t.ticket.productId, productName: null,
     };
+  }
+
+  /**
+   * The ticket itself as a TR owner (client request). Its "consultant" is the
+   * ticket's agent; it is open until resolved or closed.
+   */
+  private ticketLevelCtx(t: {
+    id: string; ticketNumber: string | null; subject: string | null; customerCompanyId: string | null; productId: string | null;
+    moduleId: string | null; ticketStatus: string; trRequired: boolean; createdBy: string | null; resolvedAt: Date | null;
+    closedDate: Date | null; customerCompany: { name: string } | null; technicians: { userId: string }[];
+  }): TaskCtx {
+    return {
+      kind: 'TICKET', id: t.id, code: 'Ticket', title: t.subject ?? '', status: t.resolvedAt || t.closedDate ? 'DONE' : 'OPEN',
+      trRequired: t.trRequired, assigneeUserId: t.technicians[0]?.userId ?? null, createdBy: t.createdBy,
+      source: { id: t.id, number: t.ticketNumber ?? '', title: t.subject ?? '' },
+      ticket: { id: t.id, customerCompanyId: t.customerCompanyId, productId: t.productId, moduleId: t.moduleId, ticketStatus: t.ticketStatus },
+      customerCompanyId: t.customerCompanyId, clientName: t.customerCompany?.name ?? null,
+      productId: t.productId, productName: null,
+    };
+  }
+
+  /** A TR's owner as a context: its ticket task, CR task or ticket. */
+  private ctxOf(
+    tr: { ticketTask?: Parameters<TransportsService['ticketCtx']>[0] | null; crTask?: Parameters<TransportsService['crCtx']>[0] | null; ticket?: Parameters<TransportsService['ticketLevelCtx']>[0] | null },
+    wbs: Map<string, string>,
+  ): TaskCtx | null {
+    return tr.ticketTask ? this.ticketCtx(tr.ticketTask) : tr.crTask ? this.crCtx(tr.crTask, wbs) : tr.ticket ? this.ticketLevelCtx(tr.ticket) : null;
   }
 
   /** Fill in ticket tasks' product names (a ticket has no product relation). */
@@ -280,7 +318,7 @@ export class TransportsService {
     // A TR arrives with the starred Basis consultant (client request) — a
     // "TR pending" row shows who its TR will go to.
     const basisId = await h.assignedBasis(c, tr?.basisUserId ?? null);
-    const settled = !tr || tr.status === 'PRD' || tr.status === 'CANCELLED';
+    const settled = !tr || TR_FINAL.includes(tr.status as TrStatus);
     return {
       id: tr?.id ?? `pending:${c.id}`,
       pending: !tr,
@@ -308,7 +346,8 @@ export class TransportsService {
       moves: tr ? this.movesFor(tr.status, r, approval) : [],
       /** The customer's Approve / Reject — set on the customer's own list only. */
       canDecide: false,
-      canAdd: !tr && this.taskOpenForTrs(c) && (r.consultant || r.functional),
+      // Several TRs per task or ticket (client request): every open owner can take another.
+      canAdd: (tr ? this.taskStillOpen(c) : this.taskOpenForTrs(c)) && (r.consultant || r.functional),
       visible: r.consultant || r.functional || r.basis,
     };
   }
@@ -332,8 +371,10 @@ export class TransportsService {
     const basis = await this.basisCategories(clientId);
     const seesAll = this.isAdmin(viewer) || (await this.onAnyBasisTeam(clientId, viewer.id, basis));
     // A finished task takes no TRs, so it is never "TR pending".
-    const pendingWhere = { trRequired: true, status: { notIn: ['DONE', 'CANCELLED', 'NOT_COMPLETED'] }, transports: { none: {} } };
-    const [trs, ticketPending, crPending] = await Promise.all([
+    // No live TR = TR pending again (a rejected or cancelled one is replaced by a new TR).
+    const noLive = { transports: { none: { status: { notIn: TR_DEAD } } } };
+    const pendingWhere = { trRequired: true, status: { notIn: ['DONE', 'CANCELLED', 'NOT_COMPLETED'] }, ...noLive };
+    const [trs, ticketPending, crPending, ticketLevelPending] = await Promise.all([
       this.prisma.transportRequest.findMany({
         where: { clientId },
         orderBy: { statusChangedAt: 'desc' },
@@ -341,19 +382,23 @@ export class TransportsService {
           events: { orderBy: { at: 'asc' } },
           ticketTask: { select: TICKET_TASK_SELECT },
           crTask: { select: CR_TASK_SELECT },
+          ticket: { select: TICKET_SELECT },
         },
       }),
       this.prisma.ticketTask.findMany({ where: { ...pendingWhere, ticket: { clientId } }, select: TICKET_TASK_SELECT }),
       this.prisma.changeRequestTask.findMany({ where: { ...pendingWhere, clientId }, select: CR_TASK_SELECT }),
+      // A ticket marked TR required with no live TR of its own, still being worked.
+      this.prisma.ticket.findMany({ where: { clientId, trRequired: true, resolvedAt: null, closedDate: null, ...noLive }, select: TICKET_SELECT }),
     ]);
     const crIds = [...new Set([...trs.map((t) => t.crTask?.changeRequest.id), ...crPending.map((t) => t.changeRequest.id)].filter((x): x is string => !!x))];
     const wbs = await this.crWbs(crIds);
     const h = this.helpers(viewer, basis);
     const withTrs = trs.flatMap((tr) => {
-      const c = tr.ticketTask ? this.ticketCtx(tr.ticketTask) : tr.crTask ? this.crCtx(tr.crTask, wbs) : null;
+      const c = this.ctxOf(tr, wbs);
       return c ? [{ c, tr }] : [];
     });
     const pending = [
+      ...ticketLevelPending.map((t) => ({ c: this.ticketLevelCtx(t), tr: null })),
       ...ticketPending.map((t) => ({ c: this.ticketCtx(t), tr: null })),
       ...crPending.map((t) => ({ c: this.crCtx(t, wbs), tr: null })),
     ];
@@ -373,7 +418,15 @@ export class TransportsService {
   }
 
   /** Load one task as a TR context, checking the viewer may open its ticket / CR. */
-  private async loadTask(kind: TrTaskKind, taskId: string, viewer: Viewer): Promise<TaskCtx> {
+  private async loadTask(kind: TrOwnerKind, taskId: string, viewer: Viewer): Promise<TaskCtx> {
+    if (kind === 'TICKET') {
+      const t = await this.prisma.ticket.findFirst({ where: { id: taskId, clientId: viewer.clientId }, select: TICKET_SELECT });
+      if (!t) throw new NotFoundException('Ticket not found');
+      await this.tickets.findOne(t.id, viewer.clientId, viewer);
+      const c = this.ticketLevelCtx(t);
+      await this.withProductNames([c]);
+      return c;
+    }
     if (kind === 'TICKET_TASK') {
       const t = await this.prisma.ticketTask.findFirst({ where: { id: taskId, ticket: { clientId: viewer.clientId } }, select: TICKET_TASK_SELECT });
       if (!t) throw new NotFoundException('Task not found');
@@ -389,11 +442,11 @@ export class TransportsService {
   }
 
   /** One task's TRs — the task window's Transport Requests section. */
-  async forTask(kind: TrTaskKind, taskId: string, viewer: Viewer) {
+  async forTask(kind: TrOwnerKind, taskId: string, viewer: Viewer) {
     const c = await this.loadTask(kind, taskId, viewer);
     const applies = isS4Hana(c.productName);
     const trs = await this.prisma.transportRequest.findMany({
-      where: kind === 'TICKET_TASK' ? { ticketTaskId: taskId } : { crTaskId: taskId },
+      where: kind === 'TICKET' ? { ticketId: taskId } : kind === 'TICKET_TASK' ? { ticketTaskId: taskId } : { crTaskId: taskId },
       orderBy: { createdAt: 'asc' },
       include: { events: { orderBy: { at: 'asc' } } },
     });
@@ -421,13 +474,19 @@ export class TransportsService {
   async add(dto: AddTransportDto, viewer: Viewer) {
     const c = await this.loadTask(dto.taskKind, dto.taskId, viewer);
     if (!isS4Hana(c.productName)) throw new BadRequestException('Transport Requests apply only to SAP S/4HANA products');
-    if (!this.taskStillOpen(c)) throw new BadRequestException('This task is finished — reopen it to add a Transport Request');
+    if (!this.taskStillOpen(c)) {
+      throw new BadRequestException(c.kind === 'TICKET'
+        ? 'This ticket is resolved — reopen it to add a Transport Request'
+        : 'This task is finished — reopen it to add a Transport Request');
+    }
     if (c.ticket) await this.tickets.assertTicketOpen(c.ticket, viewer.clientId, 'adding Transport Requests');
     if (c.cr) this.crs.assertNotClosed(c.cr);
     const h = this.helpers(viewer, await this.basisCategories(viewer.clientId));
     const r = await this.rights(c, viewer, h, null);
     if (!r.consultant && !r.functional) {
-      throw new ForbiddenException("Only the task's assignee, its functional side or an Admin can add a Transport Request");
+      throw new ForbiddenException(c.kind === 'TICKET'
+        ? "Only the ticket's agent, its functional side or an Admin can add a Transport Request"
+        : "Only the task's assignee, its functional side or an Admin can add a Transport Request");
     }
     const trNumber = dto.trNumber.trim().toUpperCase();
     if (!/^[A-Z0-9]{4,20}$/.test(trNumber)) {
@@ -435,18 +494,23 @@ export class TransportsService {
     }
     const clash = await this.prisma.transportRequest.findFirst({
       where: { clientId: viewer.clientId, trNumber },
-      select: { ticketTask: { select: { taskNumber: true, ticket: { select: { ticketNumber: true } } } }, crTask: { select: { changeRequest: { select: { crNumber: true } } } } },
+      select: {
+        ticketTask: { select: { taskNumber: true, ticket: { select: { ticketNumber: true } } } },
+        crTask: { select: { changeRequest: { select: { crNumber: true } } } },
+        ticket: { select: { ticketNumber: true } },
+      },
     });
     if (clash) {
       const where = clash.ticketTask
         ? `${clash.ticketTask.ticket.ticketNumber} / ${ticketTaskCode(clash.ticketTask.taskNumber)}`
-        : clash.crTask?.changeRequest.crNumber ?? 'another task';
+        : clash.ticket ? clash.ticket.ticketNumber : clash.crTask?.changeRequest.crNumber ?? 'another task';
       throw new ConflictException(`${trNumber} is already recorded on ${where}`);
     }
     // A TR on a task means the task needs TRs: ticked in the task window and the
     // TR added straight away, before the window's own Save (client request).
     if (!c.trRequired) {
-      if (c.kind === 'TICKET_TASK') await this.prisma.ticketTask.update({ where: { id: c.id }, data: { trRequired: true } });
+      if (c.kind === 'TICKET') await this.prisma.ticket.update({ where: { id: c.id }, data: { trRequired: true } });
+      else if (c.kind === 'TICKET_TASK') await this.prisma.ticketTask.update({ where: { id: c.id }, data: { trRequired: true } });
       else {
         if (await this.prisma.changeRequestTask.count({ where: { parentTaskId: c.id } })) {
           throw new BadRequestException('A task with sub-tasks carries no TRs — add them to its sub-tasks');
@@ -458,7 +522,7 @@ export class TransportsService {
     return this.prisma.transportRequest.create({
       data: {
         clientId: viewer.clientId,
-        ...(dto.taskKind === 'TICKET_TASK' ? { ticketTaskId: c.id } : { crTaskId: c.id }),
+        ...(dto.taskKind === 'TICKET' ? { ticketId: c.id } : dto.taskKind === 'TICKET_TASK' ? { ticketTaskId: c.id } : { crTaskId: c.id }),
         trNumber, trType: dto.trType, description: dto.description?.trim() || null,
         status: 'DEV', createdById: viewer.id, createdByName: name,
         // Goes to the client product's starred Basis lead (client request).
@@ -468,21 +532,42 @@ export class TransportsService {
     });
   }
 
+  /**
+   * The ticket's TR required box (client request — the Details tab). Ticking it
+   * lists the ticket as TR pending until a TR is added; it can be unticked only
+   * while the ticket has no live TR.
+   */
+  async setTicketRequired(ticketId: string, required: boolean, viewer: Viewer) {
+    const c = await this.loadTask('TICKET', ticketId, viewer);
+    if (c.trRequired === required) return { trRequired: required };
+    if (!isS4Hana(c.productName)) throw new BadRequestException('Transport Requests apply only to SAP S/4HANA products');
+    if (!this.taskStillOpen(c)) throw new BadRequestException('This ticket is resolved — reopen it to change TR required');
+    await this.tickets.assertTicketOpen(c.ticket!, viewer.clientId, 'changing TR required');
+    const r = await this.rights(c, viewer, this.helpers(viewer, await this.basisCategories(viewer.clientId)), null);
+    if (!r.consultant && !r.functional) throw new ForbiddenException("Only the ticket's agent, its functional side or an Admin can change TR required");
+    if (!required) {
+      const live = await this.prisma.transportRequest.count({ where: { ticketId, status: { notIn: TR_DEAD } } });
+      if (live) throw new BadRequestException('This ticket has Transport Requests — cancel them on TR Review before marking it TR not required');
+    }
+    await this.prisma.ticket.update({ where: { id: ticketId }, data: { trRequired: required } });
+    return { trRequired: required };
+  }
+
   /** Move a TR one step on its path, by whoever that step belongs to. */
   async move(id: string, dto: MoveTransportDto, viewer: Viewer) {
     const tr = await this.prisma.transportRequest.findFirst({
       where: { id, clientId: viewer.clientId },
-      include: { ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT } },
+      include: { ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT }, ticket: { select: TICKET_SELECT } },
     });
     if (!tr) throw new NotFoundException('Transport Request not found');
-    const c = tr.ticketTask ? this.ticketCtx(tr.ticketTask) : tr.crTask ? this.crCtx(tr.crTask, new Map()) : null;
+    const c = this.ctxOf(tr, new Map());
     if (!c) throw new NotFoundException('Transport Request not found');
     const to = dto.status as TrStatus;
     if (to === tr.status) return tr;
     const basis = await this.basisCategories(viewer.clientId);
     const h = this.helpers(viewer, basis);
     const approval = await h.approval(c);
-    if (to === 'CUSTOMER_APPROVED' || to === 'CUSTOMER_REJECTED' || to === 'QA_APPROVED') {
+    if (to === 'CUSTOMER_APPROVED' || to === 'CUSTOMER_REJECTED' || to === 'QA_APPROVED' || (to === 'REJECTED' && tr.status !== 'QA')) {
       throw new ForbiddenException("Only the client's Customer admin approves or rejects a TR");
     }
     if (!trNext(tr.status, approval).includes(to)) {
@@ -498,13 +583,15 @@ export class TransportsService {
         ? "this TR's Basis consultant or an Admin"
         : TR_MOVER[to] === 'FUNCTIONAL'
           ? (c.cr ? "the CR's functional agent or an Admin" : "the ticket's functional consultant or an Admin")
-          : "the task's consultant or an Admin";
+          : c.kind === 'TICKET' ? "the ticket's agent, whoever recorded the TR, or an Admin" : "the task's consultant or an Admin";
       throw new ForbiddenException(`${trLabel(to)} is set by ${who}`);
     }
-    const remarks = dto.remarks?.trim() || null;
-    if (TR_REMARKS_REQUIRED.includes(to) && !remarks) {
-      throw new BadRequestException(`Give the reason for ${trLabel(to)}`);
+    const typed = dto.remarks?.trim() || null;
+    if (TR_REMARKS_REQUIRED.includes(to) && !typed) {
+      throw new BadRequestException(to === 'REJECTED' ? 'Say what failed in QA' : `Give the reason for ${trLabel(to)}`);
     }
+    // QA failed ends the TR as Rejected (client request) — the history says why.
+    const remarks = to === 'REJECTED' ? `QA failed: ${typed}` : typed;
     const name = await this.actorName(viewer.id);
     // Where the client approves TRs, Released and QA passed go straight on to them
     // (client request) — before QA and before PRD: both steps are kept in the Status history.
@@ -550,11 +637,11 @@ export class TransportsService {
   async setBasis(id: string, userId: string, viewer: Viewer) {
     const tr = await this.prisma.transportRequest.findFirst({
       where: { id, clientId: viewer.clientId },
-      include: { ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT } },
+      include: { ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT }, ticket: { select: TICKET_SELECT } },
     });
-    const c = tr?.ticketTask ? this.ticketCtx(tr.ticketTask) : tr?.crTask ? this.crCtx(tr.crTask, new Map()) : null;
+    const c = tr ? this.ctxOf(tr, new Map()) : null;
     if (!tr || !c) throw new NotFoundException('Transport Request not found');
-    if (tr.status === 'PRD' || tr.status === 'CANCELLED') throw new BadRequestException(`${tr.trNumber} is ${trLabel(tr.status)} — nothing left to import`);
+    if (TR_FINAL.includes(tr.status as TrStatus)) throw new BadRequestException(`${tr.trNumber} is ${trLabel(tr.status)} — nothing left to import`);
     const h = this.helpers(viewer, await this.basisCategories(viewer.clientId));
     if (!(await this.mayReassignBasis(c, viewer, h))) {
       throw new ForbiddenException('Only an Admin or the starred Basis lead can reassign a TR');
@@ -626,14 +713,19 @@ export class TransportsService {
     const trs = await this.prisma.transportRequest.findMany({
       where: {
         clientId: viewer.clientId,
-        OR: [{ ticketTask: { ticket: { customerCompanyId: company } } }, { crTask: { changeRequest: { customerCompanyId: company } } }],
+        OR: [
+          { ticketTask: { ticket: { customerCompanyId: company } } }, { crTask: { changeRequest: { customerCompanyId: company } } },
+          { ticket: { customerCompanyId: company } },
+        ],
       },
       orderBy: { statusChangedAt: 'desc' },
-      include: { events: { orderBy: { at: 'asc' } }, ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT } },
+      include: {
+        events: { orderBy: { at: 'asc' } }, ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT }, ticket: { select: TICKET_SELECT },
+      },
     });
     const wbs = await this.crWbs([...new Set(trs.map((t) => t.crTask?.changeRequest.id).filter((x): x is string => !!x))]);
     const items = trs.flatMap((tr) => {
-      const c = tr.ticketTask ? this.ticketCtx(tr.ticketTask) : tr.crTask ? this.crCtx(tr.crTask, wbs) : null;
+      const c = this.ctxOf(tr, wbs);
       return c ? [{ c, tr }] : [];
     });
     await this.withProductNames(items.map((x) => x.c));
@@ -687,24 +779,25 @@ export class TransportsService {
     for (const id of [...new Set(dto.ids)]) {
       const tr = await this.prisma.transportRequest.findFirst({
         where: { id, clientId: viewer.clientId },
-        include: { ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT } },
+        include: { ticketTask: { select: TICKET_TASK_SELECT }, crTask: { select: CR_TASK_SELECT }, ticket: { select: TICKET_SELECT } },
       });
-      const c = tr?.ticketTask ? this.ticketCtx(tr.ticketTask) : tr?.crTask ? this.crCtx(tr.crTask, new Map()) : null;
+      const c = tr ? this.ctxOf(tr, new Map()) : null;
       if (!tr || !c || c.customerCompanyId !== company) throw new NotFoundException('Transport Request not found');
       const gate = TR_CUSTOMER_DECISION[tr.status];
       if (!gate) {
         throw new BadRequestException(`${tr.trNumber} is ${trLabel(tr.status)} — only a TR awaiting your approval can be decided`);
       }
-      // Before QA a rejection goes straight back to DEV; before PRD it is Customer rejected.
+      // A rejection, before QA or before PRD, ends the TR as Rejected (client request) — the fix is a new TR.
       const to: TrStatus = approve ? gate.approved : gate.rejected;
+      const remarks = approve ? reason : `Customer rejected (${gate.stage}): ${reason}`;
       await this.prisma.transportRequest.update({
         where: { id },
         data: {
           status: to, statusChangedAt: new Date(),
-          events: { create: { fromStatus: tr.status, toStatus: to, remarks: reason, actorUserId: viewer.id, actorName: name } },
+          events: { create: { fromStatus: tr.status, toStatus: to, remarks, actorUserId: viewer.id, actorName: name } },
         },
       });
-      // Approved: the Basis team imports it next. Rejected: the consultant fixes it.
+      // Approved: the Basis team imports it next. Rejected: the consultant raises a new TR.
       // The TR's own Basis consultant imports it next (client request).
       const assigned = approve ? await this.helpers(viewer, await this.basisCategories(viewer.clientId)).assignedBasis(c, tr.basisUserId) : null;
       const basis = assigned ? [assigned] : [];
@@ -715,7 +808,7 @@ export class TransportsService {
           type: approve ? 'TR_CUSTOMER_APPROVED' : 'TR_CUSTOMER_REJECTED',
           title: approve
             ? `TR ${tr.trNumber} approved by the customer — import to ${gate.stage}`
-            : `TR ${tr.trNumber} rejected by the customer${gate.stage === 'QA' ? ' — back to DEV' : ''}`,
+            : `TR ${tr.trNumber} rejected by the customer — raise a new TR for the fix`,
           body: `${c.source.number} · ${c.title}${reason ? ` — ${reason}` : ''}`,
           link: '/transport-review',
         },

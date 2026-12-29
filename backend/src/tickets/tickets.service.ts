@@ -32,6 +32,7 @@ import { formatTenantStamp, renderTicketTemplate, type TicketEmailFacts } from '
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { TICKET_LINK_QUERY } from '../email-templates/ticket-email-defaults';
 import { ONE_EMAIL_RECIPIENT } from '../email-templates/one-email-defaults';
+import { assertTicketTransportsDone } from '../transports/transport-rules';
 import type { EmailTemplateContent } from '../email-templates/email-template-types';
 import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
@@ -2390,6 +2391,8 @@ export class TicketsService {
       }
       if (label === 'resolved' || label === 'closed') {
         await this.assertTasksComplete(id, label);
+        // TRs raised on the ticket itself (client request): all in PRD first — on the way in only.
+        if (!ticket.resolvedAt) await assertTicketTransportsDone(this.prisma, id);
         await this.assertTimeLogged(ticket, label, estimateNow);
         // Only on the way in: a ticket resolved before this rule existed must
         // still be closable, and re-closing a resolved one is not a new sign-off.
@@ -3295,6 +3298,7 @@ export class TicketsService {
     // rule existed must not be blocked by it.
     if (!wasResolved) {
       await this.assertTasksComplete(id, 'resolved');
+      await assertTicketTransportsDone(this.prisma, id);
       await this.assertTimeLogged(ticket, 'resolved');
       this.assertResolutionNotes(dto.resolution, 'resolved');
     }

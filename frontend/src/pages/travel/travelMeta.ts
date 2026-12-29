@@ -21,6 +21,9 @@ export interface TravelTrip {
   toll: boolean;
   tollAmount?: number | null;
   tollReceipt?: string | null;
+  /** A Marketing employee's first trip of the day: the face check (client request). */
+  facePhoto?: string | null;
+  faceStatus?: 'PASSED' | 'PENDING' | 'APPROVED' | 'REJECTED' | null;
   employeeName?: string | null;
   employeeId?: string | null;
 }
@@ -31,6 +34,8 @@ export interface MyTravel {
   open: TravelTrip | null;
   trips: TravelTrip[];
   vehicles: string[];
+  /** A Marketing employee's first trip of the day needs their face photo (the face check). */
+  faceRequired?: boolean;
 }
 
 export type DestinationType = 'CLIENT' | 'OFFICE' | 'HOME';

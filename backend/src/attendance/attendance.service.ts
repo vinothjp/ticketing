@@ -6,10 +6,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { exportSheet } from '../lib/spreadsheet';
 import { ATTENDANCE_COLUMNS, type AttendanceSheetRow } from './attendance-sheet';
-import type { CheckInDto, CheckOutDto, ExceptionDecisionDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
+import type { CheckInDto, CheckOutDto, ExceptionDecisionDto, FaceDecisionDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
 import { LOCATION_TYPES } from './dto/attendance.dto';
 import { distanceMeters, distanceText, nearest } from '../lib/geo';
-import { isMarketingDepartment, TRIP_SOURCE } from './marketing';
+import { isMarketingDepartment, syncMarketingDay, TRIP_SOURCE } from './marketing';
+import { FACE_KIND_LABEL, FaceCheckService, type FaceKind } from './face-check.service';
 import { DAY_STATUSES, dayStatus, type LeaveOnDay } from './attendance-rules';
 
 export type AttendanceActor = { id: string; clientId: string; roles: string[] };
@@ -63,7 +64,7 @@ export const photoPath = (filename: string) => `/uploads/attendance/${filename}`
 export class AttendanceService {
   private readonly logger = new Logger(AttendanceService.name);
 
-  constructor(private prisma: PrismaService, private notifications: NotificationsService) {}
+  constructor(private prisma: PrismaService, private notifications: NotificationsService, private faceCheck: FaceCheckService) {}
 
   // ---- helpers --------------------------------------------------------------------
 
@@ -216,12 +217,61 @@ export class AttendanceService {
       today,
       record: record ? await this.viewOne(record, actor, today) : null,
       missed: await this.views(missed, actor, today),
+      // A check-in / check-out sent for Admin approval after the face check failed (client request).
+      faceRequests: await this.faceCheck.pendingFor(actor.id, today),
     };
+  }
+
+  /**
+   * The face check ahead of a punch (client request): the photo is checked the
+   * moment it is taken, and the screen opens Check in / Check out / Start trip
+   * only once it matched. A pass is kept (with its photo) for the punch to use;
+   * a fail is refused with the hint, as before. Told first when there is nothing
+   * to verify for (already checked in, not checked in, not the first trip…).
+   */
+  async faceVerify(actor: AttendanceActor, kind: FaceKind, file?: Express.Multer.File) {
+    try {
+      if (!file) throw new BadRequestException('Take your photo');
+      const user = await this.staffMember(actor);
+      const today = this.dayIn(await this.timeZone(actor.clientId));
+      const record = await this.prisma.attendance.findUnique({ where: { userId_attendanceDate: { userId: actor.id, attendanceDate: today } } });
+      if (kind === 'CHECK_IN') {
+        if (isMarketingDepartment(user.department)) throw new BadRequestException('Your attendance comes from your trips — start a trip on Travel & Client Visits.');
+        if (record && record.exceptionStatus !== 'REJECTED') throw new BadRequestException('You have already checked in today');
+      } else if (kind === 'CHECK_OUT') {
+        if (!record || record.exceptionStatus === 'REJECTED') throw new BadRequestException('You have not checked in today');
+        if (record.checkOutAt) throw new BadRequestException('You have already checked out today');
+        if (record.source === TRIP_SOURCE) throw new BadRequestException('Your check-out comes from your trips — end your trip on Travel & Client Visits.');
+      } else {
+        if (!isMarketingDepartment(user.department)) throw new BadRequestException('Only Marketing staff verify their face on a trip');
+        const trips = await this.prisma.travelTrip.count({ where: { clientId: actor.clientId, userId: actor.id, travelDate: today } });
+        if (trips) throw new BadRequestException('Only your first trip of the day needs your photo');
+      }
+      const passed = await this.faceCheck.verify(actor, kind, today, file, photoPath(file.filename));
+      return { roundId: passed.roundId, startedAt: passed.startedAt, distance: passed.distance };
+    } catch (e) {
+      await this.discard(file);
+      throw e;
+    }
+  }
+
+  /**
+   * The face a punch rides on: the round verified ahead of it (the normal way),
+   * else — from an app that does not verify first — the photo checked now.
+   */
+  private async punchFace(actor: AttendanceActor, kind: FaceKind, today: string, roundId: string | undefined, file?: Express.Multer.File) {
+    if (roundId) {
+      const round = await this.faceCheck.passedRound(actor, kind, today, roundId);
+      await this.discard(file);
+      return { roundId: round.id, startedAt: round.startedAt, distance: round.lastDistance, photo: round.photo };
+    }
+    const passed = await this.faceCheck.verify(actor, kind, today, file!);
+    return { ...passed, photo: photoPath(file!.filename) };
   }
 
   async checkIn(actor: AttendanceActor, dto: CheckInDto, file?: Express.Multer.File) {
     try {
-      if (!file) throw new BadRequestException('Take your photo to check in');
+      if (!file && !dto.faceRoundId) throw new BadRequestException('Take your photo to check in');
       const user = await this.staffMember(actor);
       if (isMarketingDepartment(user.department)) {
         throw new BadRequestException('Your attendance comes from your trips — start a trip on Travel & Client Visits.');
@@ -253,6 +303,23 @@ export class AttendanceService {
         }
       }
       const today = this.dayIn(await this.timeZone(actor.clientId));
+      // Told before the face tries, not after them.
+      const already = await this.prisma.attendance.findUnique({ where: { userId_attendanceDate: { userId: actor.id, attendanceDate: today } } });
+      if (already && already.exceptionStatus !== 'REJECTED') throw new BadRequestException('You have already checked in today');
+      // The face check (client request): below the threshold it is refused; after
+      // 5 tries it may go for Admin approval, and nothing is written until then.
+      const punch: CheckInPunch = {
+        locationType: dto.locationType, customerCompanyId, customerName,
+        checkInLat: latitude, checkInLng: longitude, checkInAccuracy: accuracy,
+        ...(check ? { customerLocationId: check.locationId, customerLocationName: check.locationName, checkInDistanceM: check.distanceM } : {}),
+        ...(exceptionReason ? { exceptionReason, exceptionStatus: 'PENDING' } : {}),
+      };
+      if (dto.faceApproval === 'true') {
+        if (!file) throw new BadRequestException('Take your photo to send it for approval');
+        const round = await this.faceCheck.requestApproval(actor, 'CHECK_IN', today, photoPath(file.filename), punch);
+        return { faceApproval: 'PENDING', startedAt: round.startedAt };
+      }
+      const face = await this.punchFace(actor, 'CHECK_IN', today, dto.faceRoundId, file);
       // A check-in an Admin rejected may be made again the same day; it replaces the rejected one.
       const rejected = await this.prisma.attendance.findFirst({
         where: { userId: actor.id, attendanceDate: today, exceptionStatus: 'REJECTED' },
@@ -266,14 +333,13 @@ export class AttendanceService {
       try {
         const created = await this.prisma.attendance.create({
           data: {
-            clientId: actor.clientId, userId: actor.id, attendanceDate: today,
-            locationType: dto.locationType, customerCompanyId, customerName,
-            checkInAt: new Date(), checkInPhoto: photoPath(file.filename),
-            checkInLat: latitude, checkInLng: longitude, checkInAccuracy: accuracy,
-            ...(check ? { customerLocationId: check.locationId, customerLocationName: check.locationName, checkInDistanceM: check.distanceM } : {}),
-            ...(exceptionReason ? { exceptionReason, exceptionStatus: 'PENDING' } : {}),
+            clientId: actor.clientId, userId: actor.id, attendanceDate: today, ...punch,
+            // Stamped at the round's first photo (client request).
+            checkInAt: face.startedAt, checkInPhoto: face.photo,
+            checkInFaceStatus: 'PASSED', checkInFaceDistance: face.distance,
           },
         });
+        await this.faceCheck.markUsed(face.roundId, { attendanceId: created.id });
         if (exceptionReason) await this.bellAdminsOfException(actor, created.attendanceDate, customerName!, check!.distanceM, exceptionReason);
         return this.viewOne(created, actor, today);
       } catch (e) {
@@ -290,7 +356,7 @@ export class AttendanceService {
 
   async checkOut(actor: AttendanceActor, dto: CheckOutDto, file?: Express.Multer.File) {
     try {
-      if (!file) throw new BadRequestException('Take your photo to check out');
+      if (!file && !dto.faceRoundId) throw new BadRequestException('Take your photo to check out');
       await this.staffMember(actor);
       const { latitude, longitude, accuracy } = this.coords(dto.latitude, dto.longitude, dto.accuracy);
       const today = this.dayIn(await this.timeZone(actor.clientId));
@@ -325,19 +391,30 @@ export class AttendanceService {
           }
         }
       }
-      const now = new Date();
+      const punch: CheckOutPunch = {
+        checkOutLat: latitude, checkOutLng: longitude, checkOutAccuracy: accuracy, checkOutDistanceM,
+        checkOutCustomerCompanyId: at?.companyId ?? null, checkOutCustomerName: at?.companyName ?? null,
+        checkOutLocationName: at?.locationName ?? null,
+      };
+      // The face check, as at check-in (client request).
+      if (dto.faceApproval === 'true') {
+        if (!file) throw new BadRequestException('Take your photo to send it for approval');
+        const round = await this.faceCheck.requestApproval(actor, 'CHECK_OUT', today, photoPath(file.filename), punch, { attendanceId: record.id });
+        return { faceApproval: 'PENDING', startedAt: round.startedAt };
+      }
+      const face = await this.punchFace(actor, 'CHECK_OUT', today, dto.faceRoundId, file);
+      const now = face.startedAt;
       // Guarded on checkOutAt so a double tap cannot check out twice.
       const done = await this.prisma.attendance.updateMany({
         where: { id: record.id, checkOutAt: null },
         data: {
-          checkOutAt: now, checkOutPhoto: photoPath(file.filename),
-          checkOutLat: latitude, checkOutLng: longitude, checkOutAccuracy: accuracy, checkOutDistanceM,
-          checkOutCustomerCompanyId: at?.companyId ?? null, checkOutCustomerName: at?.companyName ?? null,
-          checkOutLocationName: at?.locationName ?? null,
+          ...punch, checkOutAt: now, checkOutPhoto: face.photo,
+          checkOutFaceStatus: 'PASSED', checkOutFaceDistance: face.distance,
           durationMinutes: Math.max(0, Math.round((now.getTime() - record.checkInAt.getTime()) / 60000)),
         },
       });
       if (!done.count) throw new BadRequestException('You have already checked out today');
+      await this.faceCheck.markUsed(face.roundId, { attendanceId: record.id });
       const updated = await this.prisma.attendance.findUniqueOrThrow({ where: { id: record.id } });
       return this.viewOne(updated, actor, today);
     } catch (e) {
@@ -485,6 +562,95 @@ export class AttendanceService {
     return this.viewOne(updated, actor, today, await this.people(actor.clientId, [record.userId]));
   }
 
+  // ---- face checks sent for approval (client request) --------------------------------
+
+  /** Requests waiting for an Admin: both photos side by side, the score, and the punch. */
+  async faceList(actor: AttendanceActor) {
+    if (!isAdmin(actor)) throw new ForbiddenException('Only an Admin approves face checks');
+    const rows = await this.prisma.faceCheckRound.findMany({
+      where: { clientId: actor.clientId, status: 'PENDING' }, orderBy: { requestedAt: 'asc' },
+    });
+    const users = rows.length
+      ? await this.prisma.user.findMany({
+          where: { clientId: actor.clientId, id: { in: [...new Set(rows.map((r) => r.userId))] } },
+          select: { id: true, name: true, username: true, employeeId: true, photoUrl: true },
+        })
+      : [];
+    const byId = new Map(users.map((u) => [u.id, u]));
+    const trips = rows.some((r) => r.tripId)
+      ? await this.prisma.travelTrip.findMany({ where: { id: { in: rows.map((r) => r.tripId).filter((x): x is string => !!x) } } })
+      : [];
+    return rows.map((r) => {
+      const u = byId.get(r.userId);
+      const p = (r.punch ?? {}) as Partial<CheckInPunch & CheckOutPunch>;
+      const trip = trips.find((t) => t.id === r.tripId);
+      return {
+        id: r.id, kind: r.kind, attendanceDate: r.attendanceDate, startedAt: r.startedAt, requestedAt: r.requestedAt,
+        failedTries: r.failedTries, lastDistance: r.lastDistance, engineFailed: r.engineFailed,
+        photo: r.photo, masterPhoto: u?.photoUrl ?? null,
+        employeeName: u ? u.name?.trim() || u.username : null, employeeId: u?.employeeId ?? null,
+        locationType: r.kind === 'TRIP_START' ? 'MARKETING' : p.locationType ?? null,
+        customerName: r.kind === 'TRIP_START' ? trip?.customerName ?? null : p.customerName ?? p.checkOutCustomerName ?? null,
+        lat: p.checkInLat ?? p.checkOutLat ?? trip?.startLat ?? null, lng: p.checkInLng ?? p.checkOutLng ?? trip?.startLng ?? null,
+      };
+    });
+  }
+
+  /**
+   * Approved: the punch is written as it was sent, stamped at the round's first
+   * photo. Rejected: nothing is recorded (a first trip keeps its trip, but the day
+   * gets no attendance). The employee is belled either way.
+   */
+  async decideFace(actor: AttendanceActor, id: string, dto: FaceDecisionDto) {
+    if (!isAdmin(actor)) throw new ForbiddenException('Only an Admin approves face checks');
+    const round = await this.prisma.faceCheckRound.findFirst({ where: { id, clientId: actor.clientId } });
+    if (!round) throw new NotFoundException('Request not found');
+    if (round.status !== 'PENDING') throw new BadRequestException('This request has already been decided');
+    const kind = round.kind as FaceKind;
+    const note = dto.note?.trim() || null;
+    if (dto.approve) {
+      if (kind === 'CHECK_IN') {
+        const p = round.punch as unknown as CheckInPunch;
+        const existing = await this.prisma.attendance.findUnique({ where: { userId_attendanceDate: { userId: round.userId, attendanceDate: round.attendanceDate } } });
+        if (existing && existing.exceptionStatus !== 'REJECTED') throw new BadRequestException('They have already checked in that day');
+        if (existing) await this.prisma.attendance.delete({ where: { id: existing.id } });
+        await this.prisma.attendance.create({
+          data: {
+            clientId: round.clientId, userId: round.userId, attendanceDate: round.attendanceDate, ...p,
+            checkInAt: round.startedAt, checkInPhoto: round.photo!, checkInFaceStatus: 'APPROVED', checkInFaceDistance: round.lastDistance,
+          },
+        });
+      } else if (kind === 'CHECK_OUT') {
+        const p = round.punch as unknown as CheckOutPunch;
+        const record = round.attendanceId ? await this.prisma.attendance.findFirst({ where: { id: round.attendanceId, clientId: actor.clientId } }) : null;
+        if (!record) throw new BadRequestException('That day\'s check-in no longer exists');
+        const done = await this.prisma.attendance.updateMany({
+          where: { id: record.id, checkOutAt: null },
+          data: {
+            ...p, checkOutAt: round.startedAt, checkOutPhoto: round.photo, checkOutFaceStatus: 'APPROVED', checkOutFaceDistance: round.lastDistance,
+            durationMinutes: Math.max(0, Math.round((round.startedAt.getTime() - record.checkInAt.getTime()) / 60000)),
+          },
+        });
+        if (!done.count) throw new BadRequestException('That day already has a check-out');
+      } else if (round.tripId) {
+        await this.prisma.travelTrip.updateMany({ where: { id: round.tripId, clientId: actor.clientId }, data: { faceStatus: 'APPROVED' } });
+        await syncMarketingDay(this.prisma as never, round.clientId, round.userId, round.attendanceDate);
+      }
+    } else if (round.tripId) {
+      await this.prisma.travelTrip.updateMany({ where: { id: round.tripId, clientId: actor.clientId }, data: { faceStatus: 'REJECTED' } });
+    }
+    await this.prisma.faceCheckRound.update({
+      where: { id }, data: { status: dto.approve ? 'APPROVED' : 'REJECTED', decidedById: actor.id, decidedAt: new Date(), decisionNote: note },
+    });
+    const label = FACE_KIND_LABEL[kind];
+    await this.notifications.notify({
+      clientId: actor.clientId, userId: round.userId, type: 'ATTENDANCE_FACE_DECIDED',
+      title: `Your ${label} on ${round.attendanceDate} was ${dto.approve ? 'approved' : 'rejected'}`,
+      body: note ?? undefined, link: kind === 'TRIP_START' ? '/travel' : '/attendance',
+    }).catch((e) => this.logger.warn(`Face decision bell failed: ${e}`));
+    return { id, status: dto.approve ? 'APPROVED' : 'REJECTED' };
+  }
+
   // ---- the Admin's approvals --------------------------------------------------------
 
   async missedList(actor: AttendanceActor) {
@@ -608,6 +774,18 @@ export class AttendanceService {
     return exportSheet<AttendanceSheetRow>('Attendance', ATTENDANCE_COLUMNS(org), rows, org?.dateFormat);
   }
 }
+
+/** What a check-in sent for approval keeps, to be written as it was on approval. */
+type CheckInPunch = {
+  locationType: string; customerCompanyId: string | null; customerName: string | null;
+  checkInLat: number; checkInLng: number; checkInAccuracy: number | null;
+  customerLocationId?: string; customerLocationName?: string; checkInDistanceM?: number;
+  exceptionReason?: string; exceptionStatus?: string;
+};
+type CheckOutPunch = {
+  checkOutLat: number; checkOutLng: number; checkOutAccuracy: number | null; checkOutDistanceM: number | null;
+  checkOutCustomerCompanyId: string | null; checkOutCustomerName: string | null; checkOutLocationName: string | null;
+};
 
 /** Where photos are written; created in main.ts at boot. */
 export const ATTENDANCE_UPLOADS = join(process.cwd(), 'uploads/attendance');

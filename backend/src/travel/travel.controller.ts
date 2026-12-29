@@ -59,10 +59,14 @@ export class TravelController {
     return this.travel.list(req.user, q);
   }
 
+  // `face`: a Marketing employee's own photo on their first trip of the day (the face check).
   @Post('start')
-  @UseInterceptors(FileInterceptor('photo', upload))
-  start(@Request() req: AuthedRequest, @Body() dto: StartTripDto, @UploadedFile() photo?: Express.Multer.File) {
-    return this.travel.start(req.user, dto, photo);
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'photo', maxCount: 1 }, { name: 'face', maxCount: 1 }], upload))
+  start(
+    @Request() req: AuthedRequest, @Body() dto: StartTripDto,
+    @UploadedFiles() files: { photo?: Express.Multer.File[]; face?: Express.Multer.File[] } = {},
+  ) {
+    return this.travel.start(req.user, dto, files.photo?.[0], files.face?.[0]);
   }
 
   @Post(':id/end')

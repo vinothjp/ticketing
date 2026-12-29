@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  Building2, Calendar, Camera, Car, Download, Flag, MapPin, Play, Receipt, RefreshCw, Route, User, type LucideIcon,
+  Building2, Calendar, Camera, Car, Download, Flag, MapPin, Play, Receipt, RefreshCw, Route, ScanFace, User, type LucideIcon,
 } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -18,7 +18,8 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import CameraCapture from '../attendance/CameraCapture';
-import { coordsText, dayDate, mapUrl, readPosition, type Position } from '../attendance/attendanceMeta';
+import { coordsText, dayDate, mapUrl, readPosition, faceRefusal, type FaceRefusal, type Position } from '../attendance/attendanceMeta';
+import FaceCheckNotice from '../attendance/FaceCheckNotice';
 import {
   DESTINATIONS, destinationText, kmText, readingText,
   type DestinationType, type MyTravel, type TravelTrip,
@@ -94,6 +95,12 @@ function TripCard() {
   const [receipt, setReceipt] = useState<File | null>(null);
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  // A Marketing employee's first trip of the day: their own photo, face-checked (client request).
+  const [facePhoto, setFacePhoto] = useState<{ blob: Blob; url: string } | null>(null);
+  const [faceCameraOpen, setFaceCameraOpen] = useState(false);
+  const [face, setFace] = useState<{ refusal: FaceRefusal; photoUrl: string | null } | null>(null);
+  // Checked as soon as it is taken; Start trip opens only once it matched (client request).
+  const [verified, setVerified] = useState<{ roundId: string; photoUrl: string } | null>(null);
   const [pos, setPos] = useState<Position | null>(null);
   const [posError, setPosError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -112,10 +119,35 @@ function TripCard() {
   // The location is read as the card opens (and again whenever the trip starts or ends), and on Refresh.
   useEffect(() => { if (me) void locate(); }, [me?.today, open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
+  useEffect(() => () => { if (facePhoto) URL.revokeObjectURL(facePhoto.url); }, [facePhoto]);
 
-  const reset = () => { setPhoto(null); setOdometer(''); setCustomerId(''); setToll('no'); setTollAmount(''); setReceipt(null); };
+  const reset = () => { setPhoto(null); setOdometer(''); setCustomerId(''); setToll('no'); setTollAmount(''); setReceipt(null); setFacePhoto(null); setFace(null); setVerified(null); };
+  const needsFace = !open && !!me?.faceRequired;
+  const verifyFace = useMutation({
+    mutationFn: async ({ blob }: { blob: Blob; url: string }) => {
+      const fd = new FormData();
+      fd.append('photo', blob, 'face.jpg');
+      fd.append('kind', 'TRIP_START');
+      return (await api.post('/api/attendance/face-verify', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data as { roundId: string };
+    },
+    onSuccess: (data, { url }) => setVerified({ roundId: data.roundId, photoUrl: url }),
+    onError: (e: unknown, { url }) => {
+      const refusal = faceRefusal(e);
+      if (refusal) { setFace({ refusal, photoUrl: url }); return; }
+      const err = e as { response?: { data?: { message?: string } }; message?: string };
+      toast.error(err.response?.data?.message || err.message || 'Could not check your face');
+    },
+  });
+  const onFacePhoto = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    setFacePhoto({ blob, url });
+    setVerified(null);
+    setFace(null);
+    verifyFace.mutate({ blob, url });
+  };
+  const faceOk = !!verified && !!facePhoto && verified.photoUrl === facePhoto.url;
   const submit = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ faceApproval }: { faceApproval?: boolean } = {}) => {
       if (!photo) throw new Error('Take the odometer photo first');
       if (!pos) throw new Error(posError || 'Allow location access first');
       const fd = new FormData();
@@ -135,14 +167,23 @@ function TripCard() {
       fd.append('vehicle', vehicle);
       fd.append('destinationType', destination);
       if (destination === 'CLIENT') fd.append('customerCompanyId', customerId);
+      // The verified face rides as its check; a request for Admin approval sends the photo itself.
+      if (needsFace && faceOk && !faceApproval) fd.append('faceRoundId', verified!.roundId);
+      else if (needsFace && facePhoto) fd.append('face', facePhoto.blob, 'face.jpg');
+      if (faceApproval) fd.append('faceApproval', 'true');
       return api.post('/api/travel/start', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
     },
-    onSuccess: () => {
-      toast.success(open ? 'Trip ended' : 'Trip started');
+    onSuccess: (_r, vars) => {
+      toast.success(open ? 'Trip ended' : vars?.faceApproval ? 'Trip started — your attendance is recorded once an Admin approves your photo' : 'Trip started');
       reset();
       qc.invalidateQueries({ queryKey: ['travel'] });
+      qc.invalidateQueries({ queryKey: ['attendance'] });
     },
     onError: (e: unknown) => {
+      // The face check expired (over 15 minutes): take the photo again.
+      if ((e as { response?: { data?: { code?: string } } }).response?.data?.code === 'FACE_NOT_VERIFIED') setVerified(null);
+      const refusal = faceRefusal(e);
+      if (refusal) { setFace({ refusal, photoUrl: facePhoto?.url ?? null }); return; }
       const err = e as { response?: { data?: { message?: string | string[] } }; message?: string };
       const msg = err.response?.data?.message;
       toast.error((Array.isArray(msg) ? msg[0] : msg) || err.message || 'Could not save');
@@ -157,6 +198,10 @@ function TripCard() {
   const tollOk = toll === 'no' || (tollAmount.trim() !== '' && Number(tollAmount) > 0);
   const needsClient = !open && destination === 'CLIENT' && !customerId;
   const why = !pos ? (posError ?? 'Finding your location…')
+    : needsFace && !facePhoto ? 'Take your photo'
+    : needsFace && verifyFace.isPending ? 'Verifying your face…'
+    : needsFace && face?.refusal.code === 'FACE_NO_PHOTO' ? 'Your Employee Master photo is missing'
+    : needsFace && !faceOk ? 'Your face must match your Employee Master photo first — retake your photo'
     : !open && !vehicle ? 'Choose the vehicle'
       : needsClient ? 'Choose the client'
         : !readingOk ? 'Enter the odometer reading'
@@ -183,6 +228,7 @@ function TripCard() {
               <div className="rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
                 Trip in progress{open.travelDate !== me.today && <> — started on <b>{fmtDate(dayDate(open.travelDate))}</b></>}. End it when you arrive.
               </div>
+              <FaceStatusNote trip={me.trips[0]} />
               <Point label="Started" at={open.startAt} reading={open.startOdometer} photo={open.startPhoto} lat={open.startLat} lng={open.startLng} fmt={fmtDateTime} />
               <p className="text-sm">
                 <span className="text-muted-foreground">Travel by </span><b>{open.vehicle}</b>
@@ -221,6 +267,25 @@ function TripCard() {
                   </div>
                 )}
               </>
+            )}
+
+            {!open && <FaceStatusNote trip={me.trips[0]} />}
+            {needsFace && (
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">Your photo <span className="text-destructive">*</span></label>
+                <p className="text-xs text-muted-foreground">Your first trip of the day is your check-in, so it needs your photo — it is matched with your Employee Master photo.</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  {facePhoto && <img src={facePhoto.url} alt="Your photo" className="size-16 rounded-md border object-cover" />}
+                  <Button type="button" variant="outline" disabled={verifyFace.isPending} onClick={() => setFaceCameraOpen(true)}>
+                    <Camera className="size-4" /> {facePhoto ? 'Retake photo' : 'Take photo'}
+                  </Button>
+                  {verifyFace.isPending && <span className="flex items-center gap-1.5 text-sm text-muted-foreground"><RefreshCw className="size-3.5 animate-spin" /> Verifying your face…</span>}
+                  {faceOk && <span className="flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-400"><ScanFace className="size-4" /> Face verified ✓</span>}
+                </div>
+                {face && !verifyFace.isPending && facePhoto && face.photoUrl === facePhoto.url && (
+                  <FaceCheckNotice refusal={face.refusal} sending={submit.isPending} onRequestApproval={() => submit.mutate({ faceApproval: true })} />
+                )}
+              </div>
             )}
 
             <div className="space-y-1.5">
@@ -283,7 +348,7 @@ function TripCard() {
             </div>
 
             <span title={why}>
-              <Button disabled={!!why || submit.isPending} onClick={() => submit.mutate()}>
+              <Button disabled={!!why || submit.isPending} onClick={() => submit.mutate({})}>
                 {open ? <Flag className="size-4" /> : <Play className="size-4" />}
                 {submit.isPending ? 'Saving…' : open ? 'End trip' : 'Start trip'}
               </Button>
@@ -295,8 +360,30 @@ function TripCard() {
       <CameraCapture open={cameraOpen} facing="environment" title="Odometer photo"
         onClose={() => setCameraOpen(false)}
         onCaptured={(blob) => setPhoto({ blob, url: URL.createObjectURL(blob) })} />
+      <CameraCapture open={faceCameraOpen} title="Your photo"
+        onClose={() => setFaceCameraOpen(false)}
+        onCaptured={onFacePhoto} />
     </div>
   );
+}
+
+/** Where the first trip's face check stands, when it waits for an Admin or was rejected. */
+function FaceStatusNote({ trip }: { trip?: TravelTrip }) {
+  if (trip?.faceStatus === 'PENDING') {
+    return (
+      <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+        Your photo on today’s first trip didn’t match your Employee Master photo and is waiting for Admin approval — your attendance is recorded once they approve.
+      </p>
+    );
+  }
+  if (trip?.faceStatus === 'REJECTED') {
+    return (
+      <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-900 dark:bg-red-950/40 dark:text-red-200">
+        An Admin rejected the photo on today’s first trip — today has no attendance. Your trips are still logged.
+      </p>
+    );
+  }
+  return null;
 }
 
 function Point({ label, at, reading, photo, lat, lng, fmt }: {

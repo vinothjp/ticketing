@@ -10,7 +10,8 @@ import { TenantGuard } from '../auth/tenant.guard';
 import { StaffGuard } from '../auth/staff.guard';
 import { sendWorkbook, rangeStamp } from '../lib/spreadsheet';
 import { AttendanceService, ATTENDANCE_UPLOADS, type AttendanceActor } from './attendance.service';
-import { CheckInDto, CheckOutDto, ExceptionDecisionDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
+import { CheckInDto, CheckOutDto, ExceptionDecisionDto, FaceDecisionDto, FaceVerifyDto, MissedCheckOutDto, MissedDecisionDto } from './dto/attendance.dto';
+import type { FaceKind } from './face-check.service';
 
 type AuthedRequest = { user: AttendanceActor };
 
@@ -61,6 +62,17 @@ export class AttendanceController {
     return this.attendance.exceptionList(req.user);
   }
 
+  /** Check-ins / check-outs whose face check failed and were sent for an Admin (client request). */
+  @Get('face-requests')
+  faceRequests(@Request() req: AuthedRequest) {
+    return this.attendance.faceList(req.user);
+  }
+
+  @Post('face-requests/:id/decision')
+  faceDecision(@Request() req: AuthedRequest, @Param('id') id: string, @Body() dto: FaceDecisionDto) {
+    return this.attendance.decideFace(req.user, id, dto);
+  }
+
   // Declared before any `:id` route, or the param swallows it.
   @Get('export')
   async export(@Request() req: AuthedRequest, @Res() res: Response, @Query() q: Record<string, string>) {
@@ -71,6 +83,13 @@ export class AttendanceController {
   @Get()
   list(@Request() req: AuthedRequest, @Query() q: Record<string, string>) {
     return this.attendance.list(req.user, q);
+  }
+
+  /** Check the face as soon as the photo is taken (client request) — the punch then names the passed round. */
+  @Post('face-verify')
+  @UseInterceptors(photo())
+  faceVerify(@Request() req: AuthedRequest, @Body() dto: FaceVerifyDto, @UploadedFile() file?: Express.Multer.File) {
+    return this.attendance.faceVerify(req.user, dto.kind as FaceKind, file);
   }
 
   @Post('check-in')

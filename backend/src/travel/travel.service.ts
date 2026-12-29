@@ -6,7 +6,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { exportSheet } from '../lib/spreadsheet';
 import { TRAVEL_COLUMNS, type TravelSheetRow } from './travel-sheet';
 import type { EndTripDto, StartTripDto } from './dto/travel.dto';
-import { isMarketingDepartment, TRIP_SOURCE } from '../attendance/marketing';
+import { isMarketingDepartment, syncMarketingDay } from '../attendance/marketing';
+import { FaceCheckService } from '../attendance/face-check.service';
 
 export type TravelActor = { id: string; clientId: string; roles: string[] };
 export type TravelFilters = { scope?: string; from?: string; to?: string; userId?: string; vehicle?: string; customerCompanyId?: string };
@@ -39,7 +40,7 @@ const MAX_ODOMETER = 10_000_000;
 export class TravelService {
   private readonly logger = new Logger(TravelService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private faceCheck: FaceCheckService) {}
 
   // ---- helpers --------------------------------------------------------------------
 
@@ -59,7 +60,7 @@ export class TravelService {
   private async staffMember(actor: TravelActor) {
     const user = await this.prisma.user.findFirst({
       where: { id: actor.id, clientId: actor.clientId, customerCompanyId: null, isActive: true },
-      select: { id: true, name: true, username: true, employeeId: true },
+      select: { id: true, name: true, username: true, employeeId: true, department: true },
     });
     if (!user) throw new ForbiddenException('Travel is for internal staff only');
     return user;
@@ -127,13 +128,16 @@ export class TravelService {
     return {
       employee: { id: user.id, name: user.name?.trim() || user.username, employeeId: user.employeeId },
       today, open, trips: todays, vehicles,
+      // A Marketing employee's first trip of the day carries the face check (client request).
+      faceRequired: isMarketingDepartment(user.department) && !todays.length,
     };
   }
 
-  async start(actor: TravelActor, dto: StartTripDto, photo?: Express.Multer.File) {
+  async start(actor: TravelActor, dto: StartTripDto, photo?: Express.Multer.File, face?: Express.Multer.File) {
+    let keepFace = false;
     try {
       if (!photo) throw new BadRequestException('Take the photo of the odometer');
-      await this.staffMember(actor);
+      const user = await this.staffMember(actor);
       const { latitude, longitude, accuracy } = this.coords(dto.latitude, dto.longitude, dto.accuracy);
       const odometer = this.reading(dto.odometer);
       const vehicles = await this.vehicles(actor.clientId);
@@ -158,18 +162,57 @@ export class TravelService {
         const earlier = await this.prisma.travelTrip.count({ where: { clientId: actor.clientId, userId: actor.id, travelDate: today } });
         if (!earlier) throw new BadRequestException('Your first trip of the day can\'t be going home — choose a client or the office');
       }
-      const created = await this.prisma.travelTrip.create({
-        data: {
-          clientId: actor.clientId, userId: actor.id, travelDate: today, vehicle,
-          destinationType: dto.destinationType, customerCompanyId, customerName,
-          startAt: new Date(), startOdometer: odometer, startPhoto: travelPath(photo.filename),
-          startLat: latitude, startLng: longitude, startAccuracy: accuracy,
-        },
-      });
+      const data = {
+        clientId: actor.clientId, userId: actor.id, travelDate: today, vehicle,
+        destinationType: dto.destinationType, customerCompanyId, customerName,
+        startAt: new Date(), startOdometer: odometer, startPhoto: travelPath(photo.filename),
+        startLat: latitude, startLng: longitude, startAccuracy: accuracy,
+      };
+      // A Marketing employee's first trip of the day is their check-in, so it
+      // carries the face check (client request) — later trips need no face photo.
+      const first = isMarketingDepartment(user.department)
+        && !(await this.prisma.travelTrip.count({ where: { clientId: actor.clientId, userId: actor.id, travelDate: today } }));
+      if (first) {
+        // The face verified ahead of the trip (the screen checks it as soon as the photo is taken).
+        if (dto.faceRoundId && dto.faceApproval !== 'true') {
+          const round = await this.faceCheck.passedRound(actor, 'TRIP_START', today, dto.faceRoundId);
+          if (face) await this.discard(face);
+          const created = await this.prisma.travelTrip.create({
+            data: { ...data, startAt: round.startedAt, facePhoto: round.photo, faceDistance: round.lastDistance, faceStatus: 'PASSED' },
+          });
+          await this.faceCheck.markUsed(round.id, { tripId: created.id });
+          await this.syncMarketingAttendance(actor, created.id);
+          return created;
+        }
+        if (!face) throw new BadRequestException('Take your photo (your face) for your first trip of the day');
+        if (dto.faceApproval === 'true') {
+          // Sent for an Admin after failed tries: the trip is kept, the day's attendance waits.
+          await this.faceCheck.assertNotPending(actor, 'TRIP_START', today);
+          const created = await this.prisma.travelTrip.create({ data: { ...data, facePhoto: travelPath(face.filename), faceStatus: 'PENDING' } });
+          try {
+            const round = await this.faceCheck.requestApproval(actor, 'TRIP_START', today, travelPath(face.filename), {}, { tripId: created.id });
+            keepFace = true;
+            return this.prisma.travelTrip.update({ where: { id: created.id }, data: { startAt: round.startedAt } });
+          } catch (e) {
+            await this.prisma.travelTrip.delete({ where: { id: created.id } });
+            throw e;
+          }
+        }
+        const check = await this.faceCheck.verify(actor, 'TRIP_START', today, face);
+        keepFace = true;
+        const created = await this.prisma.travelTrip.create({
+          data: { ...data, startAt: check.startedAt, facePhoto: travelPath(face.filename), faceDistance: check.distance, faceStatus: 'PASSED' },
+        });
+        await this.faceCheck.markUsed(check.roundId, { tripId: created.id });
+        await this.syncMarketingAttendance(actor, created.id);
+        return created;
+      }
+      if (face) await this.discard(face);
+      const created = await this.prisma.travelTrip.create({ data });
       await this.syncMarketingAttendance(actor, created.id);
       return created;
     } catch (e) {
-      await this.discard(photo);
+      await this.discard(photo, keepFace ? undefined : face);
       throw e;
     }
   }
@@ -226,28 +269,8 @@ export class TravelService {
    */
   private async syncMarketingAttendance(actor: TravelActor, tripId: string) {
     try {
-      const user = await this.prisma.user.findUnique({ where: { id: actor.id }, select: { department: true, photoUrl: true } });
-      if (!isMarketingDepartment(user?.department)) return;
-      const trip = await this.prisma.travelTrip.findUniqueOrThrow({ where: { id: tripId } });
-      const day = await this.prisma.attendance.findUnique({ where: { userId_attendanceDate: { userId: actor.id, attendanceDate: trip.travelDate } } });
-      if (day && day.source !== TRIP_SOURCE) return;
-      const checkIn = day ?? await this.prisma.attendance.create({
-        data: {
-          clientId: actor.clientId, userId: actor.id, attendanceDate: trip.travelDate, locationType: 'MARKETING', source: TRIP_SOURCE,
-          checkInAt: trip.startAt, checkInPhoto: user!.photoUrl ?? trip.startPhoto,
-          checkInLat: trip.startLat, checkInLng: trip.startLng, checkInAccuracy: trip.startAccuracy,
-        },
-      });
-      if (trip.endAt && (!checkIn.checkOutAt || trip.endAt > checkIn.checkOutAt)) {
-        await this.prisma.attendance.update({
-          where: { id: checkIn.id },
-          data: {
-            checkOutAt: trip.endAt, checkOutPhoto: user!.photoUrl ?? trip.endPhoto,
-            checkOutLat: trip.endLat, checkOutLng: trip.endLng, checkOutAccuracy: trip.endAccuracy,
-            durationMinutes: Math.max(0, Math.round((trip.endAt.getTime() - checkIn.checkInAt.getTime()) / 60000)),
-          },
-        });
-      }
+      const trip = await this.prisma.travelTrip.findUniqueOrThrow({ where: { id: tripId }, select: { travelDate: true } });
+      await syncMarketingDay(this.prisma as never, actor.clientId, actor.id, trip.travelDate);
     } catch (e) {
       this.logger.warn(`Marketing attendance from trip ${tripId} failed: ${e}`);
     }

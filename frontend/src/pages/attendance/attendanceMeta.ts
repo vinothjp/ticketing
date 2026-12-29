@@ -36,6 +36,11 @@ export interface AttendanceRow {
   status: string;
   /** HR's rules (5 hours to be present, half-day leave) — `attendance-rules.ts`. */
   dayStatus?: DayStatus;
+  /** The face check (client request): PASSED, or APPROVED by an Admin; how far from the master photo. */
+  checkInFaceStatus?: 'PASSED' | 'APPROVED' | null;
+  checkInFaceDistance?: number | null;
+  checkOutFaceStatus?: 'PASSED' | 'APPROVED' | null;
+  checkOutFaceDistance?: number | null;
   employeeName?: string | null;
   employeeId?: string | null;
 }
@@ -47,6 +52,35 @@ export interface MyAttendance {
   today: string;
   record: AttendanceRow | null;
   missed: AttendanceRow[];
+  /** A check-in / check-out sent for Admin approval after the face check failed, still waiting. */
+  faceRequests?: { id: string; kind: FaceKind; startedAt: string; requestedAt: string | null }[];
+}
+
+/** The face check at attendance (client request) — mirrors `backend/src/attendance/face-check.service.ts`. */
+export type FaceKind = 'CHECK_IN' | 'CHECK_OUT' | 'TRIP_START';
+export const FACE_KIND_LABEL: Record<FaceKind, string> = { CHECK_IN: 'Check-in', CHECK_OUT: 'Check-out', TRIP_START: 'First trip' };
+
+/** A refused try, as the API sends it (code FACE_MISMATCH, or FACE_NO_PHOTO with no master photo). */
+export interface FaceRefusal {
+  code: 'FACE_MISMATCH' | 'FACE_NO_PHOTO';
+  message: string;
+  failedTries?: number;
+  triesBeforeApproval?: number;
+  canRequestApproval?: boolean;
+}
+/** The refusal in an API error, if it is one. */
+export const faceRefusal = (e: unknown): FaceRefusal | null => {
+  const d = (e as { response?: { data?: Partial<FaceRefusal> } })?.response?.data;
+  return d && (d.code === 'FACE_MISMATCH' || d.code === 'FACE_NO_PHOTO') ? d as FaceRefusal : null;
+};
+
+/** One request on the Admin's Face approvals tab. */
+export interface FaceRequestRow {
+  id: string; kind: FaceKind; attendanceDate: string; startedAt: string; requestedAt: string | null;
+  failedTries: number; lastDistance: number | null; engineFailed: boolean;
+  photo: string | null; masterPhoto: string | null;
+  employeeName: string | null; employeeId: string | null;
+  locationType: string | null; customerName: string | null; lat: number | null; lng: number | null;
 }
 
 export type LocationType = 'OFFICE' | 'CUSTOMER_VISIT' | 'MARKETING';

@@ -152,16 +152,20 @@ export const WORKSPACE_HELP: HelpEntry[] = [
       steps: [
         '**Check in**: pick **Office** or **Customer visit** (and the customer), take the photo and allow location.',
         '**Check out** the same way at the end of the day.',
+        'Your photo is matched with your **Employee Master photo** as soon as you take it — **Check in** / **Check out** opens once it shows **Face verified**. If it doesn’t match, follow the hint (better light, face the camera, glasses as in your master photo) and retake it.',
+        'Still not matching after 5 tries? **Send for Admin approval** — nothing is recorded until an Admin approves, and it is then recorded at the time of your first photo.',
         '**My attendance** lists your days.',
         'Forgot to check out? Give the reason and the time you left — an Admin approves it.',
         a === 'admin'
-          ? '**All employees** shows everyone; **Missed check-outs** and **Location exceptions** are waiting for your decision. **Export** downloads the list.'
+          ? '**All employees** shows everyone; **Missed check-outs**, **Location exceptions** and **Face approvals** (the master photo beside the photo taken) are waiting for your decision. **Export** downloads the list.'
           : 'Managers see their reportees under **My team**.',
       ],
       notes: [
         'Location permission is required, and the camera needs a secure (https) connection.',
         'You check in once and out once a day.',
         'A customer-visit check-out must be at a client’s location.',
+        'With no Employee Master photo you can’t check in — ask your Admin to add one.',
+        'Tries within 15 minutes are one go: the time recorded is your first photo’s, even if a later try passes.',
       ],
     }),
   },
@@ -179,7 +183,10 @@ export const WORKSPACE_HELP: HelpEntry[] = [
         'You can make several trips a day, one open at a time.',
         a === 'admin' ? '**All employees** shows everyone’s trips, with filters, totals and **Export**.' : 'Managers see their reportees’ trips under **My team**.',
       ],
-      notes: ['Home is offered from your second trip of the day — everyone starts from home.'],
+      notes: [
+        'Home is offered from your second trip of the day — everyone starts from home.',
+        'Marketing staff: your first trip of the day is your check-in, so it also needs **your photo**, matched with your Employee Master photo as soon as you take it — **Start trip** opens once it shows **Face verified** (after 5 failed tries, send it for Admin approval). Later trips need no photo of you.',
+      ],
     }),
   },
 

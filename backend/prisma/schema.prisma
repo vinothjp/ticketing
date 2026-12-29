@@ -528,6 +528,11 @@ model User {
   // The employee's photo (Employee Master, client request) — served path under
   // uploads/employees. Marketing staff's trip-made attendance shows it.
   photoUrl       String?
+  // The face check at attendance (client request): the 128-number face print of
+  // `photoUrl`, and which photo it was made from (a new photo is re-read on the
+  // next check). Empty with `faceDescriptorFor` set = no face found in the photo.
+  faceDescriptor    Float[]  @default([])
+  faceDescriptorFor String?
   department     String?
   designation    String?
   phone          String?
@@ -2632,6 +2637,15 @@ model TravelTrip {
   tollAmount        Float?
   tollReceipt       String?
 
+  // A Marketing employee's first trip of the day carries a face photo, checked
+  // against the Employee Master photo (client request): PASSED | PENDING (sent
+  // for Admin approval after failed tries) | APPROVED | REJECTED. Null on any
+  // other trip. The day's attendance waits while it is PENDING, and a REJECTED
+  // one gives no attendance that day.
+  facePhoto         String?
+  faceDistance      Float?
+  faceStatus        String?
+
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -2693,12 +2707,56 @@ model Attendance {
   // TRIP: written by the Travel & Client Visits trips of a Marketing employee
   // (client request) — first trip start = check-in, last trip end = check-out.
   source                String?
+  // The face check (client request): how far the punch's face was from the
+  // Employee Master photo (lower = closer), and PASSED or APPROVED (by an Admin
+  // after failed tries). Null on days from before the check.
+  checkInFaceDistance   Float?
+  checkInFaceStatus     String?
+  checkOutFaceDistance  Float?
+  checkOutFaceStatus    String?
 
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
   @@unique([userId, attendanceDate])
   @@index([clientId, attendanceDate])
+}
+
+// One round of face-check tries at attendance (client request): tries within
+// 15 minutes of the first photo are one round, and the punch is stamped at that
+// first photo's time. After 5 failed tries the employee may send it for Admin
+// approval (PENDING, with the punch kept in `punch`); nothing is recorded until
+// an Admin approves. kind: CHECK_IN | CHECK_OUT | TRIP_START (a Marketing
+// employee's first trip of the day). status: TRYING | PASSED | PENDING |
+// APPROVED | REJECTED.
+model FaceCheckRound {
+  id             String    @id @default(uuid())
+  clientId       String
+  userId         String
+  kind           String
+  // The working day, in the organization's time zone, "YYYY-MM-DD".
+  attendanceDate String
+  // The first photo of the round — the time the punch is recorded at.
+  startedAt      DateTime
+  failedTries    Int       @default(0)
+  lastDistance   Float?
+  // The face check itself could not run on the last try (so approval may be asked at once).
+  engineFailed   Boolean   @default(false)
+  status         String    @default("TRYING")
+  // Sent for approval: the photo, and everything the punch needs to be written.
+  photo          String?
+  punch          Json?
+  attendanceId   String?
+  tripId         String?
+  requestedAt    DateTime?
+  decidedById    String?
+  decidedAt      DateTime?
+  decisionNote   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([clientId, status])
+  @@index([userId, kind, attendanceDate])
 }
 
 // A Transport Request (client request — the TR Review screen): the SAP package

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   Building2, Calendar, Camera, Car, CircleDot, Clock, Download, LogIn, LogOut, MapPin, MapPinCheckInside, MessageSquare,
-  RefreshCw, Timer, User, UserCheck, type LucideIcon,
+  RefreshCw, ScanFace, Timer, User, UserCheck, type LucideIcon,
 } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -22,8 +22,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import CameraCapture from './CameraCapture';
 import {
   LOCATION_LABEL, coordsText, dayDate, distanceText, durationText, mapUrl, readPosition, statusTone, DURATION_BANDS, durationBandMeta, DAY_STATUSES, DAY_STATUS_RULE, dayStatusMeta,
-  type AttendanceRow, type LocationType, type MyAttendance, type Position,
+  type AttendanceRow, type LocationType, type MyAttendance, type Position, type FaceRefusal, type FaceRequestRow, faceRefusal,
 } from './attendanceMeta';
+import FaceCheckNotice from './FaceCheckNotice';
+import FaceApprovals from './FaceApprovals';
 import ScreenHelp from '@/components/ScreenHelp';
 
 /**
@@ -57,6 +59,11 @@ export default function AttendancePage() {
     queryFn: async () => (await api.get('/api/attendance/exceptions')).data,
     enabled: isAdmin,
   });
+  const { data: faceRequests = [] } = useQuery<FaceRequestRow[]>({
+    queryKey: ['attendance', 'face-requests'],
+    queryFn: async () => (await api.get('/api/attendance/face-requests')).data,
+    enabled: isAdmin,
+  });
 
   const tab = params.get('tab') ?? 'mine';
 
@@ -88,11 +95,17 @@ export default function AttendancePage() {
               Location exceptions{exceptions.length ? <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">{exceptions.length}</span> : null}
             </TabsTrigger>
           )}
+          {isAdmin && (
+            <TabsTrigger value="face">
+              Face approvals{faceRequests.length ? <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">{faceRequests.length}</span> : null}
+            </TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="mine" className="mt-4"><AttendanceTable scope="mine" /></TabsContent>
         {hasTeam && <TabsContent value="team" className="mt-4"><AttendanceTable scope="team" members={team} isAdmin={isAdmin} /></TabsContent>}
         {isAdmin && <TabsContent value="missed" className="mt-4"><MissedApprovals rows={pending} /></TabsContent>}
         {isAdmin && <TabsContent value="exceptions" className="mt-4"><ExceptionApprovals rows={exceptions} /></TabsContent>}
+        {isAdmin && <TabsContent value="face" className="mt-4"><FaceApprovals rows={faceRequests} /></TabsContent>}
       </Tabs>
     </div>
   );
@@ -113,6 +126,12 @@ function TodayCard() {
   const step: 'in' | 'out' | 'done' = !record || rejected ? 'in' : record.checkOutAt ? 'done' : 'out';
 
   const [locationType, setLocationType] = useState<LocationType>('OFFICE');
+  // The face check (client request): the last refused try, and the photo it was refused on —
+  // the next try needs a new photo; Send for Admin approval sends that one.
+  const [face, setFace] = useState<{ refusal: FaceRefusal; photoUrl: string | null } | null>(null);
+  // The face is checked as soon as the photo is taken (client request); Check in / Check out
+  // open only once it matched. The passed check, for the photo it was made on.
+  const [verified, setVerified] = useState<{ roundId: string; photoUrl: string } | null>(null);
   // Refused for being outside the customer's locations: the message, and the reason typed for an exception.
   const [outside, setOutside] = useState<string | null>(null);
   const [exceptionReason, setExceptionReason] = useState('');
@@ -138,13 +157,37 @@ function TodayCard() {
   useEffect(() => { if (me && step !== 'done') void locate(); }, [me?.today, step]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
-  const reset = () => { setPhoto(null); setCustomerId(''); setLocationType('OFFICE'); setOutside(null); setExceptionReason(''); };
+  const reset = () => { setPhoto(null); setCustomerId(''); setLocationType('OFFICE'); setOutside(null); setExceptionReason(''); setFace(null); setVerified(null); };
+  const verifyFace = useMutation({
+    mutationFn: async ({ blob }: { blob: Blob; url: string }) => {
+      const fd = new FormData();
+      fd.append('photo', blob, 'photo.jpg');
+      fd.append('kind', step === 'in' ? 'CHECK_IN' : 'CHECK_OUT');
+      return (await api.post('/api/attendance/face-verify', fd, { headers: { 'Content-Type': 'multipart/form-data' } })).data as { roundId: string };
+    },
+    onSuccess: (data, { url }) => setVerified({ roundId: data.roundId, photoUrl: url }),
+    onError: (e: any, { url }) => {
+      const refusal = faceRefusal(e);
+      if (refusal) { setFace({ refusal, photoUrl: url }); return; }
+      toast.error(e.response?.data?.message || e.message || 'Could not check your face');
+    },
+  });
+  const onPhoto = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    setPhoto({ blob, url });
+    setVerified(null);
+    setFace(null);
+    verifyFace.mutate({ blob, url });
+  };
+  const verifiedOk = !!verified && !!photo && verified.photoUrl === photo.url;
   const submit = useMutation({
-    mutationFn: async (asException?: boolean) => {
+    mutationFn: async ({ asException, faceApproval }: { asException?: boolean; faceApproval?: boolean }) => {
       if (!photo) throw new Error('Take your photo first');
       if (!pos) throw new Error(posError || 'Allow location access first');
       const fd = new FormData();
-      fd.append('photo', photo.blob, 'photo.jpg');
+      // The verified face rides as its check; a request for Admin approval sends the photo itself.
+      if (verifiedOk && !faceApproval) fd.append('faceRoundId', verified!.roundId);
+      else fd.append('photo', photo.blob, 'photo.jpg');
       fd.append('latitude', String(pos.latitude));
       fd.append('longitude', String(pos.longitude));
       fd.append('accuracy', String(Math.round(pos.accuracy)));
@@ -153,16 +196,22 @@ function TodayCard() {
         if (locationType === 'CUSTOMER_VISIT') fd.append('customerCompanyId', customerId);
         if (asException) fd.append('exceptionReason', exceptionReason.trim());
       }
+      if (faceApproval) fd.append('faceApproval', 'true');
       return api.post(`/api/attendance/${step === 'in' ? 'check-in' : 'check-out'}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
     },
-    onSuccess: (_r, asException) => {
-      toast.success(asException ? 'Checked in — sent to an Admin for approval' : step === 'in' ? 'Checked in' : 'Checked out');
+    onSuccess: (_r, { asException, faceApproval }) => {
+      toast.success(faceApproval ? `Sent to an Admin for approval — your ${step === 'in' ? 'check-in' : 'check-out'} is recorded once they approve`
+        : asException ? 'Checked in — sent to an Admin for approval' : step === 'in' ? 'Checked in' : 'Checked out');
       reset();
       qc.invalidateQueries({ queryKey: ['attendance'] });
     },
     onError: (e: any) => {
       // Outside the customer's locations: offer the exception request instead of a toast.
       if (e.response?.data?.code === 'OUTSIDE_LOCATION') { setOutside(e.response.data.message); return; }
+      // The face check expired (over 15 minutes): take the photo again.
+      if (e.response?.data?.code === 'FACE_NOT_VERIFIED') setVerified(null);
+      const refusal = faceRefusal(e);
+      if (refusal) { setFace({ refusal, photoUrl: photo?.url ?? null }); return; }
       toast.error(e.response?.data?.message || e.message || 'Could not save');
     },
   });
@@ -172,9 +221,16 @@ function TodayCard() {
   if (isLoading || !me) return <div className="rounded-xl border p-5 text-sm text-muted-foreground">Loading…</div>;
 
   const needsCustomer = step === 'in' && locationType === 'CUSTOMER_VISIT' && !customerId;
-  const blocked = !photo || !pos || needsCustomer || noLocation || submit.isPending;
+  // Check in / Check out open only once the face matched (client request).
+  const noMaster = face?.refusal.code === 'FACE_NO_PHOTO';
+  const verifying = verifyFace.isPending;
+  const canSendForApproval = !!face?.refusal.canRequestApproval && !!photo && face.photoUrl === photo.url;
+  const blocked = !photo || !pos || needsCustomer || noLocation || !verifiedOk || submit.isPending;
   const why = !pos ? (posError ?? 'Finding your location…') : !photo ? 'Take your photo' : needsCustomer ? 'Choose the customer'
-    : noLocation ? 'This customer has no location yet' : undefined;
+    : noLocation ? 'This customer has no location yet' : verifying ? 'Verifying your face…'
+      : noMaster ? 'Your Employee Master photo is missing' : !verifiedOk ? 'Your face must match your Employee Master photo first — retake your photo' : undefined;
+  // Sent for Admin approval after the face check failed: nothing to do until they decide.
+  const waiting = me.faceRequests?.find((r) => r.kind === (step === 'in' ? 'CHECK_IN' : 'CHECK_OUT'));
 
   return (
     <div className="space-y-3">
@@ -235,6 +291,11 @@ function TodayCard() {
             </div>
           ) : step === 'done' ? (
             <p className="self-center text-sm text-muted-foreground">You have checked out for today.</p>
+          ) : waiting ? (
+            <p className="self-center rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              Your {step === 'in' ? 'check-in' : 'check-out'} is waiting for Admin approval — your face didn’t match your Employee Master photo.
+              It will be recorded at {fmtDateTime(waiting.startedAt)}, when your first photo was taken, once an Admin approves it.
+            </p>
           ) : (
             <div className="space-y-4">
               {step === 'in' && (
@@ -267,10 +328,16 @@ function TodayCard() {
                 <label className="text-sm font-medium">{step === 'in' ? 'Check-in photo' : 'Check-out photo'} <span className="text-destructive">*</span></label>
                 <div className="flex items-center gap-3">
                   {photo && <img src={photo.url} alt="Your photo" className="size-16 rounded-md border object-cover" />}
-                  <Button type="button" variant="outline" onClick={() => setCameraOpen(true)}>
+                  <Button type="button" variant="outline" disabled={verifying} onClick={() => setCameraOpen(true)}>
                     <Camera className="size-4" /> {photo ? 'Retake photo' : 'Take photo'}
                   </Button>
+                  {verifying && <span className="flex items-center gap-1.5 text-sm text-muted-foreground"><RefreshCw className="size-3.5 animate-spin" /> Verifying your face…</span>}
+                  {verifiedOk && <span className="flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-400"><ScanFace className="size-4" /> Face verified ✓</span>}
                 </div>
+                {face && !verifying && photo && face.photoUrl === photo.url && (
+                  <FaceCheckNotice refusal={face.refusal} sending={submit.isPending}
+                    onRequestApproval={() => submit.mutate({ asException: !!outside && !!exceptionReason.trim(), faceApproval: true })} />
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -291,14 +358,15 @@ function TodayCard() {
                   <p className="text-sm text-amber-900 dark:text-amber-200">{outside}</p>
                   <Textarea rows={2} value={exceptionReason} onChange={(e) => setExceptionReason(e.target.value)}
                     placeholder="If you are at the customer, say why the location doesn't match — an Admin approves or rejects it" />
-                  <Button variant="outline" disabled={!exceptionReason.trim() || !photo || !pos || submit.isPending} onClick={() => submit.mutate(true)}>
+                  <Button variant="outline" disabled={!exceptionReason.trim() || !photo || !pos || !(verifiedOk || canSendForApproval) || submit.isPending}
+                    onClick={() => submit.mutate({ asException: true, faceApproval: !verifiedOk && canSendForApproval })}>
                     Request exception
                   </Button>
                 </div>
               )}
 
               <span title={why}>
-                <Button disabled={blocked} onClick={() => submit.mutate(false)}>
+                <Button disabled={blocked} onClick={() => submit.mutate({})}>
                   {step === 'in' ? <LogIn className="size-4" /> : <LogOut className="size-4" />}
                   {submit.isPending ? 'Saving…' : step === 'in' ? 'Check in' : 'Check out'}
                 </Button>
@@ -310,7 +378,7 @@ function TodayCard() {
 
       <CameraCapture open={cameraOpen} title={step === 'in' ? 'Check-in photo' : 'Check-out photo'}
         onClose={() => setCameraOpen(false)}
-        onCaptured={(blob) => setPhoto({ blob, url: URL.createObjectURL(blob) })} />
+        onCaptured={onPhoto} />
     </div>
   );
 }

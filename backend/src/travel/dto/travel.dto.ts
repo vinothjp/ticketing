@@ -12,6 +12,10 @@ export class StartTripDto {
   @IsNumberString() latitude!: string;
   @IsNumberString() longitude!: string;
   @IsOptional() @IsNumberString() accuracy?: string;
+  /** A Marketing employee's first trip: the face verified ahead of it (POST api/attendance/face-verify). */
+  @IsOptional() @IsString() faceRoundId?: string;
+  /** A Marketing employee's first trip, after the face check failed 5 times: send it for Admin approval. */
+  @IsOptional() @IsIn(['true', 'false']) faceApproval?: string;
 }
 
 export class EndTripDto {

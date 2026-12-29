@@ -17,7 +17,7 @@ import { CustomerProductsService } from '../customer-companies/customer-products
 import { CreateTicketDto } from './dto/create-ticket.dto';
 import { UpdateTicketDto } from './dto/update-ticket.dto';
 import { CreateWorklogDto, UpdateWorklogDto } from './dto/worklog.dto';
-import { SETTLED_TASK_STATUSES, TICKET_READY_TASK_STATUSES } from '../tasks/task-status';
+import { SETTLED_TASK_STATUSES, TICKET_READY_TASK_STATUSES, taskBellText } from '../tasks/task-status';
 import { productOffForClient } from '../customer-companies/module-switch';
 import { exportSheet as buildSheet, tenantDateFormat, importTemplate, readSheet, rowReader, asText, errorText, type ImportResult } from '../lib/spreadsheet';
 import { TICKET_IMPORT_COLUMNS, TICKET_IMPORT_NOTES } from './ticket-import-sheet';
@@ -1219,6 +1219,8 @@ export class TicketsService {
         taskDetails: p.description?.trim() || null,
       };
       const taskVars = { by, to, taskCode: p.taskCode, taskTitle: p.taskTitle };
+      // Bells name the task by its description (client request: the description is the task's one text).
+      const what = taskBellText({ description: p.description, title: p.taskTitle });
       const taskAssigneePeople = assignee ? [assignee] : [];
 
       let reached = new Set<string>();
@@ -1232,7 +1234,7 @@ export class TicketsService {
           bell: {
             agent: {
               type: 'TECHNICAL_ASSISTANCE_REQUESTED', title: 'Technical assistance requested',
-              body: `"${p.taskTitle}" on ${label} · from ${by}`, link,
+              body: `"${what}" on ${label} · from ${by}`, link,
             },
           },
           detail: `technical assistance: ${p.taskTitle}`,
@@ -1250,9 +1252,9 @@ export class TicketsService {
         bell: {
           TASK_ASSIGNEE: {
             type: 'TASK_ASSIGNED', title: p.reassigned ? 'Task reassigned to you' : 'Task assigned to you',
-            body: `"${p.taskTitle}" on ${label}`, link,
+            body: `"${what}" on ${label}`, link,
           },
-          agent: { type: 'TASK_ASSIGNED', title: 'Task assigned', body: `"${p.taskTitle}" on ${label} · to ${to}`, link },
+          agent: { type: 'TASK_ASSIGNED', title: 'Task assigned', body: `"${what}" on ${label} · to ${to}`, link },
         },
         detail: `task: ${p.taskTitle}`,
       });

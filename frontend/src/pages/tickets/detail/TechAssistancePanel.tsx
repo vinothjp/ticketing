@@ -230,7 +230,7 @@ function TechAssistancePanel({
   };
   const submit = () => {
     if (!adding) return;
-    if (!task.title.trim()) return toast.error('A task needs a title');
+    if (!task.description.trim()) return toast.error('Describe the task');
     // Assign only stages the task (client request): back to the categories, and
     // Save & close is what raises it.
     patch('tasks', adding.category, task);
@@ -293,7 +293,7 @@ function TechAssistancePanel({
                   </span>
                 </span>
               )}
-              {r.task && pending(`New task “${r.task.title}” — added when you save`)}
+              {r.task && pending(`New task “${r.task.description.trim().split('\n')[0]}” — added when you save`)}
               {e && !r.want && pending('Withdrawn when you save')}
               <span className="ml-auto flex items-center gap-1">
                 {r.task && (
@@ -319,12 +319,9 @@ function TechAssistancePanel({
         <DialogContent>
           <DialogHeader><DialogTitle>Add task · {adding?.label}</DialogTitle></DialogHeader>
           <div className="space-y-4">
+            {/* One field describes a task (client request) — no Title. */}
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">Title</label>
-              <Input value={task.title} onChange={(e) => setTask({ ...task, title: e.target.value })} />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">Description</label>
+              <label className="text-sm font-medium">Description <span className="text-red-600">*</span></label>
               <Textarea rows={3} value={task.description} onChange={(e) => setTask({ ...task, description: e.target.value })}
                 placeholder="What does this task involve?" />
             </div>
@@ -353,7 +350,7 @@ function TechAssistancePanel({
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setAdding(null)}>Cancel</Button>
-            <Button onClick={submit} disabled={!task.title.trim()}>
+            <Button onClick={submit} disabled={!task.description.trim()}>
               Assign
             </Button>
           </DialogFooter>

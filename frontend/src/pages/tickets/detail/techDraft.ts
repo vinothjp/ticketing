@@ -98,8 +98,8 @@ export const techChangeCount = (c: TechChanges) =>
 
 const postTask = (ticketId: string, techAssistanceId: string, t: NewTechTask) =>
   api.post(`/api/tickets/${ticketId}/tasks`, {
-    title: t.title.trim(),
-    description: t.description.trim() || undefined,
+    // One field describes a task (client request): the server derives its title from it.
+    description: t.description.trim(),
     estimatedHours: t.estimate.trim() ? Number(t.estimate) : undefined,
     dueDate: t.dueDate || undefined,
     techAssistanceId,

@@ -90,8 +90,10 @@ interface Item {
  */
 export default function ResourcePlannerDialog({
   open, onOpenChange, ticketId, ticketNumber, canCreate = false, usesTransports = false,
-  draft, onConfirm, onChanged, initialDate, initialAt, ticketPicker = false, techMode = false, techCategory,
+  draft, onConfirm, onChanged, initialDate, initialAt, ticketPicker = false, techMode = false, techCategory, inline = false,
 }: {
+  /** Shown in place on a page (the sidebar's Resource Planner screen) instead of as a window. */
+  inline?: boolean;
   /** Open with "Assign to technical team" ticked (the Details tab's box, a technical task's re-plan). */
   techMode?: boolean;
   /** …on this category (else All tech departments). */
@@ -133,7 +135,7 @@ export default function ResourcePlannerDialog({
   const [edit, setEdit] = useState<{ block: PlannerBlock; minutes: number } | null>(null);
   // A stretch being dragged: the item and the length under the pointer.
   const [resize, setResize] = useState<{ key: string; minutes: number } | null>(null);
-  const [form, setForm] = useState({ title: '', description: '', trRequired: false, techCategory: '' });
+  const [form, setForm] = useState({ description: '', trRequired: false, techCategory: '' });
   // "Assign to technical team" (client request): the rows become the technical
   // roster — every category's lead, then each category's consultants, then the
   // product's Technical consultants and the client's Technical defaults.
@@ -155,7 +157,7 @@ export default function ResourcePlannerDialog({
   useEffect(() => {
     if (!open) return;
     setPending(null); setEdit(null); setResize(null); setDate(initialDate); setPage(0); setQ(''); setDept(''); setMgr(''); setOver(null);
-    setForm({ title: '', description: '', trRequired: false, techCategory: '' });
+    setForm({ description: '', trRequired: false, techCategory: '' });
     setCust(''); setMod(''); setTq('');
     setTech(techMode); setTechCat(techCategory ?? '');
     replanSeeded.current = false;
@@ -273,7 +275,7 @@ export default function ResourcePlannerDialog({
           out.push({
             key: PENDING, row: pending.row, pieces: d.pieces,
             label: pending.source === 'ticket' ? pending.ticket?.ticketNumber ?? ticketNumber ?? 'New task' : draft?.label ?? 'New task',
-            title: pending.source === 'ticket' ? form.title || 'New task' : draft?.title ?? '',
+            title: pending.source === 'ticket' ? form.description.trim().split('\n')[0] || 'New task' : draft?.title ?? '',
             description: pending.source === 'ticket' ? form.description : draft?.description,
             status: 'OPEN', thisTicket: true, agentNames: [], canMove: !pastDay, canResize: !pastDay, technical: techOn,
             startDate: pending.date, startMinute: pending.startMinute, minutes: len, minutesBefore: d.before,
@@ -285,7 +287,7 @@ export default function ResourcePlannerDialog({
     return out;
     // `onDay` reads `day` only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, draft, pending, pendingLayout, resize, edit, cols, day, pastDay, ticketNumber, form.title, form.description, techOn]);
+  }, [data, draft, pending, pendingLayout, resize, edit, cols, day, pastDay, ticketNumber, form.description, techOn]);
 
   const byRow = useMemo(() => {
     const m = new Map<string, Item[]>();
@@ -537,12 +539,12 @@ export default function ResourcePlannerDialog({
   const createFromChip = async () => {
     const forTicket = pending?.ticket?.id ?? ticketId;
     if (!pending || !forTicket) return;
-    if (!form.title.trim()) { toast.error('A task needs a title'); return; }
+    if (!form.description.trim()) { toast.error('Describe the task'); return; }
     setSaving(true);
     try {
       const res = await api.post(`/api/tickets/${forTicket}/tasks`, {
-        title: form.title.trim(),
-        description: form.description.trim() || undefined,
+        // One field describes a task (client request): the server derives its title from it.
+        description: form.description.trim(),
         trRequired: (pendingTransports && form.trRequired) || undefined,
         assigneeUserId: pending.row,
         plan: { date: pending.date, startMinute: pending.startMinute, minutes: pending.minutes },
@@ -552,7 +554,7 @@ export default function ResourcePlannerDialog({
       const n = res.data?.taskNumber;
       toast.success(`${pending.ticket ? `${pending.ticket.ticketNumber} · ` : ''}Task ${n ? `T-${String(n).padStart(3, '0')} ` : ''}created for ${staffName(pending.row)}`);
       setPending(null);
-      setForm({ title: '', description: '', trRequired: false, techCategory: '' });
+      setForm({ description: '', trRequired: false, techCategory: '' });
       refresh();
       qc.invalidateQueries({ queryKey: ['tickets', forTicket] });
       qc.invalidateQueries({ queryKey: ['ticket-tech', forTicket] });
@@ -608,16 +610,12 @@ export default function ResourcePlannerDialog({
     </span>
   );
 
-  return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) { drag.current = null; setTip(null); } onOpenChange(o); }}>
-      {/* Centred on the content area, beside the sidebar (client request) —
-          --app-content-left is the sidebar's width, published by Layout. */}
-      <DialogContent className={ticketPicker
-        // From the Tickets list: the whole screen (client request).
-        ? 'left-0 top-0 flex h-svh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-3 overflow-hidden rounded-none border-0 sm:max-w-none'
-        : 'left-[calc(var(--app-content-left)+(100vw-var(--app-content-left))/2)] flex h-[calc(100svh-3rem)] w-[min(calc(100vw-var(--app-content-left)-3rem),max(64vw,52rem))] max-w-none flex-col gap-3 overflow-hidden sm:max-w-none'}>
-        <DialogHeader className="flex-row flex-wrap items-center gap-3 space-y-0 pr-8 text-left">
-          <DialogTitle className="shrink-0">Resource planner</DialogTitle>
+  const body = (
+      <>
+        <DialogHeader className={`flex-row flex-wrap items-center gap-3 space-y-0 text-left ${inline ? '' : 'pr-8'}`}>
+          {inline
+            ? <h1 className="shrink-0 text-lg leading-none font-semibold">Resource planner</h1>
+            : <DialogTitle className="shrink-0">Resource planner</DialogTitle>}
           {showChip && (
             <div
               draggable={!pastDay}
@@ -804,13 +802,10 @@ export default function ResourcePlannerDialog({
                           )}
                     </div>
                   )}
+                  {/* One field describes a task (client request) — no Title. */}
                   <div className="space-y-1">
-                    <Label htmlFor="rp-title" className="text-xs">Title <span className="text-red-600">*</span></Label>
-                    <Input id="rp-title" autoFocus className="h-8 text-sm" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="What has to be done" />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="rp-desc" className="text-xs">Description</Label>
-                    <Textarea id="rp-desc" rows={3} className="min-h-0 text-sm" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                    <Label htmlFor="rp-desc" className="text-xs">Description <span className="text-red-600">*</span></Label>
+                    <Textarea id="rp-desc" autoFocus rows={4} className="min-h-0 text-sm" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What has to be done" />
                   </div>
                   {pendingTransports && (
                     <label className="flex items-center gap-2 text-xs">
@@ -822,7 +817,7 @@ export default function ResourcePlannerDialog({
               )}
               <div className="mt-auto flex gap-2">
                 {pending.source === 'ticket' ? (
-                  <Button size="sm" className="flex-1" onClick={createFromChip} disabled={saving || !form.title.trim() || !pendingWhen || (techOn && !pendingCategory)}>{saving ? 'Creating…' : 'Create task'}</Button>
+                  <Button size="sm" className="flex-1" onClick={createFromChip} disabled={saving || !form.description.trim() || !pendingWhen || (techOn && !pendingCategory)}>{saving ? 'Creating…' : 'Create task'}</Button>
                 ) : (
                   <Button size="sm" className="flex-1" onClick={confirm} disabled={saving || !pendingWhen}>
                     {saving ? 'Saving…' : draft?.kind === 'new' ? 'Confirm & create' : 'Save slot'}
@@ -940,6 +935,22 @@ export default function ResourcePlannerDialog({
           </div>,
           document.body,
         )}
+      </>
+  );
+
+  // The sidebar's Resource Planner screen (client request): the same planner,
+  // in the content area under the tabs rather than over the whole app.
+  if (inline) return <div className="flex h-[calc(100svh-9.5rem)] min-h-[32rem] flex-col gap-3">{body}</div>;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) { drag.current = null; setTip(null); } onOpenChange(o); }}>
+      {/* Centred on the content area, beside the sidebar (client request) —
+          --app-content-left is the sidebar's width, published by Layout. */}
+      <DialogContent className={ticketPicker
+        // From the Tickets list: the whole screen (client request).
+        ? 'left-0 top-0 flex h-svh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-3 overflow-hidden rounded-none border-0 sm:max-w-none'
+        : 'left-[calc(var(--app-content-left)+(100vw-var(--app-content-left))/2)] flex h-[calc(100svh-3rem)] w-[min(calc(100vw-var(--app-content-left)-3rem),max(64vw,52rem))] max-w-none flex-col gap-3 overflow-hidden sm:max-w-none'}>
+        {body}
       </DialogContent>
     </Dialog>
   );

@@ -30,6 +30,7 @@ import SlaPolicyPage from './pages/SlaPolicyPage';
 import ChannelsPage from './pages/ChannelsPage';
 import CreateTicketPage from './pages/tickets/CreateTicketPage';
 import TicketListPage from './pages/tickets/TicketListPage';
+import ResourcePlannerPage from './pages/tickets/ResourcePlannerPage';
 import TicketDetailPage from './pages/tickets/TicketDetailPage';
 import SspTicketListPage from './pages/ssp-tickets/SspTicketListPage';
 import SspTicketDetailPage from './pages/ssp-tickets/SspTicketDetailPage';
@@ -147,6 +148,7 @@ export default function App() {
                           <Route path="/tickets/new" element={<CreateTicketPage />} />
                           <Route path="/tickets/:id" element={<TicketDetailPage />} />
                           <Route path="/tickets" element={<TicketListPage />} />
+                          <Route path="/resource-planner" element={<RoleGate allow={isStaff} redirectTo="/tickets"><ResourcePlannerPage /></RoleGate>} />
                           <Route path="/ssp-closed-tickets/:id" element={<RoleGate allow={seesSspTickets} redirectTo="/tickets"><SspTicketDetailPage /></RoleGate>} />
                           <Route path="/ssp-closed-tickets" element={<RoleGate allow={seesSspTickets} redirectTo="/tickets"><SspTicketListPage /></RoleGate>} />
                           <Route path="/knowledge-base" element={<KnowledgeBasePage />} />

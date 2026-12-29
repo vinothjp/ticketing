@@ -21,6 +21,8 @@ import {
   UNRESOLVED_TASK_STATUS,
   DEFAULT_NOT_FINISHED_REASONS,
   NOT_FINISHED_REASON_LIST,
+  taskBellText,
+  taskTitleFrom,
 } from './task-status';
 import {
   categoryLabels, categoryTeam, functionalPool, plannerPool, techAssistanceEnabled, technicalTaskTeam, TECH_COMPLETED, TECH_OPEN,
@@ -486,6 +488,12 @@ export class TasksService {
   }
 
   async create(ticketId: string, clientId: string, dto: CreateTaskDto, actorId: string, viewer: TicketViewer) {
+    // One field describes a task (client request): the description, required —
+    // a title sent alone (an older client) stands in for it. The stored title is
+    // derived from it, so every screen, email and History line keeps reading one.
+    const description = (dto.description?.trim() || dto.title?.trim() || '');
+    if (!description) throw new BadRequestException('Describe the task');
+    dto = { ...dto, description, title: taskTitleFrom(description) };
     const ticket = await this.tickets.findOne(ticketId, clientId, viewer);
     this.tickets.assertNotHeld(ticket);
     await this.tickets.assertTicketOpen(ticket, clientId);
@@ -607,7 +615,7 @@ export class TasksService {
       data: {
         ticketId,
         taskNumber: (last._max.taskNumber ?? 0) + 1,
-        title: dto.title,
+        title: dto.title!,
         description: dto.description,
         technicalAssistance: technical,
         techAssistanceId: entry?.id,
@@ -761,6 +769,7 @@ export class TasksService {
     // raised it — and the resolution notes to whoever did it — its assignee or
     // judge. Each side reads the other's.
     const descriptionChanges = dto.description !== undefined && dto.description !== (existing.description ?? '');
+    if (descriptionChanges && !dto.description!.trim()) throw new BadRequestException('A task needs a description');
     if (descriptionChanges && !isAdmin && existing.createdBy !== viewer.id
       && !(await this.ownsTicket(ticketId, viewer.id))) {
       throw new ForbiddenException("Only the ticket's functional side or whoever raised this task can change its description");
@@ -890,8 +899,9 @@ export class TasksService {
     const task = await this.prisma.ticketTask.update({
       where: { id: taskId },
       data: {
-        ...(dto.title !== undefined && { title: dto.title }),
-        ...(dto.description !== undefined && { description: dto.description }),
+        ...(dto.title !== undefined && !descriptionChanges && { title: dto.title }),
+        // The title follows the description (client request: one field describes a task).
+        ...(descriptionChanges && { description: dto.description!.trim(), title: taskTitleFrom(dto.description!) }),
         ...(notesChange && { resolutionNotes: dto.resolutionNotes!.trim() || null }),
         ...(dto.assigneeUserId !== undefined && {
           assigneeUserId: dto.assigneeUserId || null,
@@ -997,7 +1007,8 @@ export class TasksService {
         type: resolved ? 'TASK_RESOLVED' : 'TASK_UNRESOLVED',
         title: resolved ? 'Task resolved — mark it completed'
           : movingTo === NOT_COMPLETED_TASK_STATUS ? 'Task unable to complete' : 'Task not resolved',
-        body: resolved ? `"${task.title}" — ${existing.assigneeName ?? 'the consultant'} has finished it` : `"${task.title}" — ${outcomeNote}`,
+        // Bells name a task by its description (client request: the description is the task's one text).
+        body: resolved ? `"${taskBellText(task)}" — ${existing.assigneeName ?? 'the consultant'} has finished it` : `"${taskBellText(task)}" — ${outcomeNote}`,
         link: `/tickets/${ticketId}?tab=tasks`,
       });
     }

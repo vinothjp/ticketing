@@ -7,7 +7,10 @@ import { TASK_STATUSES } from '../task-status';
 import { NewTaskPlanDto } from '../../resource-planner/dto/planner.dto';
 
 export class CreateTaskDto {
-  @IsString() @IsNotEmpty() title: string;
+  // One field describes a task (client request): the description, required. The
+  // stored title is derived from it (`taskTitleFrom`); a title sent alone (an
+  // older client such as the mobile app) stands in for the description.
+  @IsOptional() @IsString() title?: string;
   @IsOptional() @IsString() description?: string;
   @IsOptional() @IsString() assigneeUserId?: string;
   @IsOptional() @IsDateString() dueDate?: string;

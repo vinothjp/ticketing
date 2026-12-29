@@ -14,6 +14,7 @@ import {
   validateTemplate, zonedDayMinute, zonedInstant, type PlannerTemplate,
 } from './planner-rules';
 import { placeTask, plannerSettings } from './planner-placement';
+import { taskBellText } from '../tasks/task-status';
 import type { PlanTaskDto, PlannerTemplateDto } from './dto/planner.dto';
 
 export type PlannerActor = { id: string; clientId: string; roles: string[] };
@@ -475,7 +476,7 @@ export class ResourcePlannerService {
         clientId: actor.clientId,
         type: 'TASK_REPLANNED',
         title: `${task.ticket.ticketNumber} ${code(task.taskNumber)} ${what} on the resource planner`,
-        body: `"${task.title}" (${nameOf(newAssignee ?? task.assigneeUserId)}) is now ${placed.text} — by ${nameOf(actor.id)}`,
+        body: `"${taskBellText(task)}" (${nameOf(newAssignee ?? task.assigneeUserId)}) is now ${placed.text} — by ${nameOf(actor.id)}`,
         ticketId: task.ticket.id,
       });
     }

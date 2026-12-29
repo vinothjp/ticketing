@@ -33,7 +33,9 @@ export interface Task {
   id: string;
   /** Per-ticket sequence, shown as T-001. Null only on rows that predate the column. */
   taskNumber?: number | null;
+  /** Derived from the description (client request: one field describes a task). */
   title: string;
+  description?: string | null;
   status: string;
   assigneeUserId?: string | null;
   assigneeName?: string | null;
@@ -119,7 +121,6 @@ export default function TasksTab({
   // A status picked in the grid is not written here: it is handed to the edit
   // dialog, which is where the time spent on the move is entered.
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
-  const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [assignee, setAssignee] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -281,7 +282,7 @@ export default function TasksTab({
   };
   const closeAdd = () => {
     setAddOpen(false);
-    setTitle(''); setDescription(''); setAssignee(''); setDueDate(''); setTechnical(false); setTrRequired(false);
+    setDescription(''); setAssignee(''); setDueDate(''); setTechnical(false); setTrRequired(false);
     setForEntry(''); setFollowsTask(null);
   };
   const openAdd = () => {
@@ -294,7 +295,7 @@ export default function TasksTab({
   const followUp = (t: Task) => {
     setFollowsTask(t);
     setForEntry(t.techAssistanceId ?? '');
-    setTitle(t.title);
+    setDescription(t.description?.trim() || t.title);
     setAssignee('');
     setAddOpen(true);
   };
@@ -319,8 +320,8 @@ export default function TasksTab({
   const technicalAdd = !!forEntry || addsAsLead || technical;
   const create = useMutation({
     mutationFn: (slot: PlannerSlot | null) => api.post(`/api/tickets/${ticketId}/tasks`, {
-      title,
-      description: description.trim() || undefined,
+      // One field describes a task (client request): the server derives its title from it.
+      description: description.trim(),
       // Planned: the block's length is the estimate (the server sets it).
       assigneeUserId: slot?.assigneeUserId ?? (assignee || undefined),
       dueDate: dueDate || undefined,
@@ -340,13 +341,13 @@ export default function TasksTab({
     // The planner shows the refusal and stays open on the slot.
   });
   /**
-   * Add task's **Create** (client request): title and assignee are required,
+   * Add task's **Create** (client request): description and assignee are required,
    * and the task goes to the Resource planner — dropped on the assignee's (or
    * another offered person's) free slots and stretched to its length, which is
    * its estimate. It is created when that slot is confirmed.
    */
   const startPlanning = () => {
-    if (!title.trim()) return toast.error('A task needs a title');
+    if (!description.trim()) return toast.error('Describe the task');
     if (!assignee) return toast.error('Pick an assignee — every task is planned on someone’s row');
     if (technicalAdd) {
       create.mutate(null, { onError: (e: any) => toast.error(e.response?.data?.message || 'Error creating task') });
@@ -354,7 +355,7 @@ export default function TasksTab({
     }
     const who = addTeam.find((u) => u.id === assignee) ?? (techLead.data?.lead?.id === assignee ? techLead.data.lead : null);
     setPlanFor({
-      kind: 'new', title: title.trim(), description: description.trim() || null,
+      kind: 'new', title: description.trim().split('\n')[0].slice(0, 120), description: description.trim(),
       assigneeUserId: assignee, assigneeName: who ? (who.name?.trim() || who.username) : 'the assignee', label: 'New task',
       allowedAssignees: addTeam.map((u) => u.id),
     });
@@ -516,12 +517,9 @@ export default function TasksTab({
                   A technical task — labelled Tech, given to you or one of your consultants, and reviewed by you.
                 </p>
               )}
+              {/* One field describes a task (client request) — no Title. */}
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">Title</label>
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Order replacement part" />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium">Description</label>
+                <label className="text-sm font-medium">Description <span className="text-red-600">*</span></label>
                 <Textarea
                   rows={3}
                   value={description}
@@ -589,7 +587,7 @@ export default function TasksTab({
             </div>
             <DialogFooter>
               <Button variant="ghost" onClick={closeAdd}>Cancel</Button>
-              <Button onClick={startPlanning} disabled={!title.trim() || create.isPending}
+              <Button onClick={startPlanning} disabled={!description.trim() || create.isPending}
                 title={technicalAdd ? undefined : 'Opens the Resource planner — the task is created once it is placed there'}>
                 Create
               </Button>

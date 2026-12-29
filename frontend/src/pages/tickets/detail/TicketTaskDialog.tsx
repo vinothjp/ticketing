@@ -114,7 +114,6 @@ export default function TicketTaskDialog({
   canDelete: (task: Task) => boolean;
 }) {
   const qc = useQueryClient();
-  const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [resolution, setResolution] = useState('');
   // A status picked *here*. The move queued by the grid arrives as a prop, so the
@@ -153,7 +152,6 @@ export default function TicketTaskDialog({
   // time and would wipe whatever is half-typed.
   const savedText = JSON.stringify([task?.title, task?.description, task?.resolutionNotes]);
   useEffect(() => {
-    setTitle(task?.title ?? '');
     setDescription(task?.description ?? '');
     setResolution(task?.resolutionNotes ?? '');
   }, [savedText]);
@@ -224,7 +222,6 @@ export default function TicketTaskDialog({
   const fieldChanges = (): Record<string, unknown> => {
     if (!task) return {};
     const c: Record<string, unknown> = {};
-    if (title.trim() !== (task.title ?? '').trim()) c.title = title.trim();
     if (description.trim() !== (task.description ?? '').trim()) c.description = description.trim();
     if (resolution.trim() !== (task.resolutionNotes ?? '').trim()) c.resolutionNotes = resolution.trim();
     if (assigneeNow !== (task.assigneeUserId ?? '')) c.assigneeUserId = assigneeNow;
@@ -334,7 +331,6 @@ export default function TicketTaskDialog({
     setAssigneeDraft(null);
     setDueDraft(null);
     setTrDraft(null);
-    setTitle(task?.title ?? '');
     setDescription(task?.description ?? '');
     setResolution(task?.resolutionNotes ?? '');
   };
@@ -391,7 +387,8 @@ export default function TicketTaskDialog({
 
   const save = () => {
     if (!task || !dirty) return;
-    if (!title.trim()) return toast.error('A task needs a title');
+    // One field describes a task (client request): the description can't be emptied.
+    if (fieldChanges().description !== undefined && !description.trim()) return toast.error('A task needs a description');
     // Resolution notes are required on a technical task's Resolved / Completed —
     // on the move there, and on any later edit of them (mirrors the API).
     if (showsResolution && !resolution.trim() && (pending || fieldChanges().resolutionNotes !== undefined)) {
@@ -448,15 +445,6 @@ export default function TicketTaskDialog({
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : (
           <div className="-mx-1 space-y-5 overflow-y-auto px-1">
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">Title</label>
-              <Input
-                value={title}
-                disabled={!editable}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </div>
-
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">Status</label>

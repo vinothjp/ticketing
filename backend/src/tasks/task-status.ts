@@ -80,3 +80,19 @@ export const DEFAULT_NOT_FINISHED_REASONS = [
   'Not enough time',
   'Other',
 ];
+
+/**
+ * A task is described by one field (client request): the title every screen,
+ * email and History line still reads is derived from the description — its first
+ * line, cut to 120 characters.
+ */
+export function taskTitleFrom(description: string): string {
+  const line = description.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
+  return line.length > 120 ? `${line.slice(0, 119).trimEnd()}…` : line;
+}
+
+/** A bell's short text for a task: its description on one line (else its title). */
+export function taskBellText(t: { description?: string | null; title: string }): string {
+  const text = (t.description?.trim() || t.title).replace(/\s+/g, ' ');
+  return text.length > 140 ? `${text.slice(0, 139).trimEnd()}…` : text;
+}

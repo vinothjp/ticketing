@@ -46,6 +46,7 @@ import {
   Network,
   Truck,
   Archive,
+  CalendarRange,
 } from 'lucide-react';
 import WorkTabs from './WorkTabs';
 import { useWorkTabs } from './useWorkTabs';
@@ -136,6 +137,8 @@ const tenantNavGroups: NavGroup[] = [
         ],
       },
       { to: '/tickets', label: 'Tickets', icon: Ticket },
+      // A shortcut to the Tickets list's full-screen Resource planner (client request) — staff only.
+      { to: '/resource-planner', label: 'Resource Planner', icon: CalendarRange },
       // Tickets closed in the previous system (SSP), read-only (client request).
       // Tickets closed in this app stay on Tickets.
       { to: '/ssp-closed-tickets', label: 'SSP Closed Tickets', icon: Archive },

@@ -150,6 +150,8 @@ model Client {
   notificationRulesVersion   Int      @default(1)
   // Email Configuration events switched off (client request): such an event sends nothing — no email, no bell.
   disabledNotificationEvents String[] @default([])
+  /// Email Configuration: per event, the starred recipient who goes in To — everyone else emailed is CC'd on one email (client request). {} = separate emails.
+  notificationMainRecipients Json @default("{}")
   // Helpdesk email (Organization screen): CC'd on every ticket email — one copy
   // per email event, never once per recipient. Null = no CC.
   helpdeskEmail        String?

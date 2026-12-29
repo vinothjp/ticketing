@@ -4,7 +4,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import { MailerService } from '../mail/mailer.service';
 import type { BugNotificationEvent } from '../notification-rules/notification-vocab';
-import { planDelivery, rolesNamed, type NotifyPerson, type PersonRole } from '../tickets/ticket-notify';
+import { planDelivery, recipientsInOrder, rolesNamed, splitOneEmail, type Delivery, type NotifyPerson, type PersonRole } from '../tickets/ticket-notify';
+import { ONE_EMAIL_RECIPIENT } from '../email-templates/one-email-defaults';
 import { portalLink, renderLetter } from '../lib/letter-email';
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import type { EmailTemplateContent } from '../email-templates/email-template-types';
@@ -102,6 +103,31 @@ export class BugNotifyService {
       // The fix notes only while they describe the current fix — not on a reopened bug.
       resolution: bug.status === 'FIXED' || bug.status === 'CLOSED' ? bug.resolution : null,
     };
+    // A starred event (client request): one email — the starred recipient in To, the rest on CC.
+    const one = splitOneEmail(mails, await this.rules.mainFor(clientId, event, rows), recipientsInOrder(rows), null);
+    if (one) {
+      const addresses = (ds: Delivery[]) => [...new Map(ds.map((d) => [d.person.email!.trim().toLowerCase(), d.person.email!.trim()])).values()];
+      const to = addresses(one.to);
+      const lower = new Set(to.map((a) => a.toLowerCase()));
+      const cc = addresses(one.cc).filter((a) => !lower.has(a.toLowerCase()));
+      try {
+        const c = this.templates.compose(await this.templates.effective(clientId, event, ONE_EMAIL_RECIPIENT, ctx.variant ?? ''), vars, facts);
+        const { html, text } = renderLetter({
+          greetName: one.to.length === 1 ? nameOf(one.to[0].person) : null, fallbackGreeting: 'All',
+          intro: c.intro, table: c.table, sections: c.sections, outro: c.outro, thanks: c.thanks, signOff: c.signOff,
+          link: c.linkLabel ? { label: c.linkLabel, url: portalLink(link) } : undefined,
+          orgName: org?.name,
+        });
+        await this.mailer.sendMail({
+          to: to.join(', '), ...(cc.length ? { cc: cc.join(', ') } : {}),
+          subject: c.subject || `[${ctx.bellTitle}] - ${bug.bugNumber}`, html, text,
+        }, clientId);
+      } catch (err) {
+        this.logger.error(`Failed to email ${event} for ${bug.bugNumber}`, err instanceof Error ? err.stack : String(err));
+      }
+      return;
+    }
+
     const cache = new Map<string, EmailTemplateContent>();
     const seen = new Set<string>();
     for (const d of mails) {

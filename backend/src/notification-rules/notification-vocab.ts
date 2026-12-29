@@ -223,7 +223,84 @@ export const DEFAULT_RULES: NotificationRuleInput[] = [
  * when its version is below the one the event arrived in — never again, so an
  * admin who deletes them afterwards is not overridden.
  */
-export const NOTIFICATION_RULES_VERSION = 10;
+export const NOTIFICATION_RULES_VERSION = 11;
+
+/**
+ * The starred recipient per event out of the box (client request): one email,
+ * this recipient in To, everyone else emailed on CC. A tenant gets these when
+ * seeded, and an existing one once on the upgrade to `STARS_ADDED_IN` — only
+ * for an event it has no star on yet, and only where its rows email that
+ * recipient. Changed on the screen afterwards, they stay as the admin left them.
+ * Mirrored in `frontend/src/pages/email-config/notificationMeta.ts`.
+ */
+export const STARS_ADDED_IN = 11;
+export const DEFAULT_MAIN_RECIPIENTS: Partial<Record<AnyNotificationEvent, NotificationRecipient>> = {
+  // Tickets: the person who acts on it next, else the client it is about.
+  TICKET_CREATED: 'ASSIGNED_AGENT',
+  TICKET_ASSIGNED: 'ASSIGNED_AGENT',
+  TICKET_REASSIGNED: 'NEW_ASSIGNED_AGENT',
+  TICKET_ACCEPTED: 'REQUESTOR',
+  INFO_REQUESTED: 'REQUESTOR',
+  REQUESTER_RESPONDED: 'ASSIGNED_AGENT',
+  TICKET_IN_PROGRESS: 'REQUESTOR',
+  TICKET_RESOLVED: 'REQUESTOR',
+  TICKET_REOPENED: 'ASSIGNED_AGENT',
+  TICKET_CLOSED: 'REQUESTOR',
+  SLA_BREACHED: 'ASSIGNED_AGENT',
+  TICKET_ESCALATED: 'PROJECT_MANAGER',
+  TASK_ASSIGNED: 'TASK_ASSIGNEE',
+  TECHNICAL_ASSISTANCE_REQUESTED: 'TECHNICAL_LEAD',
+  // Change Requests: whoever has to decide or act.
+  CR_RAISED: 'TENANT_ADMINS',
+  CR_CREATED: 'CLIENT_ADMIN',
+  CR_CHARGE_SENT: 'CLIENT_ADMIN',
+  CR_CHARGE_RESENT: 'CLIENT_ADMIN',
+  CR_REVIEWED_FREE: 'CLIENT_ADMIN',
+  CR_FSD_AGENT_ASSIGNED: 'FSD_AGENT',
+  CR_AGENT_ASSIGNED: 'FUNCTIONAL_AGENT',
+  CR_CHARGE_ACCEPTED: 'TENANT_ADMINS',
+  CR_CHARGE_REJECTED: 'TENANT_ADMINS',
+  CR_FSD_SENT: 'CLIENT_ADMIN',
+  CR_FSD_APPROVED: 'FSD_AGENT',
+  CR_FSD_REJECTED: 'FSD_AGENT',
+  CR_QUOTE_SENT: 'CLIENT_ADMIN',
+  CR_QUOTE_APPROVED: 'TENANT_ADMINS',
+  CR_QUOTE_REJECTED: 'TENANT_ADMINS',
+  CR_MESSAGE_POSTED: 'FUNCTIONAL_AGENT',
+  CR_TASK_ASSIGNED: 'TASK_ASSIGNEE',
+  CR_UAT_STARTED: 'FUNCTIONAL_AGENT',
+  CR_UAT_CLOSED: 'FUNCTIONAL_AGENT',
+  CR_DEFECT_RAISED: 'FUNCTIONAL_AGENT',
+  CR_DEFECT_ASSIGNED: 'DEFECT_ASSIGNEE',
+  CR_REVIEW_SUBMITTED: 'FUNCTIONAL_AGENT',
+  CR_CLOSED: 'CLIENT_ADMIN',
+  // Bug reports
+  BUG_REPORTED: 'DEVELOPER',
+  BUG_IN_PROGRESS: 'BUG_REPORTER',
+  BUG_FIXED: 'BUG_REPORTER',
+  BUG_CLOSED: 'DEVELOPER',
+  BUG_REOPENED: 'DEVELOPER',
+  BUG_COMMENTED: 'DEVELOPER',
+  // Leave & Permission
+  LEAVE_REQUESTED: 'LEAVE_APPROVER',
+  LEAVE_APPROVED: 'LEAVE_EMPLOYEE',
+  LEAVE_REJECTED: 'LEAVE_EMPLOYEE',
+  LEAVE_CANCELLED: 'LEAVE_EMPLOYEE',
+  LEAVE_RECORDED: 'LEAVE_EMPLOYEE',
+  LEAVE_CANCEL_REQUESTED: 'LEAVE_APPROVER',
+  LEAVE_CANCEL_APPROVED: 'LEAVE_EMPLOYEE',
+  LEAVE_CANCEL_REJECTED: 'LEAVE_EMPLOYEE',
+};
+
+/** The default stars that fit a tenant's rows: on an event they email that recipient on. */
+export function starsFor(rules: { event: string; recipients: string[]; email: boolean }[], have: Record<string, string> = {}) {
+  const out: Record<string, string> = { ...have };
+  for (const [event, who] of Object.entries(DEFAULT_MAIN_RECIPIENTS)) {
+    if (out[event] || !who) continue;
+    if (rules.some((r) => r.event === event && r.email && r.recipients.includes(who))) out[event] = who;
+  }
+  return out;
+}
 export const EVENTS_ADDED_IN: Record<number, AnyNotificationEvent[]> = {
   2: ['TASK_ASSIGNED', 'TECHNICAL_ASSISTANCE_REQUESTED'],
   3: [...CR_EVENTS],

@@ -57,6 +57,8 @@ export interface NotifyPerson {
 export interface Delivery {
   person: NotifyPerson;
   role: PersonRole;
+  /** Every role naming this person on the event (the one-email split reads them). */
+  roles: PersonRole[];
   audience: Audience;
   email: boolean;
   bell: boolean;
@@ -97,9 +99,10 @@ export function planDelivery(
         if (key === 'mail:') continue;
         const d = byKey.get(key);
         if (!d) {
-          byKey.set(key, { person: p, role: pr, audience: AUDIENCE[pr], email: r.email, bell: r.bell && !!p.id });
+          byKey.set(key, { person: p, role: pr, roles: [pr], audience: AUDIENCE[pr], email: r.email, bell: r.bell && !!p.id });
           continue;
         }
+        if (!d.roles.includes(pr)) d.roles.push(pr);
         if (ROLE_PRIORITY.indexOf(pr) < ROLE_PRIORITY.indexOf(d.role)) {
           d.role = pr;
           d.audience = AUDIENCE[pr];
@@ -113,6 +116,37 @@ export function planDelivery(
     (a, b) => AUDIENCE_ORDER.indexOf(a.audience) - AUDIENCE_ORDER.indexOf(b.audience),
   );
   return { deliveries, helpdesk };
+}
+
+/** The recipient used on the one email when it has no starred recipient of its own. */
+export const ONE_EMAIL = 'ONE_EMAIL';
+
+/** An event's recipients in the screen's order (rows in order, then each row's recipients). */
+export function recipientsInOrder(rows: RuleRow[]): string[] {
+  return [...new Set(rows.flatMap((r) => r.recipients))];
+}
+
+/**
+ * The one-email split (client request): with a starred recipient the event goes
+ * out as one email — the starred recipient in To, everyone else it emails on CC.
+ * When the starred recipient names nobody here (no agent yet), the next emailed
+ * recipient in the screen's order takes To. `helpdesk` = the helpdesk address is
+ * emailed on this event. Null when the event has no star: separate emails.
+ */
+export function splitOneEmail(
+  mails: Delivery[], main: string | null | undefined, order: string[], helpdesk: string | null,
+): { to: Delivery[]; cc: Delivery[]; helpdeskTo: boolean } | null {
+  if (!main) return null;
+  const tries = [main, ...order.filter((r) => r !== main)];
+  for (const r of tries) {
+    if (r === 'HELPDESK_EMAIL') {
+      if (helpdesk) return { to: [], cc: mails, helpdeskTo: true };
+      continue;
+    }
+    const to = mails.filter((d) => d.roles.includes(r as PersonRole));
+    if (to.length) return { to, cc: mails.filter((d) => !to.includes(d)), helpdeskTo: false };
+  }
+  return mails.length || helpdesk ? { to: mails, cc: [], helpdeskTo: false } : null;
 }
 
 /** The roles any of an event's rows name — only these are worth looking up. */

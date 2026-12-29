@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Mail, Plus, RotateCcw, Search, Trash2, Users, X, Zap } from 'lucide-react';
+import { FileText, Mail, Plus, RotateCcw, Search, Star, Trash2, Users, X, Zap } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,7 +16,7 @@ import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
-  DEFAULT_RULES, EMAIL_ONLY_RECIPIENTS, NOTIFICATION_EVENTS, NOTIFICATION_RECIPIENTS,
+  DEFAULT_MAIN_RECIPIENTS, DEFAULT_RULES, EMAIL_ONLY_RECIPIENTS, NOTIFICATION_EVENTS, NOTIFICATION_RECIPIENTS,
   eventDomain, expandRows, groupRules, recipientLabel,
 } from './email-config/notificationMeta';
 import type { EventDomain, EventRow, EventTarget, NotificationRule } from './email-config/notificationMeta';
@@ -103,13 +103,40 @@ export default function EmailConfigurationPage() {
   const toggleEvent = (event: string, on: boolean) =>
     setOff((xs) => (on ? xs.filter((e) => e !== event) : [...new Set([...xs, event])]));
 
-  const dirty = useMemo(() => (!!saved && canonical(rows) !== savedKey) || offChanged, [rows, saved, savedKey, offChanged]);
+  // The starred recipient per event (client request): one email, the star in To, the rest on CC.
+  const { data: savedMain } = useQuery<Record<string, string>>({
+    queryKey: ['notification-rules', 'main'],
+    queryFn: async () => (await api.get('/api/notification-rules/main-recipients')).data,
+  });
+  const [main, setMain] = useState<Record<string, string>>({});
+  const savedMainKey = savedMain ? JSON.stringify(Object.entries(savedMain).sort()) : '';
+  const [hydratedMainKey, setHydratedMainKey] = useState('');
+  if (savedMain && savedMainKey !== hydratedMainKey) {
+    setHydratedMainKey(savedMainKey);
+    setMain(savedMain);
+  }
+  // A star counts only on a recipient the event still emails.
+  const liveMain = useMemo(() => Object.fromEntries(rows.flatMap((r) =>
+    r.event && main[r.event] && r.targets.some((t) => t.recipient === main[r.event] && t.email) ? [[r.event, main[r.event]]] : [])), [rows, main]);
+  const mainChanged = !!savedMain && JSON.stringify(Object.entries(liveMain).sort()) !== savedMainKey;
+  const toggleStar = (event: string, recipient: string) =>
+    setMain((m) => {
+      const next = { ...m };
+      if (next[event] === recipient) delete next[event];
+      else next[event] = recipient;
+      return next;
+    });
+
+  const dirty = useMemo(() => (!!saved && canonical(rows) !== savedKey) || offChanged || mainChanged, [rows, saved, savedKey, offChanged, mainChanged]);
 
   const save = useMutation({
-    mutationFn: async (rules: NotificationRule[]) => (await api.put('/api/notification-rules', { rules, disabledEvents: off })).data,
+    mutationFn: async (rules: NotificationRule[]) =>
+      (await api.put('/api/notification-rules', { rules, disabledEvents: off, mainRecipients: liveMain })).data,
     onSuccess: (data: NotificationRule[]) => {
       qc.setQueryData(['notification-rules'], data);
       qc.setQueryData(['notification-rules', 'disabled'], off);
+      qc.setQueryData(['notification-rules', 'main'], liveMain);
+      qc.invalidateQueries({ queryKey: ['email-templates'] });
       toast.success('Email configuration saved');
     },
     onError: (e: { response?: { data?: { message?: string | string[] } } }) => {
@@ -152,12 +179,13 @@ export default function EmailConfigurationPage() {
           <h1 className="text-2xl font-bold">Email Configuration</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Who is notified on each ticket and change request event, and how. Emails and bells follow this table; each event's email wording is its template.
+            Star a recipient to send that event as one email: the starred recipient in To, everyone else it emails on CC.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <ScreenHelp />
           {dirty && (
-            <Button variant="outline" onClick={() => { if (saved) setRows(toDraft(saved)); if (savedOff) setOff(savedOff); }} disabled={save.isPending}>
+            <Button variant="outline" onClick={() => { if (saved) setRows(toDraft(saved)); if (savedOff) setOff(savedOff); if (savedMain) setMain(savedMain); }} disabled={save.isPending}>
               Discard
             </Button>
           )}
@@ -193,7 +221,7 @@ export default function EmailConfigurationPage() {
         >
           <Plus className="size-4" /> Add row
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => setRows(toDraft(DEFAULT_RULES))}>
+        <Button variant="ghost" size="sm" onClick={() => { setRows(toDraft(DEFAULT_RULES)); setMain(DEFAULT_MAIN_RECIPIENTS); }}>
           <RotateCcw className="size-4" /> Reset to defaults
         </Button>
 </>)}
@@ -268,8 +296,23 @@ export default function EmailConfigurationPage() {
                   </TableCell>
                   <TableCell className="border-r align-top whitespace-nowrap">
                     <div className="flex flex-col gap-1">
-                      {row.targets.map((t) => (
-                        <div key={t.recipient} className={LINE}>
+                      {row.targets.map((t) => {
+                        const starred = !!row.event && liveMain[row.event] === t.recipient;
+                        return (
+                        <div key={t.recipient} className={`${LINE} gap-1`}>
+                          {/* The star (client request): this recipient in To, everyone else emailed on CC — one email. */}
+                          <button
+                            type="button"
+                            disabled={!row.event || !t.email}
+                            onClick={() => row.event && toggleStar(row.event, t.recipient)}
+                            className={`rounded p-0.5 ${t.email && row.event ? 'hover:bg-amber-100' : 'invisible'}`}
+                            title={starred
+                              ? 'Main recipient: one email to them, everyone else emailed on CC. Click to send separate emails again.'
+                              : 'Make the main recipient: send one email to them, with everyone else emailed on CC'}
+                            aria-label={starred ? `Unstar ${recipientLabel(t.recipient)}` : `Star ${recipientLabel(t.recipient)}`}
+                          >
+                            <Star className={`size-4 ${starred ? 'fill-amber-400 text-amber-500' : 'text-muted-foreground'}`} />
+                          </button>
                           <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
                             {recipientLabel(t.recipient)}
                             <button
@@ -281,8 +324,10 @@ export default function EmailConfigurationPage() {
                               <X className="size-3" />
                             </button>
                           </span>
+                          {starred && <span className="text-[11px] font-medium text-amber-600">To</span>}
                         </div>
-                      ))}
+                        );
+                      })}
                       <div className={LINE}>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>

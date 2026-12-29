@@ -255,12 +255,16 @@ export function renderTicketTemplate(
   templates: Pick<EmailTemplatesService, 'compose'>,
   template: EmailTemplateContent,
   facts: TicketEmailFacts,
-  opts: { vars?: Record<string, string | null | undefined>; extraFacts?: Record<string, string | null | undefined>; linkQuery?: string; greetName: string | null },
+  opts: {
+    vars?: Record<string, string | null | undefined>; extraFacts?: Record<string, string | null | undefined>; linkQuery?: string;
+    greetName: string | null; fallbackGreeting?: string;
+  },
 ): { subject: string; html: string; text: string } {
   const c = templates.compose(template, { ...ticketVars(facts), ...opts.vars }, { ...ticketFactMap(facts), ...opts.extraFacts });
   const base = facts.portalUrl?.trim().replace(/\/$/, '');
   const { html, text } = renderLetter({
     greetName: opts.greetName,
+    fallbackGreeting: opts.fallbackGreeting,
     intro: c.intro,
     table: c.table,
     sections: c.sections,

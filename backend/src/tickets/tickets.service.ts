@@ -31,6 +31,7 @@ import {
 import { formatTenantStamp, renderTicketTemplate, type TicketEmailFacts } from './ticket-email';
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { TICKET_LINK_QUERY } from '../email-templates/ticket-email-defaults';
+import { ONE_EMAIL_RECIPIENT } from '../email-templates/one-email-defaults';
 import type { EmailTemplateContent } from '../email-templates/email-template-types';
 import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
@@ -44,7 +45,7 @@ import { NotificationRulesService } from '../notification-rules/notification-rul
 import type { NotificationEvent } from '../notification-rules/notification-vocab';
 import { assertClientActive } from '../customer-companies/client-open-work';
 import {
-  fallbackBell, planDelivery, rolesNamed,
+  fallbackBell, planDelivery, recipientsInOrder, rolesNamed, splitOneEmail,
   type Audience, type Delivery, type EventBell, type NotifyPerson, type PersonRole,
 } from './ticket-notify';
 
@@ -924,7 +925,9 @@ export class TicketsService {
   ): Promise<void> {
     this.mailQueue = this.mailQueue
       .then(async () => {
-        const cc = await this.ccFor(clientId, message.to, !!opts.helpdesk, !!opts.critical);
+        // A one email carries its own CC (everyone but the To); the helpdesk / critical copies join it.
+        const extra = await this.ccFor(clientId, [message.to, message.cc].filter(Boolean).join(','), !!opts.helpdesk, !!opts.critical);
+        const cc = [message.cc, extra].filter(Boolean).join(', ') || null;
         return this.mailer.sendMail(cc ? { ...message, cc } : message, clientId);
       })
       .then(
@@ -1069,12 +1072,28 @@ export class TicketsService {
       const facts = await this.ticketEmailFacts(clientId, t);
       // Each recipient's email is their template for this event and situation.
       const cache = new Map<string, EmailTemplateContent>();
-      const write = async (recipient: string, greetName: string | null) => {
+      const write = async (recipient: string, greetName: string | null, fallbackGreeting?: string) => {
         if (!cache.has(recipient)) cache.set(recipient, await this.emailTemplates.effective(clientId, event, recipient, ctx.variant ?? ''));
         return renderTicketTemplate(this.emailTemplates, cache.get(recipient)!, facts, {
-          vars: ctx.vars, extraFacts: ctx.extraFacts, linkQuery: TICKET_LINK_QUERY[event], greetName,
+          vars: ctx.vars, extraFacts: ctx.extraFacts, linkQuery: TICKET_LINK_QUERY[event], greetName, fallbackGreeting,
         });
       };
+      // A starred event (client request): one email — the starred recipient in To, the rest on CC.
+      const one = splitOneEmail(mails, await this.notificationRules.mainFor(clientId, event, rows), recipientsInOrder(rows), helpdeskTo);
+      if (one) {
+        const addresses = (ds: Delivery[]) => [...new Map(ds.map((d) => [d.person.email!.trim().toLowerCase(), d.person.email!.trim()])).values()];
+        const to = one.helpdeskTo ? [helpdeskTo!] : addresses(one.to);
+        const lower = new Set(to.map((a) => a.toLowerCase()));
+        const cc = [...addresses(one.cc), ...(helpdeskTo && !one.helpdeskTo ? [helpdeskTo] : [])].filter((a) => !lower.has(a.toLowerCase()));
+        const single = !one.helpdeskTo && one.to.length === 1 ? displayName(one.to[0].person) || null : null;
+        const { subject, html, text } = await write(ONE_EMAIL_RECIPIENT, single, 'All');
+        await this.queueMail(
+          { to: to.join(', '), ...(cc.length ? { cc: [...new Set(cc)].join(', ') } : {}), subject, html, text }, clientId,
+          { critical: !!facts.isCritical },
+        );
+        for (const d of mails) if (d.person.id) reached.add(d.person.id);
+        return reached;
+      }
       const seen = new Set<string>();
       let first = true;
       for (const d of mails) {

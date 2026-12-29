@@ -12,6 +12,7 @@ import {
   TICKET_EMAIL_DEFAULTS, TICKET_EMAIL_FIELDS, TICKET_PLACEHOLDERS, TICKET_VARIANTS, genericTicketEmail,
 } from './ticket-email-defaults';
 import { OTHER_EVENTS, OTHER_EVENT_KEYS, otherFields } from './other-email-defaults';
+import { ONE_EMAIL_RECIPIENT, standardLetter } from './one-email-defaults';
 import {
   TEXT_ROW, fillPlaceholders, type Audience, type EmailFieldDef, type EmailFieldRef, type EmailSection,
   type EmailTemplateContent, type PlaceholderDef,
@@ -201,6 +202,11 @@ export class EmailTemplatesService {
     const d = DOMAINS[domain]!;
     const byVariant = d.defaults[event] ?? {};
     const table = byVariant[variant] ?? byVariant[''] ?? Object.values(byVariant)[0] ?? {};
+    // The one email (a starred event): one standard letter for To and CC alike.
+    if (recipient === ONE_EMAIL_RECIPIENT) {
+      const wording = Object.keys(table).length || !d.generic ? table : { staff: d.generic(event, 'staff'), client: d.generic(event, 'client') };
+      return standardLetter(event, wording);
+    }
     const helpdesk = recipient === 'HELPDESK_EMAIL';
     const audience = audienceOf(recipient);
     const keys = helpdesk ? d.helpdeskOrder : [recipient, audience, ...(d.generic ? [] : FALLBACK[audience].slice(1))];
@@ -335,9 +341,13 @@ export class EmailTemplatesService {
     const d = DOMAINS[domainOf(event)!]!;
     const fixed = d.fixedRecipients?.(event);
     // The full matrix, not forEvent: a switched-off event's templates stay editable.
+    const rows = fixed ? [] : (await this.rules.list(clientId)).filter((r) => r.event === event);
+    // A starred event sends one email to everyone, so it has the one template.
+    const starred = !fixed && (await this.rules.mainFor(clientId, event as never, rows));
     const recipients = fixed
       ? fixed.map((r) => r.key)
-      : [...new Set((await this.rules.list(clientId)).filter((r) => r.event === event && r.email).flatMap((r) => r.recipients))];
+      : starred ? [ONE_EMAIL_RECIPIENT]
+        : [...new Set(rows.filter((r) => r.email).flatMap((r) => r.recipients))];
     return {
       event,
       label: OTHER_EVENTS[event]?.label ?? null,

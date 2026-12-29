@@ -26,8 +26,14 @@ export class NotificationRulesController {
     return this.service.disabledEvents(req.user.clientId);
   }
 
+  /** The starred recipient per event — one email, the rest on CC (declared before any param route). */
+  @Get('main-recipients')
+  mainRecipients(@Request() req: AuthedRequest) {
+    return this.service.mainRecipients(req.user.clientId);
+  }
+
   @Put()
   save(@Request() req: AuthedRequest, @Body() dto: SaveNotificationRulesDto) {
-    return this.service.save(req.user.clientId, dto.rules, dto.disabledEvents);
+    return this.service.save(req.user.clientId, dto.rules, dto.disabledEvents, dto.mainRecipients);
   }
 }

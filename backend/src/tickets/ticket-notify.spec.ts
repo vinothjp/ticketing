@@ -1,4 +1,4 @@
-import { planDelivery } from './ticket-notify';
+import { planDelivery, recipientsInOrder, splitOneEmail } from './ticket-notify';
 
 const agent = { id: 'agent-1', email: 'a1@provider.test' };
 const client = { id: 'contact-1', email: 'ada@acme.test' };
@@ -45,5 +45,41 @@ describe('planDelivery — the Email Configuration rows, per person', () => {
     );
     expect(helpdesk).toBe(false);
     expect(deliveries.map((d) => d.person.id)).toEqual(['contact-1', 'admin-2']);
+  });
+});
+
+describe('splitOneEmail', () => {
+  const rows = [
+    { recipients: ['REQUESTOR', 'HELPDESK_EMAIL'], email: true, bell: true },
+    { recipients: ['ASSIGNED_AGENT', 'TENANT_ADMINS'], email: true, bell: false },
+  ];
+  const people = {
+    REQUESTOR: [{ id: 'contact-1', email: 'client@acme.test' }],
+    TENANT_ADMINS: [{ id: 'admin-1', email: 'admin@p.test' }],
+  };
+  const mails = () => planDelivery(rows, people).deliveries;
+  const order = recipientsInOrder(rows);
+
+  it('sends separate emails when nothing is starred', () => {
+    expect(splitOneEmail(mails(), null, order, null)).toBeNull();
+  });
+
+  it('puts the starred recipient in To and everyone else on CC', () => {
+    const one = splitOneEmail(mails(), 'TENANT_ADMINS', order, null)!;
+    expect(one.to.map((d) => d.person.id)).toEqual(['admin-1']);
+    expect(one.cc.map((d) => d.person.id)).toEqual(['contact-1']);
+  });
+
+  it('falls to the next recipient down the row when the starred one names nobody', () => {
+    // No agent on the ticket yet: the requestor (first in the row) takes To.
+    const one = splitOneEmail(mails(), 'ASSIGNED_AGENT', order, null)!;
+    expect(one.to.map((d) => d.person.id)).toEqual(['contact-1']);
+    expect(one.cc.map((d) => d.person.id)).toEqual(['admin-1']);
+  });
+
+  it('can put the helpdesk address in To', () => {
+    const one = splitOneEmail(mails(), 'HELPDESK_EMAIL', order, 'help@p.test')!;
+    expect(one.helpdeskTo).toBe(true);
+    expect(one.cc).toHaveLength(2);
   });
 });

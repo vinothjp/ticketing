@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  AnyNotificationEvent, DEFAULT_RULES, EVENTS_ADDED_IN, EVENTS_SPLIT_IN, NOTIFICATION_RULES_VERSION, NotificationRuleInput, ROWS_ADDED_IN,
+  AnyNotificationEvent, DEFAULT_RULES, EVENTS_ADDED_IN, EVENTS_SPLIT_IN, NOTIFICATION_EVENTS, NOTIFICATION_RECIPIENTS,
+  NOTIFICATION_RULES_VERSION, NotificationRuleInput, ROWS_ADDED_IN, STARS_ADDED_IN, starsFor,
 } from './notification-vocab';
 
 const SELECT = { id: true, event: true, recipients: true, email: true, bell: true, sortOrder: true } as const;
@@ -26,7 +27,10 @@ export class NotificationRulesService {
         this.prisma.notificationRule.createMany({
           data: DEFAULT_RULES.map((r, i) => ({ clientId, ...r, sortOrder: i })),
         }),
-        this.prisma.client.update({ where: { id: clientId }, data: { notificationRulesVersion: NOTIFICATION_RULES_VERSION } }),
+        this.prisma.client.update({
+          where: { id: clientId },
+          data: { notificationRulesVersion: NOTIFICATION_RULES_VERSION, notificationMainRecipients: starsFor(DEFAULT_RULES) },
+        }),
       ]);
     } else {
       await this.seedLaterEvents(clientId);
@@ -72,6 +76,14 @@ export class NotificationRulesService {
       if (!claimed.count) return;
       if (splitRows.length) await tx.notificationRule.deleteMany({ where: { id: { in: splitRows.map((r) => r.id) } } });
       if (add.length) await tx.notificationRule.createMany({ data: add.map((r) => ({ clientId, ...r, sortOrder: next++ })) });
+      // The default stars (one email, To + CC), once — beside any the admin already set.
+      if (from < STARS_ADDED_IN) {
+        const rows = [...existing.filter((r) => !splitRows.includes(r)), ...add];
+        const org = await tx.client.findUnique({ where: { id: clientId }, select: { notificationMainRecipients: true } });
+        const have = org?.notificationMainRecipients;
+        const current = have && typeof have === 'object' && !Array.isArray(have) ? (have as Record<string, string>) : {};
+        await tx.client.update({ where: { id: clientId }, data: { notificationMainRecipients: starsFor(rows, current) } });
+      }
     });
   }
 
@@ -90,11 +102,34 @@ export class NotificationRulesService {
     return org?.disabledNotificationEvents ?? [];
   }
 
+  /**
+   * The starred recipient per event (client request): an event with one sends a
+   * single email — that recipient in To, everyone else it emails on CC.
+   */
+  async mainRecipients(clientId: string): Promise<Record<string, string>> {
+    const org = await this.prisma.client.findUnique({ where: { id: clientId }, select: { notificationMainRecipients: true } });
+    const v = org?.notificationMainRecipients;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, string>) : {};
+  }
+
+  /** One event's starred recipient, if it still emails them — else null (separate emails). */
+  async mainFor(clientId: string, event: AnyNotificationEvent, rows: { recipients: string[]; email: boolean }[]): Promise<string | null> {
+    const main = (await this.mainRecipients(clientId))[event];
+    return main && rows.some((r) => r.email && r.recipients.includes(main)) ? main : null;
+  }
+
   /** Replaces the whole matrix; row order is the array order. */
-  async save(clientId: string, rules: NotificationRuleInput[], disabledEvents?: string[]) {
+  async save(clientId: string, rules: NotificationRuleInput[], disabledEvents?: string[], mainRecipients?: Record<string, string>) {
     rules.forEach((r, i) => {
       if (!r.email && !r.bell) throw new BadRequestException(`Row ${i + 1}: tick Email, Bell or both`);
     });
+    // A star sits on one of the event's emailed recipients; anything else is dropped.
+    const stars = mainRecipients
+      ? Object.fromEntries(Object.entries(mainRecipients).filter(([event, who]) =>
+          (NOTIFICATION_EVENTS as readonly string[]).includes(event)
+          && (NOTIFICATION_RECIPIENTS as readonly string[]).includes(who)
+          && rules.some((r) => r.event === event && r.email && r.recipients.includes(who))))
+      : undefined;
     await this.prisma.$transaction([
       this.prisma.notificationRule.deleteMany({ where: { clientId } }),
       this.prisma.notificationRule.createMany({
@@ -111,6 +146,7 @@ export class NotificationRulesService {
     if (disabledEvents) {
       await this.prisma.client.update({ where: { id: clientId }, data: { disabledNotificationEvents: [...new Set(disabledEvents)] } });
     }
+    if (stars) await this.prisma.client.update({ where: { id: clientId }, data: { notificationMainRecipients: stars } });
     return this.prisma.notificationRule.findMany({ where: { clientId }, orderBy: { sortOrder: 'asc' }, select: SELECT });
   }
 }

@@ -5,8 +5,9 @@ import { NotificationRulesService } from '../notification-rules/notification-rul
 import { MailerService } from '../mail/mailer.service';
 import type { CrNotificationEvent } from '../notification-rules/notification-vocab';
 import {
-  planDelivery, rolesNamed, type Audience, type NotifyPerson, type PersonRole,
+  planDelivery, recipientsInOrder, rolesNamed, splitOneEmail, type Audience, type Delivery, type NotifyPerson, type PersonRole,
 } from '../tickets/ticket-notify';
+import { ONE_EMAIL_RECIPIENT } from '../email-templates/one-email-defaults';
 import { portalLink, renderLetter } from '../lib/letter-email';
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import type { EmailTemplateContent } from '../email-templates/email-template-types';
@@ -127,15 +128,20 @@ export class CrNotifyService {
       if (!cache.has(recipient)) cache.set(recipient, await this.templates.effective(clientId, event, recipient));
       return cache.get(recipient)!;
     };
-    const letter = async (audience: Audience, role: PersonRole | null, greet: string | null) => {
+    const letter = async (
+      audience: Audience, role: PersonRole | null, greet: string | null,
+      one?: { privileged: boolean; fallbackGreeting: string },
+    ) => {
       // What the change costs goes to the customer and the Admins only, and the
       // CAB stage is the Admins' (other staff read Planning) — whatever a template asks for.
-      const showAmount = !!amount && (audience === 'client' || role === 'TENANT_ADMINS');
+      // On the one email, only when everyone on it may see them.
+      const privileged = one ? one.privileged : audience === 'client' || role === 'TENANT_ADMINS';
+      const showAmount = !!amount && privileged;
       const facts: Record<string, string | null | undefined> = {
         crNumber: cr.crNumber,
         title: cr.title,
         customer: cr.customer,
-        stage: cr.stage === CAB_STAGE && audience !== 'client' && role !== 'TENANT_ADMINS' ? 'Planning' : cr.stage,
+        stage: cr.stage === CAB_STAGE && !privileged ? 'Planning' : cr.stage,
         type: cr.billing === 'COMMERCIAL' ? 'Commercial' : cr.billing === 'FREE' ? 'Free' : null,
         functionalAgent: cr.functionalAgentName,
         fsdAgent: cr.fsdAgentName,
@@ -144,15 +150,38 @@ export class CrNotifyService {
         product: cr.productName,
         module: cr.moduleName,
       };
-      const c = this.templates.compose(await templateFor(role ?? 'HELPDESK_EMAIL'), vars, facts);
+      const c = this.templates.compose(await templateFor(one ? ONE_EMAIL_RECIPIENT : role ?? 'HELPDESK_EMAIL'), vars, facts);
       const { html, text } = renderLetter({
         greetName: greet,
+        fallbackGreeting: one?.fallbackGreeting,
         intro: c.intro, table: c.table, sections: c.sections, outro: c.outro, thanks: c.thanks, signOff: c.signOff,
         link: c.linkLabel ? { label: c.linkLabel, url: portalLink(pathFor(audience)) } : undefined,
         orgName: org?.name,
       });
       return { subject: c.subject || `[${ctx.bellTitle}] - ${cr.crNumber}`, html, text };
     };
+
+    // A starred event (client request): one email — the starred recipient in To, the rest on CC.
+    const one = splitOneEmail(mails, await this.rules.mainFor(clientId, event, rows), recipientsInOrder(rows), helpdeskTo);
+    if (one) {
+      const addresses = (ds: Delivery[]) => [...new Map(ds.map((d) => [d.person.email!.trim().toLowerCase(), d.person.email!.trim()])).values()];
+      const to = one.helpdeskTo ? [helpdeskTo!] : addresses(one.to);
+      const lower = new Set(to.map((a) => a.toLowerCase()));
+      const cc = [...new Set([...addresses(one.cc), ...(helpdeskTo && !one.helpdeskTo ? [helpdeskTo] : [])])].filter((a) => !lower.has(a.toLowerCase()));
+      const privileged = !helpdeskTo && [...one.to, ...one.cc].every((d) => d.audience === 'client' || d.roles.includes('TENANT_ADMINS'));
+      const single = !one.helpdeskTo && one.to.length === 1 ? nameOf(one.to[0].person) : null;
+      // The link follows whoever the email is to (the customer's screen or the provider's).
+      const audience: Audience = one.to[0]?.audience === 'client' ? 'client' : 'staff';
+      try {
+        await this.mailer.sendMail({
+          to: to.join(', '), ...(cc.length ? { cc: cc.join(', ') } : {}),
+          ...(await letter(audience, null, single, { privileged, fallbackGreeting: 'All' })),
+        }, clientId);
+      } catch (err) {
+        this.logger.error(`Failed to email ${event} for ${cr.crNumber}`, err instanceof Error ? err.stack : String(err));
+      }
+      return;
+    }
 
     const seen = new Set<string>();
     for (const d of mails) {

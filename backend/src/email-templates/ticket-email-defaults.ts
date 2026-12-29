@@ -427,7 +427,7 @@ const EVENT_TITLE: Record<string, string> = {
   TASK_ASSIGNED: 'Task Assigned',
   TECHNICAL_ASSISTANCE_REQUESTED: 'Technical Assistance Requested',
 };
-const EVENT_PHRASE: Record<string, string> = {
+export const EVENT_PHRASE: Record<string, string> = {
   TICKET_CREATED: 'has been created',
   TICKET_ASSIGNED: 'has been assigned',
   TICKET_REASSIGNED: 'has been reassigned',

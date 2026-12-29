@@ -56,7 +56,10 @@ export const ADMIN_HELP: HelpEntry[] = [
         'Edit the subject, opening, details table, sections, closing and sign-off. Use the **placeholders** listed on the left, e.g. {{ticketNumber}}.',
         '**Preview** shows it with sample values. **Save** keeps it; **Reset** goes back to the built-in wording.',
       ],
-      notes: ['A placeholder with no value prints nothing, and an empty section is left out.'],
+      notes: [
+        'A placeholder with no value prints nothing, and an empty section is left out.',
+        'A starred event (one email, To + CC) has a single template, **Everyone — one email**, used for everyone on it.',
+      ],
     },
   },
   {
@@ -67,11 +70,17 @@ export const ADMIN_HELP: HelpEntry[] = [
       steps: [
         'Filter by area: Tickets, Change Requests, Leave & Permission, Bug Reports or Other emails.',
         'For each event, tick **Email** and/or **Bell** for each recipient. Add or remove recipients.',
+        'To send an event as **one email**, click the **star** beside a recipient ticked for Email: they go in **To**, everyone else ticked for Email goes on **CC**. Click the star again to go back to separate emails.',
         'The **Enabled** switch turns an event off entirely.',
         'The template button opens the event’s email wording.',
         'Click **Save** (or **Discard** to undo).',
       ],
-      notes: ['Staff are never notified of their own action.'],
+      notes: [
+        'Staff are never notified of their own action.',
+        'A starred event sends one standard letter that reads the same for everyone on it, so the client sees the staff addresses on CC (and the reverse).',
+        'When the starred person isn’t on the ticket yet (e.g. no agent assigned), the next recipient down the row ticked for Email goes in To.',
+        'A Change Request email about money (the charge or the amount) still leaves out staff who aren’t Admins.',
+      ],
     },
   },
   {

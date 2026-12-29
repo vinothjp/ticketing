@@ -4,7 +4,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
 import { MailerService } from '../mail/mailer.service';
 import type { LeaveNotificationEvent } from '../notification-rules/notification-vocab';
-import { planDelivery, rolesNamed, type NotifyPerson, type PersonRole } from '../tickets/ticket-notify';
+import { planDelivery, recipientsInOrder, rolesNamed, splitOneEmail, type Delivery, type NotifyPerson, type PersonRole } from '../tickets/ticket-notify';
+import { ONE_EMAIL_RECIPIENT } from '../email-templates/one-email-defaults';
 import { portalLink, renderLetter } from '../lib/letter-email';
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import type { EmailTemplateContent } from '../email-templates/email-template-types';
@@ -127,6 +128,22 @@ export class LeaveNotifyService {
       decidedBy: r.status === 'PENDING' ? null : decider ? nameOf(decider) : null,
       decisionNote: r.status === 'PENDING' ? null : r.decisionNote,
     };
+    // A starred event (client request): one email — the starred recipient in To, the rest on CC.
+    const one = splitOneEmail(mails, await this.rules.mainFor(clientId, event, rows), recipientsInOrder(rows), null);
+    if (one) {
+      await this.sendOne(clientId, event, one.to, one.cc, async (greetName) => {
+        const c = this.templates.compose(await this.templates.effective(clientId, event, ONE_EMAIL_RECIPIENT, ''), vars, facts);
+        const { html, text } = renderLetter({
+          greetName, fallbackGreeting: 'All',
+          intro: c.intro, table: c.table, sections: c.sections, outro: c.outro, thanks: c.thanks, signOff: c.signOff,
+          link: c.linkLabel ? { label: c.linkLabel, url: portalLink(link) } : undefined,
+          orgName: org?.name,
+        });
+        return { subject: c.subject || `[${ctx.bellTitle}] - ${r.requestNumber}`, html, text };
+      }, r.requestNumber);
+      return;
+    }
+
     const cache = new Map<string, EmailTemplateContent>();
     const seen = new Set<string>();
     for (const d of mails) {
@@ -146,6 +163,23 @@ export class LeaveNotifyService {
       } catch (err) {
         this.logger.error(`Failed to email ${event} for ${r.requestNumber}`, err instanceof Error ? err.stack : String(err));
       }
+    }
+  }
+
+  /** The one email: `to` in To, `cc` on CC, greeted by name when it is to one person. */
+  private async sendOne(
+    clientId: string, event: string, to: Delivery[], cc: Delivery[],
+    write: (greetName: string | null) => Promise<{ subject: string; html: string; text: string }>, ref: string,
+  ) {
+    const addresses = (ds: Delivery[]) => [...new Map(ds.map((d) => [d.person.email!.trim().toLowerCase(), d.person.email!.trim()])).values()];
+    const toList = addresses(to);
+    const lower = new Set(toList.map((a) => a.toLowerCase()));
+    const ccList = addresses(cc).filter((a) => !lower.has(a.toLowerCase()));
+    try {
+      const mail = await write(to.length === 1 ? nameOf(to[0].person) : null);
+      await this.mailer.sendMail({ to: toList.join(', '), ...(ccList.length ? { cc: ccList.join(', ') } : {}), ...mail }, clientId);
+    } catch (err) {
+      this.logger.error(`Failed to email ${event} for ${ref}`, err instanceof Error ? err.stack : String(err));
     }
   }
 }

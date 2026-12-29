@@ -792,7 +792,8 @@ function TicketList() {
                       <AssignedTo
                         ticket={t}
                         // The client product's project manager assigns its tickets too.
-                        isAdmin={isAdmin || !!t.managedByMe || !!t.teamManaged}
+                        isAdmin={isAdmin || !!t.managedByMe || !!t.teamManaged || !!t.headedByMe}
+                        noUnassign={!isAdmin && !t.managedByMe && !t.teamManaged && !!t.headedByMe}
                         onAssign={(userIds) => assignMutation.mutate({ id: t.id, userIds })}
                       />
                       {sep}
@@ -866,10 +867,13 @@ function InlineEdit({
 function AssignedTo({
   ticket,
   isAdmin,
+  noUnassign = false,
   onAssign,
 }: {
   ticket: TicketSummary;
   isAdmin: boolean;
+  /** The functional head's menu: their consultants only, no "Unassigned". */
+  noUnassign?: boolean;
   onAssign: (userIds: string[]) => void;
 }) {
   const assignedIds = ticket.technicians.map((x) => x.user.id);
@@ -950,7 +954,7 @@ function AssignedTo({
               onAssign(next);
             }}
           >
-            {!q && <DropdownMenuRadioItem value={UNASSIGNED}>Unassigned</DropdownMenuRadioItem>}
+            {!q && !noUnassign && <DropdownMenuRadioItem value={UNASSIGNED}>Unassigned</DropdownMenuRadioItem>}
             {shown.map((u) => (
               <DropdownMenuRadioItem key={u.id} value={u.id}>
                 {staffLabel(u)}

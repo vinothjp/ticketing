@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
+import { formatTenantStamp } from '../tickets/ticket-email';
 import { NotificationsService } from '../notifications/notifications.service';
 import { exportSheet } from '../lib/spreadsheet';
 import { ATTENDANCE_COLUMNS, type AttendanceSheetRow } from './attendance-sheet';
@@ -101,7 +102,7 @@ export class AttendanceService {
   private async staffMember(actor: AttendanceActor) {
     const user = await this.prisma.user.findFirst({
       where: { id: actor.id, clientId: actor.clientId, customerCompanyId: null, isActive: true },
-      select: { id: true, name: true, username: true, employeeId: true, department: true },
+      select: { id: true, name: true, username: true, employeeId: true, department: true, photoUrl: true },
     });
     if (!user) throw new ForbiddenException('Attendance is for internal staff only');
     return user;
@@ -211,7 +212,7 @@ export class AttendanceService {
     ]);
     const missed = open;
     return {
-      employee: { id: user.id, name: user.name?.trim() || user.username, employeeId: user.employeeId },
+      employee: { id: user.id, name: user.name?.trim() || user.username, employeeId: user.employeeId, photoUrl: user.photoUrl },
       // Marketing staff's attendance comes from their trips — the screen shows that instead of check-in.
       fromTrips: isMarketingDepartment(user.department),
       today,
@@ -643,10 +644,15 @@ export class AttendanceService {
       where: { id }, data: { status: dto.approve ? 'APPROVED' : 'REJECTED', decidedById: actor.id, decidedAt: new Date(), decisionNote: note },
     });
     const label = FACE_KIND_LABEL[kind];
+    const org = await this.prisma.client.findUnique({ where: { id: actor.clientId }, select: { dateFormat: true, timeFormat: true, timeZone: true } });
+    const when = formatTenantStamp(round.startedAt, org) ?? round.attendanceDate;
+    const verdict = dto.approve ? 'approved' : 'rejected';
     await this.notifications.notify({
       clientId: actor.clientId, userId: round.userId, type: 'ATTENDANCE_FACE_DECIDED',
-      title: `Your ${label} on ${round.attendanceDate} was ${dto.approve ? 'approved' : 'rejected'}`,
-      body: note ?? undefined, link: kind === 'TRIP_START' ? '/travel' : '/attendance',
+      // Short title the bell shows whole; the time in the organization's format.
+      title: `Face check ${verdict}`,
+      body: `Your ${label} at ${when} was ${verdict}${dto.approve && kind !== 'TRIP_START' ? ' and recorded at that time' : ''}.${note ? ` ${note}` : ''}`,
+      link: kind === 'TRIP_START' ? '/travel' : '/attendance',
     }).catch((e) => this.logger.warn(`Face decision bell failed: ${e}`));
     return { id, status: dto.approve ? 'APPROVED' : 'REJECTED' };
   }

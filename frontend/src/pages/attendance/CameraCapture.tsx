@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, RotateCcw, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { assetUrl } from '@/lib/assetUrl';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 /**
@@ -9,8 +10,10 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
  * back one — an odometer photo); Capture freezes a frame, Retake goes back to
  * the live view, Use photo hands the JPEG over.
  */
-export default function CameraCapture({ open, title, onClose, onCaptured, facing = 'user' }: {
+export default function CameraCapture({ open, title, onClose, onCaptured, facing = 'user', reference }: {
   open: boolean; title: string; onClose: () => void; onCaptured: (photo: Blob) => void; facing?: 'user' | 'environment';
+  /** The Employee Master photo, shown beside the camera so the shot can match it (face check). */
+  reference?: string | null;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -82,6 +85,12 @@ export default function CameraCapture({ open, title, onClose, onCaptured, facing
           {shot
             ? <img src={shot.url} alt="Your photo" className="size-full object-cover" />
             : <video ref={videoRef} playsInline muted className={`size-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`} />}
+          {reference && (
+            <figure className="absolute left-2 top-2 w-20 overflow-hidden rounded-md border-2 border-white bg-black shadow-lg sm:w-24">
+              <img src={assetUrl(reference) ?? undefined} alt="Employee Master photo" className="aspect-square w-full object-cover" />
+              <figcaption className="bg-black/70 px-1 py-0.5 text-center text-[10px] leading-tight text-white">Your master photo</figcaption>
+            </figure>
+          )}
           {error && (
             <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-white">{error}</div>
           )}

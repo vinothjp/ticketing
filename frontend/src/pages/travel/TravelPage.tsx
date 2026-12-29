@@ -362,6 +362,7 @@ function TripCard() {
         onCaptured={(blob) => setPhoto({ blob, url: URL.createObjectURL(blob) })} />
       <CameraCapture open={faceCameraOpen} title="Your photo"
         onClose={() => setFaceCameraOpen(false)}
+        reference={me.employee.photoUrl}
         onCaptured={onFacePhoto} />
     </div>
   );

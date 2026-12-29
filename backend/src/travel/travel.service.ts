@@ -60,7 +60,7 @@ export class TravelService {
   private async staffMember(actor: TravelActor) {
     const user = await this.prisma.user.findFirst({
       where: { id: actor.id, clientId: actor.clientId, customerCompanyId: null, isActive: true },
-      select: { id: true, name: true, username: true, employeeId: true, department: true },
+      select: { id: true, name: true, username: true, employeeId: true, department: true, photoUrl: true },
     });
     if (!user) throw new ForbiddenException('Travel is for internal staff only');
     return user;
@@ -126,7 +126,7 @@ export class TravelService {
       this.vehicles(actor.clientId),
     ]);
     return {
-      employee: { id: user.id, name: user.name?.trim() || user.username, employeeId: user.employeeId },
+      employee: { id: user.id, name: user.name?.trim() || user.username, employeeId: user.employeeId, photoUrl: user.photoUrl },
       today, open, trips: todays, vehicles,
       // A Marketing employee's first trip of the day carries the face check (client request).
       faceRequired: isMarketingDepartment(user.department) && !todays.length,

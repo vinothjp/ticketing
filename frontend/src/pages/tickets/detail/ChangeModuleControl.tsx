@@ -11,6 +11,8 @@ export interface Ownership {
   enabled: boolean;
   /** An Admin or the project manager — may pick the agent directly. */
   canReassign: boolean;
+  /** The viewer is the functional head: they reassign to their own consultants only, never to nobody. */
+  headReassign?: boolean;
   canChangeModule: boolean;
   modules: { id: string; name: string; headName: string | null }[];
   /** The functional head of the ticket's current product and module, if any. */

@@ -75,6 +75,7 @@ async function activeStaff(prisma: PrismaService, clientId: string, ids: string[
  */
 export async function functionalTeam(
   prisma: PrismaService, clientId: string, t: TicketScope,
+  opts: { catalogue?: boolean } = {},
 ): Promise<string[]> {
   if (!t.productId) return [];
   const product = await prisma.product.findFirst({
@@ -98,7 +99,10 @@ export async function functionalTeam(
     }
     ids.push(...rows.filter((r) => !r.productId && !r.moduleId).map((r) => r.userId));
   }
-  const catalogue = byModule
+  // `catalogue: false` stops at the client's own people (the head's reassign list).
+  const catalogue = opts.catalogue === false
+    ? []
+    : byModule
     ? moduleId
       ? await prisma.moduleConsultant.findMany({
           where: { moduleId, track: 'FUNCTIONAL', module: { productId: t.productId } },
@@ -113,6 +117,19 @@ export async function functionalTeam(
       });
   ids.push(...catalogue.map((r) => r.userId));
   return activeStaff(prisma, clientId, ids);
+}
+
+/**
+ * Who the ticket's functional head may hand it to directly (client request):
+ * the client's Functional consultants on this module (the whole-product row for
+ * a product assigned as a whole), then the client's default Functional
+ * consultants — the head among them. An internal ticket has no client page, so
+ * it reads the Products screen's row.
+ */
+export async function headReassignTeam(
+  prisma: PrismaService, clientId: string, t: TicketScope,
+): Promise<string[]> {
+  return functionalTeam(prisma, clientId, t, { catalogue: !t.customerCompanyId });
 }
 
 /**

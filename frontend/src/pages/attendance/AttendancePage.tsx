@@ -378,6 +378,7 @@ function TodayCard() {
 
       <CameraCapture open={cameraOpen} title={step === 'in' ? 'Check-in photo' : 'Check-out photo'}
         onClose={() => setCameraOpen(false)}
+        reference={me.employee.photoUrl}
         onCaptured={onPhoto} />
     </div>
   );

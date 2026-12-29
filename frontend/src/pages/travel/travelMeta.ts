@@ -29,7 +29,7 @@ export interface TravelTrip {
 }
 
 export interface MyTravel {
-  employee: { id: string; name: string; employeeId?: string | null };
+  employee: { id: string; name: string; employeeId?: string | null; photoUrl?: string | null };
   today: string;
   open: TravelTrip | null;
   trips: TravelTrip[];

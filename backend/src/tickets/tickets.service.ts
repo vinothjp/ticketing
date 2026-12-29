@@ -36,7 +36,7 @@ import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
 import { logCrActivity } from '../change-requests/cr-activity';
 import { teamIds, teamTicketWhere } from './team-scope';
-import { functionalHead, functionalTeam, headedScopes, isFunctionalOwner, techAssistanceEnabled } from './tech-assistance';
+import { functionalHead, functionalTeam, headedScopes, headReassignTeam, isFunctionalOwner, techAssistanceEnabled } from './tech-assistance';
 import { AWAITING_SAP_LABEL, closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
 
 import { NotificationRulesService } from '../notification-rules/notification-rules.service';
@@ -1530,6 +1530,14 @@ export class TicketsService {
     // product — the list then offers them its assign menu, as it does an Admin.
     const managed = !isCustomerSide(viewer) && !isAdmin(viewer) ? await this.managedProducts(clientId, viewer.id) : [];
     const keys = new Set(managed.map((m) => `${m.customerCompanyId}|${m.productId}`));
+    // `headedByMe`: with technical assistance on, the viewer is the ticket's
+    // functional head — the list offers them its assign menu (their consultants only).
+    const headed = !isCustomerSide(viewer) && !isAdmin(viewer) && (await techAssistanceEnabled(this.prisma, clientId))
+      ? await headedScopes(this.prisma, clientId, viewer.id)
+      : [];
+    const headsIt = (t: { customerCompanyId: string | null; productId: string | null; moduleId: string | null }) =>
+      !!t.productId && headed.some((h) => h.customerCompanyId === t.customerCompanyId && h.productId === t.productId
+        && (!h.moduleId || h.moduleId === t.moduleId));
     // The technical (secondary) consultants, so their "My tickets" includes them.
     const assistance = await this.prisma.ticketTechAssistance.findMany({
       where: { ticket: { clientId } },
@@ -1563,6 +1571,7 @@ export class TicketsService {
       teamManaged: onTeam(t) && t.technicians.every((x) => mine.has(x.user.id) || x.user.id === viewer.id),
       secondaryConsultantIds: isCustomerSide(viewer) ? [] : secondary.get(t.id) ?? [],
       managedByMe: !!t.customerCompanyId && !!t.productId && keys.has(`${t.customerCompanyId}|${t.productId}`),
+      headedByMe: headsIt(t),
     }));
   }
 
@@ -2816,7 +2825,17 @@ export class TicketsService {
     // only by changing its module (`changeModule`); an Admin and the client's
     // project manager are exempt (client decision).
     const enforced = await techAssistanceEnabled(this.prisma, clientId);
-    if (!teamMove && enforced && !isAdmin(viewer) && !(await this.isProjectManager(clientId, viewer.id, ticket))) {
+    // The functional head hands it to their own consultants directly (client
+    // request): the client's Functional consultants on this module and its
+    // default Functional consultants — themselves included. Never to nobody.
+    const headList = !teamMove ? await this.headReassignList(ticket, clientId, viewer) : null;
+    if (headList) {
+      if (userIds.length !== 1) throw new BadRequestException('Pick the consultant to hand this ticket to');
+      if (!headList.includes(userIds[0])) {
+        throw new ForbiddenException("You can hand this ticket only to this module's functional consultants or the client's default functional consultants");
+      }
+    }
+    if (!teamMove && !headList && enforced && !isAdmin(viewer) && !(await this.isProjectManager(clientId, viewer.id, ticket))) {
       throw new ForbiddenException(
         "Change the ticket's module to hand it to that module's functional consultant — only an Admin or the project manager can reassign it directly",
       );
@@ -2825,7 +2844,7 @@ export class TicketsService {
     // request) — for a client's ticket that is the client's consultants for the
     // product, its default consultants and the product's project manager — so
     // the screen and the rule cannot disagree. Clearing the agent is always allowed.
-    if (userIds.length && !teamMove) {
+    if (userIds.length && !teamMove && !headList) {
       const allowed = new Set((await this.assignableFor(ticket, clientId)).map((u) => u.id));
       const outside = userIds.filter((uid) => !allowed.has(uid));
       if (outside.length) {
@@ -2908,10 +2927,13 @@ export class TicketsService {
   async ownership(id: string, clientId: string, viewer: TicketViewer) {
     const ticket = await this.findOne(id, clientId, viewer);
     const enabled = await techAssistanceEnabled(this.prisma, clientId);
-    if (!enabled) return { enabled, canReassign: true, canChangeModule: false, modules: [], headId: null };
+    if (!enabled) return { enabled, canReassign: true, headReassign: false, canChangeModule: false, modules: [], headId: null };
     // The current module's functional head — the Details tab's hover hint.
     const headId = await functionalHead(this.prisma, clientId, ticket);
-    const canReassign = isAdmin(viewer) || (await this.isProjectManager(clientId, viewer.id, ticket));
+    const fullReassign = isAdmin(viewer) || (await this.isProjectManager(clientId, viewer.id, ticket));
+    // The head reassigns too, to their own consultants (`headReassign`: no "Unassigned").
+    const headReassign = !fullReassign && headId === viewer.id;
+    const canReassign = fullReassign || headReassign;
     const isOwner = ticket.technicians.some((t) => t.user.id === viewer.id);
     const [modules, cp] = ticket.productId
       ? await Promise.all([
@@ -2930,7 +2952,7 @@ export class TicketsService {
       : [[], null];
     const off = new Set(cp?.inactiveModuleIds ?? []);
     const choices = modules.filter((m) => m.id !== ticket.moduleId && !off.has(m.id));
-    const canChangeModule = (canReassign || isOwner) && choices.length > 0;
+    const canChangeModule = (fullReassign || isOwner) && choices.length > 0;
     const withHeads = [];
     if (canChangeModule) {
       for (const m of choices) {
@@ -2941,7 +2963,7 @@ export class TicketsService {
         withHeads.push({ id: m.id, name: m.name, headName: head ? displayName(head) : null });
       }
     }
-    return { enabled, canReassign, canChangeModule, modules: withHeads, headId };
+    return { enabled, canReassign, headReassign, canChangeModule, modules: withHeads, headId };
   }
 
   /**
@@ -3061,6 +3083,16 @@ export class TicketsService {
   async assignableAgents(id: string, clientId: string, viewer: TicketViewer) {
     const ticket = await this.findOne(id, clientId, viewer);
     if (isAdmin(viewer)) return this.assignableFor(ticket, clientId);
+    // The functional head picks from their own consultants only (client request).
+    const headList = await this.headReassignList(ticket, clientId, viewer);
+    if (headList) {
+      const users = await this.prisma.user.findMany({
+        where: { clientId, customerCompanyId: null, OR: [{ id: { in: headList }, isActive: true }, { id: { in: ticket.technicians.map((t) => t.user.id) } }] },
+        select: { id: true, username: true, name: true },
+      });
+      const rank = new Map(headList.map((uid, i) => [uid, i]));
+      return users.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || displayName(a).localeCompare(displayName(b)));
+    }
     const team = await this.teamReassignIds(ticket, clientId, viewer);
     const teamOnly = await this.isTeamOnlyViewer(id, clientId, viewer);
     if (!team.length && !teamOnly) return this.assignableFor(ticket, clientId);
@@ -3076,6 +3108,24 @@ export class TicketsService {
       ...base,
       ...extra.filter((u) => !listed.has(u.id)).sort((a, b) => displayName(a).localeCompare(displayName(b))),
     ];
+  }
+
+  /**
+   * With technical assistance on, the ticket's functional head (not an Admin or
+   * the project manager, who keep the full list) reassigns directly, to their own
+   * consultants (`headReassignTeam`). Null when that rule doesn't apply.
+   */
+  private async headReassignList(
+    t: { productId: string | null; moduleId: string | null; customerCompanyId: string | null },
+    clientId: string,
+    viewer: TicketViewer,
+  ): Promise<string[] | null> {
+    if (isCustomerSide(viewer) || isAdmin(viewer) || !t.productId) return null;
+    if (!(await techAssistanceEnabled(this.prisma, clientId))) return null;
+    if ((await functionalHead(this.prisma, clientId, t)) !== viewer.id) return null;
+    if (await this.isProjectManager(clientId, viewer.id, t)) return null;
+    const team = await headReassignTeam(this.prisma, clientId, t);
+    return team.includes(viewer.id) ? team : [viewer.id, ...team];
   }
 
   /** `assignableAgents` for a ticket already loaded — also the gate in `assignTechnicians`. */

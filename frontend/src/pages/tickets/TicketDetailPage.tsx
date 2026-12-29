@@ -1265,7 +1265,8 @@ export default function TicketDetailPage() {
                             // draft like every field here — Save writes it.
                             <Combobox
                               value={assignedId}
-                              options={[{ value: 'none', label: 'Unassigned' }, ...assignable.map((u) => ({ value: u.id, label: staffLabel(u) }))]}
+                              // The functional head hands it on to their consultants, never to nobody.
+                              options={[...(ownership?.headReassign ? [] : [{ value: 'none', label: 'Unassigned' }]), ...assignable.map((u) => ({ value: u.id, label: staffLabel(u) }))]}
                               onChange={(v) => { if (v) setField('agentId', v); }}
                               placeholder="Unassigned"
                               emptyText="No agent matches that"

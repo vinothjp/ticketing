@@ -46,7 +46,7 @@ export interface AttendanceRow {
 }
 
 export interface MyAttendance {
-  employee: { id: string; name: string; employeeId?: string | null };
+  employee: { id: string; name: string; employeeId?: string | null; photoUrl?: string | null };
   /** Marketing staff: attendance is written by their trips — no check-in here. */
   fromTrips?: boolean;
   today: string;

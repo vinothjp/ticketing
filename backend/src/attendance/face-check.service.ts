@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { formatTenantStamp } from '../tickets/ticket-email';
 import {
   FACE_HINTS, FACE_MATCH_MAX_DISTANCE, FACE_ROUND_MS, FACE_TRIES_BEFORE_APPROVAL, FaceEngineError, FaceMatchService,
 } from './face-match.service';
@@ -140,17 +141,25 @@ export class FaceCheckService {
       where: { id: round.id },
       data: { status: 'PENDING', photo, punch, requestedAt: new Date(), ...link },
     });
-    const [user, admins] = await Promise.all([
+    const [user, admins, org] = await Promise.all([
       this.prisma.user.findUnique({ where: { id: actor.id }, select: { name: true, username: true } }),
       this.prisma.user.findMany({
         where: { clientId: actor.clientId, customerCompanyId: null, isActive: true, userRoles: { some: { role: { name: 'Admin' } } } },
         select: { id: true },
       }),
+      this.prisma.client.findUnique({ where: { id: actor.clientId }, select: { dateFormat: true, timeFormat: true, timeZone: true } }),
     ]);
     const name = user?.name?.trim() || user?.username || 'An employee';
+    // A short title the bell shows whole; the details go in the body, the time
+    // in the organization's own date and time format (the first photo's time).
+    const when = formatTenantStamp(round.startedAt, org) ?? day;
+    const why = round.engineFailed
+      ? "the face check couldn't run on the photo"
+      : `the face didn't match the Employee Master photo after ${round.failedTries} tries`;
     await this.notifications.notifyMany(admins.map((a) => a.id).filter((x) => x !== actor.id), {
       clientId: actor.clientId, type: 'ATTENDANCE_FACE_APPROVAL',
-      title: `${name}'s ${FACE_KIND_LABEL[kind]} on ${day} needs approval — face didn't match`,
+      title: `Face check approval · ${name}`,
+      body: `${FACE_KIND_LABEL[kind][0].toUpperCase()}${FACE_KIND_LABEL[kind].slice(1)} at ${when} — ${why}. Approve or reject it on Attendance → Face approvals.`,
       link: '/attendance?tab=face',
     }).catch((e) => this.logger.warn(`Face approval bell failed: ${e}`));
     return sent;

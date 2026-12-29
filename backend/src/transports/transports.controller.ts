@@ -1,9 +1,11 @@
-import { Body, Controller, Get, Param, Post, Query, Request, UseGuards, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Request, Res, UseGuards, BadRequestException } from '@nestjs/common';
+import type { Response } from 'express';
+import { sendWorkbook, stamp } from '../lib/spreadsheet';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantGuard } from '../auth/tenant.guard';
 import { StaffGuard } from '../auth/staff.guard';
 import { TransportsService } from './transports.service';
-import { AddTransportDto, MoveTransportDto, SetTicketTrRequiredDto, SetTransportBasisDto } from './dto/transport.dto';
+import { AddTransportDto, ExportStaffTransportsDto, MoveTransportDto, SetTicketTrRequiredDto, SetTransportBasisDto } from './dto/transport.dto';
 
 type AuthedRequest = { user: { id: string; clientId: string; roles: string[] } };
 
@@ -16,6 +18,12 @@ export class TransportsController {
   @Get()
   list(@Request() req: AuthedRequest) {
     return this.transports.list(req.user);
+  }
+
+  /** The list as a spreadsheet — a POST because the body carries the ids on screen. Before the `:id` routes. */
+  @Post('export')
+  async export(@Body() dto: ExportStaffTransportsDto, @Request() req: AuthedRequest, @Res() res: Response) {
+    sendWorkbook(res, `tr-review-${stamp()}.xlsx`, await this.transports.exportForStaff(req.user, dto.ids));
   }
 
   /** One task's TRs. Declared before the `:id` routes. */

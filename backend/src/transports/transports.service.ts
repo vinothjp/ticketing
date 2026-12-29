@@ -16,7 +16,7 @@ import { MailerService } from '../mail/mailer.service';
 import { EmailTemplatesService } from '../email-templates/email-templates.service';
 import { portalLink } from '../lib/letter-email';
 import { exportSheet } from '../lib/spreadsheet';
-import { TR_SHEET_COLUMNS, type TrSheetRow } from './tr-sheet';
+import { TR_SHEET_COLUMNS, TR_STAFF_SHEET_COLUMNS, type TrSheetRow, type TrStaffSheetRow } from './tr-sheet';
 
 type Viewer = { id: string; clientId: string; roles: string[] };
 /** A customer contact — the TR approvals are their Customer admin's. */
@@ -754,6 +754,25 @@ export class TransportsService {
   }
 
   /** The customer's TR Review as a spreadsheet — the rows on their screen (`ids`), else all of them. */
+  /**
+   * The provider's TR Review as a spreadsheet (client request): the rows of
+   * `list` — so only what this viewer may see — narrowed to the ids on screen,
+   * "TR pending" rows included.
+   */
+  async exportForStaff(viewer: Viewer, ids?: string[]) {
+    const { rows } = await this.list(viewer);
+    const wanted = ids?.length ? new Set(ids) : null;
+    const org = await this.prisma.client.findUnique({ where: { id: viewer.clientId }, select: { dateFormat: true } });
+    const sheetRows: TrStaffSheetRow[] = rows.filter((r) => !wanted || wanted.has(r.id)).map((r) => ({
+      trNumber: r.trNumber, source: r.task.kind === 'CR_TASK' ? 'Change Request' : 'Ticket',
+      sourceNumber: r.source.number, taskCode: r.task.kind === 'TICKET' ? '' : r.task.code, task: r.task.title,
+      description: r.description, agent: null, client: r.clientName, product: r.productName,
+      deployment: r.deploymentModel, consultant: r.task.assigneeName, basis: r.basis?.name ?? null, trType: r.trType,
+      status: r.pending ? 'TR pending' : trLabel(r.status), statusChangedAt: r.statusChangedAt, createdAt: r.createdAt,
+    }));
+    return exportSheet('TR Review', TR_STAFF_SHEET_COLUMNS, sheetRows, org?.dateFormat);
+  }
+
   async exportForCustomer(viewer: CustomerViewer, ids?: string[]) {
     const { rows } = await this.listForCustomer(viewer);
     const wanted = ids?.length ? new Set(ids) : null;

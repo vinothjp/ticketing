@@ -12,6 +12,7 @@ export const TRANSPORT_HELP: HelpEntry[] = [
         'Filter by client, source (tickets, ticket tasks or implementation tasks) and deployment model.',
         'Move a TR with its **➜** button. **⊕** adds another TR to the same task or ticket — a task or ticket can have several.',
         'TRs are created on the ticket (Details tab → **TR required**) or in a task window; their status is moved only here.',
+        '**Export** downloads what the list shows, TR pending rows included.',
       ],
       notes: [
         'Where the client’s product needs it, the customer admin approves a TR before it goes to QA and again before PRD.',

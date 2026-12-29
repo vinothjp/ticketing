@@ -101,9 +101,11 @@ export default function TransportReviewPage({ side = 'provider' }: {
   // Customer: tick · TR no · Source · Task · Agent · Deployment · Type · Status · actions — the agent is the
   // ticket's (or the CR's functional agent), never the task's consultant or Basis (client request).
   const cols = customer ? 9 : 10;
-  // The customer's export: exactly the rows their filters show.
+  // The export, both sides: exactly the rows the filters show — the provider's
+  // "TR pending" rows included (the customer's list has none).
   const exportSheet = useMutation({
-    mutationFn: () => downloadFilePost('/api/my-transports/export', { ids: filtered.filter((r) => !r.pending).map((r) => r.id) }, 'tr-review.xlsx'),
+    mutationFn: () => downloadFilePost(customer ? '/api/my-transports/export' : '/api/transports/export',
+      { ids: (customer ? filtered.filter((r) => !r.pending) : filtered).map((r) => r.id) }, 'tr-review.xlsx'),
     onError: async (e) => toast.error(await blobErrorMessage(e, 'Could not export the TRs')),
   });
   // The TR's Basis consultant: an Admin or the starred Basis lead hands it on (client request).
@@ -136,12 +138,12 @@ export default function TransportReviewPage({ side = 'provider' }: {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="relative w-full max-w-xs">
+        <div className="relative w-full min-w-44 max-w-xs sm:w-auto sm:flex-1">
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={search} onChange={(e) => reset(setSearch)(e.target.value)} placeholder="Filter by TR no, ticket, CR, task, consultant..." className="pl-8" />
         </div>
         <Select value={source} onValueChange={(v) => { if (v) reset(setSource)(v as typeof source); }}>
-          <SelectTrigger className="w-48"><SelectValue placeholder="All sources" /></SelectTrigger>
+          <SelectTrigger className="w-40"><SelectValue placeholder="All sources" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All sources</SelectItem>
             <SelectItem value="TICKET">Tickets (raised on the ticket)</SelectItem>
@@ -152,7 +154,7 @@ export default function TransportReviewPage({ side = 'provider' }: {
         {/* A customer sees their own company only. */}
         {!customer && (
           <Select value={client} onValueChange={(v) => { if (v) reset(setClient)(v); }}>
-            <SelectTrigger className="w-48"><SelectValue placeholder="All clients" /></SelectTrigger>
+            <SelectTrigger className="w-40"><SelectValue placeholder="All clients" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All clients</SelectItem>
               {clients.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
@@ -160,18 +162,16 @@ export default function TransportReviewPage({ side = 'provider' }: {
           </Select>
         )}
         <Select value={deploy} onValueChange={(v) => { if (v) reset(setDeploy)(v); }}>
-          <SelectTrigger className="w-52"><SelectValue placeholder="All deployment models" /></SelectTrigger>
+          <SelectTrigger className="w-48"><SelectValue placeholder="All deployment models" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All deployment models</SelectItem>
             {DEPLOYMENT_MODELS.map((d) => <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>)}
           </SelectContent>
         </Select>
-        <span className="text-sm text-muted-foreground">{filtered.length} of {rows.length}</span>
-        {customer && (
-          <Button variant="outline" disabled={exportSheet.isPending || filtered.length === 0} onClick={() => exportSheet.mutate()}>
-            <Download className="size-4" /> {exportSheet.isPending ? 'Exporting…' : 'Export'}
-          </Button>
-        )}
+        <span className="text-sm whitespace-nowrap text-muted-foreground">{filtered.length} of {rows.length}</span>
+        <Button variant="outline" className="shrink-0" disabled={exportSheet.isPending || filtered.length === 0} onClick={() => exportSheet.mutate()}>
+          <Download className="size-4" /> {exportSheet.isPending ? 'Exporting…' : 'Export'}
+        </Button>
         {customer && tickedRows.length > 0 && (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-sm font-medium text-foreground">{tickedRows.length} selected</span>

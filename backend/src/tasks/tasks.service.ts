@@ -9,6 +9,7 @@ import { TicketsService, TicketViewer } from '../tickets/tickets.service';
 import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { TechAssistanceService } from './tech-assistance.service';
 import {
   COMPLETED_TASK_STATUS,
   NOT_COMPLETED_TASK_STATUS,
@@ -114,6 +115,7 @@ export class TasksService {
     private tickets: TicketsService,
     private activity: ActivityService,
     private notifications: NotificationsService,
+    private techAssistance: TechAssistanceService,
   ) {}
 
   /** A person's full name for History text (username only as a fallback). */
@@ -196,7 +198,7 @@ export class TasksService {
    * (client request: separate tasks, not under a category) — whoever raised it.
    * A legacy technical task (switch off) has neither and is judged as functional.
    */
-  private async taskLead(task: {
+  async taskLead(task: {
     ticketId: string; techAssistanceId?: string | null; technicalAssistance?: boolean; createdBy?: string | null;
   }): Promise<string | null> {
     if (task.techAssistanceId) {
@@ -502,6 +504,35 @@ export class TasksService {
     let entry: { id: string; category: string; consultantUserId: string; status: string } | null = null;
     let leadTask = false;
     let categoryJustAnnounced = false;
+    // The Resource planner's "Assign to technical team" (client request): dropped
+    // on a technical person with a category. Already ticked on the ticket → the
+    // task goes under it; not yet → it is ticked first, as the Details tab's box
+    // does (the functional side or an Admin only), once the drop is known to fit —
+    // so a refused drop never leaves a category ticked with nothing under it.
+    if (dto.techCategory && !dto.techAssistanceId) {
+      if (!enforced) throw new BadRequestException('Technical assistance categories are switched off');
+      const ticked = await this.prisma.ticketTechAssistance.findFirst({
+        where: { ticketId, category: dto.techCategory }, select: { id: true },
+      });
+      if (ticked) {
+        dto.techAssistanceId = ticked.id;
+      } else {
+        if (!isAdmin && !(await isFunctionalOwner(this.prisma, clientId, ticket, viewer.id))) {
+          throw new ForbiddenException("Only the ticket's functional lead, its agent or an Admin can assign it to the technical team");
+        }
+        if (!assigneeUserId) throw new BadRequestException('Drop the task on a technical consultant');
+        const team = await technicalTaskTeam(this.prisma, clientId, ticket, dto.techCategory);
+        if (!team.includes(assigneeUserId)) {
+          throw new BadRequestException('That person is not on the technical team for this category on the ticket\'s product');
+        }
+        if (dto.plan) {
+          await placeTask(this.prisma, {
+            clientId, assigneeUserId, date: dto.plan.date, startMinute: dto.plan.startMinute, minutes: dto.plan.minutes,
+          });
+        }
+        dto.techAssistanceId = (await this.techAssistance.request(ticketId, clientId, dto.techCategory, viewer)).id;
+      }
+    }
     if (dto.techAssistanceId) {
       entry = await this.prisma.ticketTechAssistance.findFirst({ where: { id: dto.techAssistanceId, ticketId } });
       if (!entry) throw new NotFoundException('Technical assistance category not found on this ticket');

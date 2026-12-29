@@ -16,6 +16,7 @@ import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
 import {
   hhmm, hoursText, layTask, overrunText, segmentsText, shiftDay, slotMinutesBetween, stepMinutes,
   type PlannedSegment, type PlannerBlock, type PlannerBoard, type PlannerColumn, type PlannerPiece, type PlannerStaff,
+  type TechRosterRow,
 } from './plannerMeta';
 
 /**
@@ -54,6 +55,8 @@ export interface OpenTicket {
   productId: string | null; productName: string | null; moduleId: string | null; moduleName: string | null;
   /** Who its tasks may go to; null = no limit the screen knows of (the server decides). */
   eligibleIds: string[] | null;
+  /** Its technical assistance categories (empty with the switch off). */
+  techCategories?: { value: string; label: string }[];
 }
 type Tip = { x: number; y: number; item: Item } | null;
 /** What is being placed: Add task's draft, or a task planned from the ticket chip. */
@@ -68,7 +71,7 @@ interface Item {
   key: string; row: string; pieces: PlannerPiece[]; block?: PlannerBlock;
   label: string; title: string; description?: string | null; status: string;
   thisTicket: boolean; overrunMinutes?: number | null; agentNames: string[];
-  canMove: boolean; canResize: boolean; lockedReason?: string | null;
+  canMove: boolean; canResize: boolean; lockedReason?: string | null; technical?: boolean;
   startDate: string; startMinute: number; minutes: number; minutesBefore: number;
   continuesBefore: boolean; continuesAfter: boolean; when: string;
 }
@@ -87,8 +90,12 @@ interface Item {
  */
 export default function ResourcePlannerDialog({
   open, onOpenChange, ticketId, ticketNumber, canCreate = false, usesTransports = false,
-  draft, onConfirm, onChanged, initialDate, initialAt, ticketPicker = false,
+  draft, onConfirm, onChanged, initialDate, initialAt, ticketPicker = false, techMode = false, techCategory,
 }: {
+  /** Open with "Assign to technical team" ticked (the Details tab's box, a technical task's re-plan). */
+  techMode?: boolean;
+  /** …on this category (else All tech departments). */
+  techCategory?: string | null;
   /**
    * Opened from the Tickets list (client request): full screen, with a list of
    * open tickets on the right — filtered by customer and module — to drag onto
@@ -124,7 +131,12 @@ export default function ResourcePlannerDialog({
   const [edit, setEdit] = useState<{ block: PlannerBlock; minutes: number } | null>(null);
   // A stretch being dragged: the item and the length under the pointer.
   const [resize, setResize] = useState<{ key: string; minutes: number } | null>(null);
-  const [form, setForm] = useState({ title: '', description: '', trRequired: false });
+  const [form, setForm] = useState({ title: '', description: '', trRequired: false, techCategory: '' });
+  // "Assign to technical team" (client request): the rows become the technical
+  // roster — every category's lead, then each category's consultants, then the
+  // product's Technical consultants and the client's Technical defaults.
+  const [tech, setTech] = useState(techMode);
+  const [techCat, setTechCat] = useState(techCategory ?? '');
   const [saving, setSaving] = useState(false);
   const [over, setOver] = useState<{ row: string; col: number; ok: boolean } | null>(null);
   const [tip, setTip] = useState<Tip>(null);
@@ -141,13 +153,14 @@ export default function ResourcePlannerDialog({
   useEffect(() => {
     if (!open) return;
     setPending(null); setEdit(null); setResize(null); setDate(initialDate); setPage(0); setQ(''); setDept(''); setOver(null);
-    setForm({ title: '', description: '', trRequired: false });
+    setForm({ title: '', description: '', trRequired: false, techCategory: '' });
     setCust(''); setMod(''); setTq('');
+    setTech(techMode); setTechCat(techCategory ?? '');
     replanSeeded.current = false;
-  }, [open, initialDate, draft?.taskId, draft?.kind]);
+  }, [open, initialDate, draft?.taskId, draft?.kind, techMode, techCategory]);
 
   const board = useQuery<PlannerBoard>({
-    queryKey: ['resource-planner', date ?? initialAt ?? 'today', ticketId ?? '', cust, mod],
+    queryKey: ['resource-planner', date ?? initialAt ?? 'today', ticketId ?? '', cust, mod, tech, techCat],
     queryFn: async () => (await api.get('/api/resource-planner', {
       params: {
         date, ticketId, at: date ? undefined : initialAt ?? undefined,
@@ -155,6 +168,7 @@ export default function ResourcePlannerDialog({
         customerCompanyId: ticketPicker && cust ? cust : undefined, moduleId: ticketPicker && cust && mod ? mod : undefined,
         // No customer picked: a non-Admin's rows are the people of the tickets they plan.
         mine: ticketPicker && !cust ? '1' : undefined,
+        tech: tech ? '1' : undefined, category: tech && techCat ? techCat : undefined,
       },
     })).data,
     enabled: open,
@@ -188,6 +202,12 @@ export default function ResourcePlannerDialog({
   const pastDay = !!data && data.date < data.today;
   const cols: PlannerColumn[] = useMemo(() => data?.columns ?? [], [data]);
   const staffName = (id: string) => data?.staff.find((s) => s.id === id)?.name ?? 'the assignee';
+  // The box is offered while there are categories to ask for and the viewer may
+  // (the ticket's functional side and Admins); from the Tickets list, once a customer is picked.
+  const techBox = data?.techBox;
+  const techAvailable = !draft && !!techBox?.canAssign && techBox.categories.length > 0;
+  // A technical task's re-plan (draft) keeps the roster too.
+  const techOn = tech && !!data?.roster;
 
   // A re-plan of a task already on the board starts from where it is.
   useEffect(() => {
@@ -237,7 +257,7 @@ export default function ResourcePlannerDialog({
         key: b.taskId, row: b.assigneeUserId, pieces, block: b, label: b.ticketNumber, title: b.title,
         description: b.description, status: b.status, thisTicket: b.thisTicket, overrunMinutes: b.overrunMinutes,
         agentNames: b.agentNames, canMove: b.canMove && !pastDay, canResize: b.canResize && !pastDay,
-        lockedReason: b.lockedReason, startDate: b.startDate, startMinute: b.startMinute, minutes,
+        lockedReason: b.lockedReason, technical: b.technical, startDate: b.startDate, startMinute: b.startMinute, minutes,
         minutesBefore: flags.before, continuesBefore: flags.continuesBefore, continuesAfter: flags.continuesAfter,
         when: len && len !== b.minutes ? '' : b.when,
       });
@@ -253,7 +273,7 @@ export default function ResourcePlannerDialog({
             label: pending.source === 'ticket' ? pending.ticket?.ticketNumber ?? ticketNumber ?? 'New task' : draft?.label ?? 'New task',
             title: pending.source === 'ticket' ? form.title || 'New task' : draft?.title ?? '',
             description: pending.source === 'ticket' ? form.description : draft?.description,
-            status: 'OPEN', thisTicket: true, agentNames: [], canMove: !pastDay, canResize: !pastDay,
+            status: 'OPEN', thisTicket: true, agentNames: [], canMove: !pastDay, canResize: !pastDay, technical: techOn,
             startDate: pending.date, startMinute: pending.startMinute, minutes: len, minutesBefore: d.before,
             continuesBefore: d.continuesBefore, continuesAfter: d.continuesAfter, when: segmentsText(laid.segments),
           });
@@ -263,7 +283,7 @@ export default function ResourcePlannerDialog({
     return out;
     // `onDay` reads `day` only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, draft, pending, pendingLayout, resize, edit, cols, day, pastDay, ticketNumber, form.title, form.description]);
+  }, [data, draft, pending, pendingLayout, resize, edit, cols, day, pastDay, ticketNumber, form.title, form.description, techOn]);
 
   const byRow = useMemo(() => {
     const m = new Map<string, Item[]>();
@@ -281,9 +301,16 @@ export default function ResourcePlannerDialog({
     [data, draft],
   );
   const pinnedRow = draft?.assigneeUserId ?? null;
+  const rosterOf = useMemo(() => new Map((data?.roster ?? []).map((r) => [r.userId, r])), [data]);
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const list = (data?.staff ?? []).filter((s) => eligible(s.id)).filter((s) =>
+    let all = data?.staff ?? [];
+    // Technical rows keep the roster's order (leads first), not A–Z.
+    if (data?.roster) {
+      const at = new Map(data.roster.map((r, i) => [r.userId, i]));
+      all = [...all].sort((a, b) => (at.get(a.id) ?? 1e6) - (at.get(b.id) ?? 1e6));
+    }
+    const list = all.filter((s) => eligible(s.id)).filter((s) =>
       (!dept || (s.department ?? '').trim() === dept)
       && (!needle || `${s.name} ${s.username} ${s.employeeId ?? ''}`.toLowerCase().includes(needle)));
     // The assignee being planned for leads the list.
@@ -329,7 +356,10 @@ export default function ResourcePlannerDialog({
       return `${staffName(row)} can't take this task — drop it on one of the people Add task offered`;
     }
     const lt = listTicketOf(d);
-    if (lt?.eligibleIds && !lt.eligibleIds.includes(row)) {
+    if (techOn && lt && !lt.techCategories?.length) {
+      return `${lt.ticketNumber} has no technical assistance categories on its product`;
+    }
+    if (!techOn && lt?.eligibleIds && !lt.eligibleIds.includes(row)) {
       return `${staffName(row)} isn't one of ${lt.customerName ?? 'the client'}'s consultants on ${lt.productName ?? 'this product'}`;
     }
     const laid = layTask(cols, day, col.from, lengthFor(d, col));
@@ -481,11 +511,13 @@ export default function ResourcePlannerDialog({
         trRequired: (pendingTransports && form.trRequired) || undefined,
         assigneeUserId: pending.row,
         plan: { date: pending.date, startMinute: pending.startMinute, minutes: pending.minutes },
+        // Technical team (client request): under this category, ticked on the ticket first if it isn't.
+        techCategory: techOn ? pendingCategory || undefined : undefined,
       });
       const n = res.data?.taskNumber;
       toast.success(`${pending.ticket ? `${pending.ticket.ticketNumber} · ` : ''}Task ${n ? `T-${String(n).padStart(3, '0')} ` : ''}created for ${staffName(pending.row)}`);
       setPending(null);
-      setForm({ title: '', description: '', trRequired: false });
+      setForm({ title: '', description: '', trRequired: false, techCategory: '' });
       refresh();
       qc.invalidateQueries({ queryKey: ['tickets', forTicket] });
       qc.invalidateQueries({ queryKey: ['ticket-tech', forTicket] });
@@ -522,6 +554,16 @@ export default function ResourcePlannerDialog({
     return 'error' in laid ? edit.block.when : segmentsText(laid.segments);
   })() : '';
   const chipPlaced = !!pending;
+  // The categories a drop may go under: the ticket's, narrowed to the picked one
+  // or to the departments of the person it landed on.
+  const ticketCats = pending?.ticket ? pending.ticket.techCategories ?? [] : techBox?.categories ?? [];
+  const personCats = pending ? rosterOf.get(pending.row)?.categories ?? [] : [];
+  const catChoices = techCat
+    ? ticketCats.filter((c) => c.value === techCat)
+    : personCats.some((v) => ticketCats.some((c) => c.value === v))
+      ? ticketCats.filter((c) => personCats.includes(c.value))
+      : ticketCats;
+  const pendingCategory = catChoices.length === 1 ? catChoices[0].value : form.techCategory;
 
   const lengthControl = (minutes: number) => (
     <span className="inline-flex items-center gap-1">
@@ -595,6 +637,32 @@ export default function ResourcePlannerDialog({
               <Button size="sm" variant="ghost" onClick={() => setDate(data.today)}>Today</Button>
             )}
           </div>
+          {(techAvailable || (ticketPicker && !cust && data?.techEnabled)) && (
+            <div className="flex items-center gap-2" data-planner-tech>
+              <label
+                title={techAvailable ? 'Show the technical team as rows and plan a technical assistance task' : 'Pick a customer first'}
+                className={`flex h-9 items-center gap-2 rounded-md border px-3 text-sm ${tech && techAvailable ? 'border-violet-500 bg-violet-50 font-semibold text-violet-900 dark:bg-violet-950/40 dark:text-violet-100' : ''} ${techAvailable ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+              >
+                <Checkbox
+                  checked={tech && techAvailable}
+                  disabled={!techAvailable}
+                  onCheckedChange={(v) => { setTech(v === true); setPending(null); setEdit(null); setPage(0); }}
+                />
+                Assign to technical team
+              </label>
+              {tech && techAvailable && (
+                <div className="w-52">
+                  <Combobox
+                    value={techCat}
+                    options={[{ value: '', label: 'All tech departments' }, ...techBox!.categories]}
+                    onChange={(v) => { if (v === techCat) return; setTechCat(v); setPending(null); setPage(0); }}
+                    placeholder="All tech departments"
+                    maxRows={7}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           <div className="relative w-56">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input className="pl-8" placeholder="Search employee" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
@@ -609,7 +677,7 @@ export default function ResourcePlannerDialog({
             />
           </div>
           <span className="ml-auto text-xs text-muted-foreground">
-            {pastDay ? 'A past day — read only' : `${rows.length} ${data?.eligibleIds ? 'consultant' : 'employee'}${rows.length === 1 ? '' : 's'}`}
+            {pastDay ? 'A past day — read only' : `${rows.length} ${techOn ? 'technical consultant' : data?.eligibleIds ? 'consultant' : 'employee'}${rows.length === 1 ? '' : 's'}`}
           </span>
         </div>
 
@@ -636,6 +704,7 @@ export default function ResourcePlannerDialog({
                     cols={cols}
                     items={byRow.get(s.id) ?? []}
                     pinned={s.id === pinnedRow}
+                    roster={techOn ? rosterOf.get(s.id) : undefined}
                     over={over?.row === s.id ? over : null}
                     hoverKey={hoverKey}
                     pickedKey={edit?.block.taskId ?? null}
@@ -651,7 +720,9 @@ export default function ResourcePlannerDialog({
                 ))}
                 {shown.length === 0 && (
                   <div className="col-span-full p-6 text-sm text-muted-foreground">
-                    {data.eligibleIds && !data.eligibleIds.length
+                    {techOn && data.eligibleIds && !data.eligibleIds.length
+                      ? 'No technical consultants are set up for these categories on the client product or the Products screen.'
+                      : data.eligibleIds && !data.eligibleIds.length
                       ? 'This client has no consultants on this product yet — add them, or default consultants, on the client screen.'
                       : 'No employee matches.'}
                   </div>
@@ -671,6 +742,24 @@ export default function ResourcePlannerDialog({
               {lengthControl(pending.minutes)}
               {pending.source === 'ticket' && (
                 <>
+                  {techOn && (
+                    <div className="space-y-1">
+                      <Label className="text-xs">Category {catChoices.length > 1 && <span className="text-red-600">*</span>}</Label>
+                      {catChoices.length === 1
+                        ? <div className="text-sm font-semibold">{catChoices[0].label} <span className="ml-1 rounded bg-violet-100 px-1.5 text-[10px] font-bold text-violet-700">Tech</span></div>
+                        : catChoices.length === 0
+                          ? <div className="text-xs text-red-600">This ticket has no technical assistance categories</div>
+                          : (
+                            <Combobox
+                              value={form.techCategory}
+                              options={catChoices}
+                              onChange={(v) => setForm({ ...form, techCategory: v })}
+                              placeholder="Pick the category"
+                              maxRows={6}
+                            />
+                          )}
+                    </div>
+                  )}
                   <div className="space-y-1">
                     <Label htmlFor="rp-title" className="text-xs">Title <span className="text-red-600">*</span></Label>
                     <Input id="rp-title" autoFocus className="h-8 text-sm" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="What has to be done" />
@@ -689,7 +778,7 @@ export default function ResourcePlannerDialog({
               )}
               <div className="mt-auto flex gap-2">
                 {pending.source === 'ticket' ? (
-                  <Button size="sm" className="flex-1" onClick={createFromChip} disabled={saving || !form.title.trim() || !pendingWhen}>{saving ? 'Creating…' : 'Create task'}</Button>
+                  <Button size="sm" className="flex-1" onClick={createFromChip} disabled={saving || !form.title.trim() || !pendingWhen || (techOn && !pendingCategory)}>{saving ? 'Creating…' : 'Create task'}</Button>
                 ) : (
                   <Button size="sm" className="flex-1" onClick={confirm} disabled={saving || !pendingWhen}>
                     {saving ? 'Saving…' : draft?.kind === 'new' ? 'Confirm & create' : 'Save slot'}
@@ -772,6 +861,7 @@ export default function ResourcePlannerDialog({
           <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-primary" />This ticket</span>
           <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-sky-600" />Other tickets</span>
           <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-amber-400" />Being planned</span>
+          <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-violet-600" />Technical task</span>
           <span className="flex items-center gap-1.5"><i className="inline-block h-2.5 w-3.5 rounded-sm bg-red-600" />Finished after its planned end</span>
           <span>Drag a block to move it (to another row to reassign it), drag its right edge to change its length, or click it for − / +.</span>
           {pages > 1 && (
@@ -813,9 +903,11 @@ export default function ResourcePlannerDialog({
 
 function PlannerRow({
   staff, cols, items, pinned, over, hoverKey, pickedKey, onDragOver, onDrop, onDragLeave, onDragStartItem, onDragEnd,
-  onHover, onResizeStart, onPick,
+  onHover, onResizeStart, onPick, roster,
 }: {
   staff: PlannerStaff;
+  /** On the technical roster: "Basis · lead", "Web consultant" …, a lead starred. */
+  roster?: TechRosterRow;
   cols: PlannerColumn[];
   items: Item[];
   pinned: boolean;
@@ -842,6 +934,7 @@ function PlannerRow({
       const lastPiece = seg.piece === it.pieces[it.pieces.length - 1];
       const firstPiece = seg.piece === it.pieces[0];
       const tone = pending ? 'bg-amber-400 text-amber-950 ring-2 ring-amber-600'
+        : it.technical ? `bg-violet-600 text-white ${it.thisTicket ? 'ring-2 ring-primary' : ''}`
         : it.thisTicket ? 'bg-primary text-primary-foreground' : 'bg-sky-600 text-white';
       const linked = hoverKey === it.key || pickedKey === it.key ? 'ring-2 ring-offset-1 ring-slate-900 dark:ring-white' : '';
       return (
@@ -890,8 +983,12 @@ function PlannerRow({
           ? <img src={photo} alt="" className="size-6.5 shrink-0 rounded-full object-cover" />
           : <span className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-slate-500 text-[10px] font-semibold text-white">{staff.name.slice(0, 2).toUpperCase()}</span>}
         <div className="min-w-0">
-          <div className="truncate text-[13px] font-medium leading-tight" title={staff.name}>{staff.name}</div>
-          <div className="truncate text-[11px] leading-tight text-muted-foreground">{[staff.employeeId, staff.department].filter(Boolean).join(' · ') || staff.username}</div>
+          <div className="truncate text-[13px] font-medium leading-tight" title={staff.name}>
+            {staff.name}{roster?.lead && <span className="ml-1 text-amber-500" title="Category lead">★</span>}
+          </div>
+          <div className="truncate text-[11px] leading-tight text-muted-foreground">
+            {roster ? roster.label : [staff.employeeId, staff.department].filter(Boolean).join(' · ') || staff.username}
+          </div>
         </div>
       </div>
       {cells}

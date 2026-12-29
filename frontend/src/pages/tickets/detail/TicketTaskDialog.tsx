@@ -16,6 +16,7 @@ import {
 } from './taskMeta';
 import type { Task, UserOption } from './TasksTab';
 import TaskComments from './TaskComments';
+import { useTechAssistance } from './TechAssistancePanel';
 import TaskTransports from '../../transports/TaskTransports';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useWorklogInvalidate, useWorklogs } from './ticketQueries';
@@ -353,6 +354,7 @@ export default function TicketTaskDialog({
   // The Resource planner for this task (client request): Plan / Re-plan, and
   // straight after a reassignment, whose slot the server clears.
   const [replan, setReplan] = useState<PlannerDraft | null>(null);
+  const { data: techData } = useTechAssistance(ticketId, !!taskId);
   // The day the planner opens on: the task's slot (or, after a handover, the old one's).
   const [replanAt, setReplanAt] = useState<string | null>(null);
   const { fmtDateTime: fmtStamp } = useDateFormat();
@@ -429,6 +431,9 @@ export default function TicketTaskDialog({
       draft={replan}
       initialAt={replanAt}
       onChanged={invalidate}
+      // A technical task's re-plan shows its technical team, on its category (client request).
+      techMode={!!task?.technicalAssistance}
+      techCategory={techData?.entries.find((e) => e.id === task?.techAssistanceId)?.category ?? null}
     />
     <Dialog open={!!taskId} onOpenChange={(o) => { if (!o) requestClose(); }}>
       <DialogContent className="flex max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] flex-col overflow-hidden sm:max-w-2xl">
@@ -614,8 +619,8 @@ export default function TicketTaskDialog({
                 );
               })()}
               <div className="flex items-end">
-                {/* Technical assistance stays off the planner for now (client request). */}
-                {plannable && (!task.technicalAssistance || !!task.plannedStart) && (() => {
+                {/* A technical task is planned too (client request) — on its technical team's rows. */}
+                {plannable && (() => {
                   const d = replanDraftFor(task, task.assigneeUserId, task.assigneeName);
                   const why = !task.assigneeUserId ? 'Assign the task first' : '';
                   return (

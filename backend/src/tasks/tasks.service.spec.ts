@@ -91,6 +91,7 @@ function build(task: TaskRow, events: EventRow[] = [], worklogHours: number | nu
     tickets as unknown as TicketsService,
     activity as unknown as ActivityService,
     notifications as unknown as NotificationsService,
+    {} as never,
   );
   return { service, prisma, tickets, activity, notifications, trail };
 }

@@ -65,9 +65,15 @@ export const useTechAssistance = (ticketId: string, enabled = true) =>
  * ticks. Closing any other way with unsaved ticks asks first.
  */
 export function TechAssistanceField({
-  ticketId, data, settled, usesTransports = false,
+  ticketId, data, settled, usesTransports = false, onOpenPlanner,
 }: {
   ticketId: string; data: TechAssistanceData; settled: boolean;
+  /**
+   * The box opens the Resource planner with "Assign to technical team" ticked
+   * (client request); the categories dialog stays behind "Manage categories"
+   * (withdrawing a category with no tasks).
+   */
+  onOpenPlanner?: () => void;
   /** The ticket's product is SAP S/4HANA — the Add task offers TR required. */
   usesTransports?: boolean;
 }) {
@@ -100,8 +106,8 @@ export function TechAssistanceField({
       <div className="mb-1 text-xs text-muted-foreground">Technical assistance</div>
       <button
         type="button"
-        onClick={() => setOpen(true)}
-        title="Open technical assistance"
+        onClick={() => (onOpenPlanner && !settled ? onOpenPlanner() : setOpen(true))}
+        title={onOpenPlanner && !settled ? 'Plan a technical task on the Resource planner' : 'Open technical assistance'}
         className="group flex w-full items-start gap-2 text-left text-sm"
       >
         <Checkbox className="pointer-events-none mt-0.5 border-muted-foreground" checked={on.length > 0} tabIndex={-1} />
@@ -115,6 +121,11 @@ export function TechAssistanceField({
           )}
         </span>
       </button>
+      {onOpenPlanner && !settled && (
+        <button type="button" onClick={() => setOpen(true)} className="ml-6 mt-0.5 text-xs text-muted-foreground underline-offset-2 hover:text-primary hover:underline">
+          Manage categories
+        </button>
+      )}
 
       <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
         {/* No auto-focus: it would land on the first checkbox and look already chosen. */}

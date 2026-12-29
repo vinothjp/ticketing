@@ -38,8 +38,10 @@ export class ResourcePlannerController {
     @Request() req: AuthedRequest, @Query('date') date?: string, @Query('ticketId') ticketId?: string, @Query('at') at?: string,
     @Query('customerCompanyId') customerCompanyId?: string, @Query('moduleId') moduleId?: string,
     @Query('mine') mine?: string,
+    // "Assign to technical team" (client request): the rows become the technical roster, of one category or all.
+    @Query('tech') tech?: string, @Query('category') category?: string,
   ) {
-    return this.planner.board(req.user, date, ticketId, at, customerCompanyId, moduleId, mine === '1');
+    return this.planner.board(req.user, date, ticketId, at, customerCompanyId, moduleId, mine === '1', tech === '1', category || null);
   }
 
   /** Places or moves a task's block on its assignee's row. */

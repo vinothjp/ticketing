@@ -249,6 +249,8 @@ export default function TicketDetailPage() {
   const [rejectOpen, setRejectOpen] = useState(false);
   // The Resource planner, opened from the Details tab (client request).
   const [plannerOpen, setPlannerOpen] = useState(false);
+  // Opened from the Details tab's "Assign to Technical team" box: ticked on the technical team (client request).
+  const [plannerTech, setPlannerTech] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   // The reopen-request Reject dialog is its own — different audience, different words.
   const [reopenRejectOpen, setReopenRejectOpen] = useState(false);
@@ -1086,7 +1088,7 @@ export default function TicketDetailPage() {
                     {/* Who is working on what, slot by slot (client request) — staff only. */}
                     {isStaff && (
                       <>
-                        <Button size="sm" variant="outline" className="ml-3 shrink-0" onClick={() => setPlannerOpen(true)}>
+                        <Button size="sm" variant="outline" className="ml-3 shrink-0" onClick={() => { setPlannerTech(false); setPlannerOpen(true); }}>
                           <CalendarRange className="size-4" /> Resource planner
                         </Button>
                         <ResourcePlannerDialog
@@ -1096,6 +1098,7 @@ export default function TicketDetailPage() {
                           canCreate={(mayEditTicket || !!ticket.plansTasks) && slaClockRunning
                             && !['PENDING', 'PENDING_CUSTOMER', 'REJECTED'].includes(ticket.approvalStatus ?? '')}
                           usesTransports={hasDeploymentModel(ticket.productName)}
+                          techMode={plannerTech}
                         />
                       </>
                     )}
@@ -1208,7 +1211,8 @@ export default function TicketDetailPage() {
                     )}
                     {/* Beside Module: clicking it opens the categories in a dialog. */}
                     {isStaff && !ticket.teamViewer && !readOnlyViewer && tech && (
-                      <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} usesTransports={hasDeploymentModel(ticket.productName)} />
+                      <TechAssistanceField ticketId={ticket.id} data={tech} settled={!slaClockRunning} usesTransports={hasDeploymentModel(ticket.productName)}
+                        onOpenPlanner={() => { setPlannerTech(true); setPlannerOpen(true); }} />
                     )}
 
                     {/* The values captured for the template's own fields, on a row of their own.

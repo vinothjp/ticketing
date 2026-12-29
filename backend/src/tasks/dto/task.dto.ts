@@ -22,6 +22,10 @@ export class CreateTaskDto {
   // The technical assistance category (TicketTechAssistance.id) this task is
   // raised under; none = a functional task.
   @IsOptional() @IsString() techAssistanceId?: string;
+  // The Resource planner's "Assign to technical team" (client request): the
+  // category (its option value) the task is raised under — ticked on the ticket
+  // first when it isn't yet, exactly as the Details tab's box does.
+  @IsOptional() @IsString() techCategory?: string;
   // The "Not completed" task this one takes over from.
   @IsOptional() @IsString() followsTaskId?: string;
   // SAP S/4HANA only: the task needs Transport Requests (the TR Review screen).

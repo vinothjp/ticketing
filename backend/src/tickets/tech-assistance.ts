@@ -303,6 +303,90 @@ export async function technicalTaskTeam(
   return activeStaff(prisma, clientId, [...team, ...[...clientRows, ...productRows, ...moduleRows].map((r) => r.userId)]);
 }
 
+export interface TechRosterRow {
+  userId: string;
+  /** "Basis · lead", "Basis consultant", "Technical consultant", "Default consultant". */
+  label: string;
+  lead: boolean;
+  /** The categories (option values) this person leads or consults in. */
+  categories: string[];
+}
+
+/**
+ * The Resource planner's "Assign to technical team" rows (client request), in
+ * this order, each person once at their first place: every category's lead,
+ * then each category's consultants, then the product's Technical-track
+ * consultants (the client's own, then the Products screen's), then the client's
+ * Technical default consultants. One category, or every category the scopes
+ * allow (`applicableCategories`) — several scopes (a customer's products) are
+ * merged group by group.
+ */
+export async function techRoster(
+  prisma: PrismaService, clientId: string, scopes: TicketScope[], category?: string | null,
+): Promise<TechRosterRow[]> {
+  const labels = await categoryLabels(prisma, clientId, true);
+  const leads: { id: string; cat: string }[] = [];
+  const members: { id: string; cat: string }[] = [];
+  const technical: string[] = [];
+  const defaults: string[] = [];
+  const order = [...labels.keys()];
+  for (const s of scopes.filter((x) => x.productId)) {
+    const cats = (await applicableCategories(prisma, clientId, s))
+      .filter((c) => !category || c === category)
+      .sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    for (const c of cats) {
+      const [lead, ...rest] = await categoryTeam(prisma, clientId, s, c);
+      if (lead) leads.push({ id: lead, cat: c });
+      for (const id of rest) members.push({ id, cat: c });
+    }
+    const [own, base, mods, defs] = await Promise.all([
+      s.customerCompanyId
+        ? prisma.customerConsultant.findMany({
+            where: { clientId, customerCompanyId: s.customerCompanyId, productId: s.productId, track: 'TECHNICAL' },
+            orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], select: { userId: true },
+          })
+        : Promise.resolve([] as { userId: string }[]),
+      prisma.productConsultant.findMany({
+        where: { productId: s.productId!, track: 'TECHNICAL' }, orderBy: { sortOrder: 'asc' }, select: { userId: true },
+      }),
+      prisma.moduleConsultant.findMany({
+        where: { track: 'TECHNICAL', module: { productId: s.productId! } }, orderBy: { sortOrder: 'asc' }, select: { userId: true },
+      }),
+      s.customerCompanyId
+        ? prisma.customerConsultant.findMany({
+            where: { clientId, customerCompanyId: s.customerCompanyId, productId: null, moduleId: null, track: 'TECHNICAL' },
+            orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], select: { userId: true },
+          })
+        : Promise.resolve([] as { userId: string }[]),
+    ]);
+    technical.push(...[...own, ...base, ...mods].map((r) => r.userId));
+    defaults.push(...defs.map((r) => r.userId));
+  }
+  // Category leads come grouped by category too, so sort both by the list's order.
+  const byCat = (a: { cat: string }, b: { cat: string }) => order.indexOf(a.cat) - order.indexOf(b.cat);
+  leads.sort(byCat);
+  members.sort(byCat);
+  const active = new Set(await activeStaff(prisma, clientId, [
+    ...leads.map((x) => x.id), ...members.map((x) => x.id), ...technical, ...defaults,
+  ]));
+  const rows = new Map<string, TechRosterRow>();
+  const catsOf = new Map<string, Set<string>>();
+  for (const x of [...leads, ...members]) {
+    if (!catsOf.has(x.id)) catsOf.set(x.id, new Set());
+    catsOf.get(x.id)!.add(x.cat);
+  }
+  const add = (id: string, label: string, lead: boolean) => {
+    if (!active.has(id) || rows.has(id)) return;
+    rows.set(id, { userId: id, label, lead, categories: [...(catsOf.get(id) ?? [])] });
+  };
+  const name = (c: string) => labels.get(c) ?? c;
+  for (const x of leads) add(x.id, `${name(x.cat)} · lead`, true);
+  for (const x of members) add(x.id, `${name(x.cat)} consultant`, false);
+  for (const id of technical) add(id, 'Technical consultant', false);
+  for (const id of defaults) add(id, 'Default consultant', false);
+  return [...rows.values()];
+}
+
 /**
  * The ticket's functional authority (client request): whoever holds the ticket
  * now **and** its functional head. A reassignment hands the work on without

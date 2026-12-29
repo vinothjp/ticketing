@@ -29,13 +29,23 @@ export interface PlannerBlock {
   when: string;
   overrunMinutes?: number | null; agentNames: string[]; thisTicket: boolean;
   canMove: boolean; canResize: boolean; lockedReason?: string | null;
+  /** A technical task (a category's, or a lead's Tech task). */
+  technical?: boolean;
 }
 export interface PlannerBoard {
   date: string; today: string; timeZone: string; template: PlannerTemplate; columns: PlannerColumn[];
   canBump: boolean; staff: PlannerStaff[]; blocks: PlannerBlock[];
   /** Opened from a ticket: the only people its tasks may go to (null = anyone). */
   eligibleIds?: string[] | null;
+  /** The organization's Technical Assistance switch. */
+  techEnabled?: boolean;
+  /** "Assign to technical team" (client request): offered for the ticket (or picked customer), with its categories. */
+  techBox?: { canAssign: boolean; categories: { value: string; label: string }[] } | null;
+  /** The technical rows, in order (leads, each category's consultants, Technical, defaults) — when ticked. */
+  roster?: TechRosterRow[] | null;
 }
+
+export interface TechRosterRow { userId: string; label: string; lead: boolean; categories: string[] }
 
 export const SLOT_LENGTHS = [15, 30, 45, 60, 90, 120, 180, 240];
 export const slotLengthLabel = (m: number) => (m < 60 ? `${m} minutes` : m % 60 ? `${m / 60} hours` : `${m / 60} hour${m === 60 ? '' : 's'}`);

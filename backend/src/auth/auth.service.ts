@@ -406,7 +406,8 @@ export class AuthService {
   async getMyProfile(userId: string) {
     return this.prisma.user.findUnique({
       where: { id: userId },
-      select: { username: true, name: true },
+      // `photoUrl` is the Employee Master photo, shown in the header's profile circle.
+      select: { username: true, name: true, photoUrl: true },
     });
   }
 

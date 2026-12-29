@@ -117,6 +117,7 @@ export default function EmployeeDetailPage() {
     },
     onSuccess: (_r, file) => {
       qc.invalidateQueries({ queryKey: ['employee', userId] });
+      qc.invalidateQueries({ queryKey: ['my-profile'] }); // the header's photo, when it is your own
       toast.success(file ? 'Photo saved' : 'Photo removed');
     },
     onError: (e: any) => toast.error(e.response?.data?.message || 'Could not save the photo'),

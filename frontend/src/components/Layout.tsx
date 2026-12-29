@@ -456,13 +456,17 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
   // The profile chip shows the full name, falling back to the username when none
   // was entered. Read live (refetched on focus), not from the session stored at
   // login — an older session has no name, and a renamed user would never update.
-  const { data: profile } = useQuery<{ username: string; name: string | null } | null>({
+  const { data: profile } = useQuery<{ username: string; name: string | null; photoUrl?: string | null } | null>({
     queryKey: ['my-profile'],
     queryFn: async () => (await api.get('/api/auth/me/profile')).data,
     enabled: !!user,
   });
   const fullName = profile ? profile.name : user?.name;
   const displayName = fullName?.trim() || user?.username || '';
+  // The Employee Master photo, else the initials — also when the image won't load.
+  const [photoFailed, setPhotoFailed] = useState<string | null>(null);
+  const photoSrc = assetUrl(profile?.photoUrl ?? null);
+  const profilePhoto = photoSrc && photoSrc !== photoFailed ? photoSrc : null;
   const profileInitials = (() => {
     const words = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
     if (words.length >= 2) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
@@ -638,9 +642,14 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
             <DropdownMenuTrigger className="flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-accent"
               title={user?.username}>
               <div className="relative shrink-0">
-                <div className="flex size-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-                  {profileInitials}
-                </div>
+                {profilePhoto ? (
+                  <img src={profilePhoto} alt={displayName} onError={() => setPhotoFailed(profilePhoto)}
+                    className="size-8 rounded-full border object-cover" />
+                ) : (
+                  <div className="flex size-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                    {profileInitials}
+                  </div>
+                )}
                 <span className="absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background bg-emerald-500" title="Online" />
               </div>
               <div className="hidden min-w-0 text-left sm:block">

@@ -122,7 +122,10 @@ export const WORKSPACE_HELP: HelpEntry[] = [
         'Approver: **Approve**, or **Reject** with a note.',
         'Owner: **Cancel** a pending request, or **Request cancellation** of an approved one — your approver decides it.',
       ],
-      notes: ['A cancelled permission no longer counts towards your monthly hours.'],
+      notes: [
+        'A cancelled permission no longer counts towards your monthly hours.',
+        'An approved request past the payroll month’s paid leaves or permissions shows an **LOP** (loss of pay) pill — requests are counted in the order they were approved, and unused paid days don’t carry over.',
+      ],
     },
   },
   {
@@ -139,6 +142,7 @@ export const WORKSPACE_HELP: HelpEntry[] = [
       notes: [
         'Your request goes to your manager (set in the Employee Master); with no manager, to the Admins.',
         'Managers see everyone beneath them; who may approve depends on the organization’s setting.',
+        'The **LOP** column marks approved leave or permissions past the payroll month’s paid number (set on the Organization screen).',
       ],
     }),
   },
@@ -166,6 +170,7 @@ export const WORKSPACE_HELP: HelpEntry[] = [
         'A customer-visit check-out must be at a client’s location.',
         'With no Employee Master photo you can’t check in — ask your Admin to add one.',
         'Tries within 15 minutes are one go: the time recorded is your first photo’s, even if a later try passes.',
+        'A leave day past the payroll month’s paid leaves reads **LOP** (or **Half-day LOP**) instead of Leave.',
       ],
     }),
   },

@@ -8,6 +8,7 @@ import {
 } from '../lib/spreadsheet';
 import { staffMatcher } from '../lib/staff-lookup';
 import { LEAVE_COLUMNS, type LeaveSheetRow } from './leave-sheet';
+import { loadLop, type LopResult } from './paid-leave';
 import {
   DAY_PARTS, DAY_PART_LABELS, DAY_RE, DEFAULT_LEAVE_TYPES, KIND_LABELS, LEAVE_KINDS, LEAVE_STATUSES, STATUS_LABELS, TIME_RE,
 } from './leave-meta';
@@ -478,13 +479,25 @@ export class LeaveService {
 
   // ---- reads ------------------------------------------------------------------------
 
-  private view(actor: LeaveActor, r: Prisma.LeaveRequestGetPayload<object>, staff: Map<string, Person>, scope: string) {
+  /** LOP for these rows (leave/paid-leave.ts): every approved request of the payroll months they touch. */
+  private lopFor(clientId: string, rows: { userId: string; fromDate: string; toDate: string }[]) {
+    if (!rows.length) return Promise.resolve<LopResult>({ byRequest: new Map(), byDay: new Map() });
+    const from = rows.reduce((m, r) => (r.fromDate < m ? r.fromDate : m), rows[0].fromDate);
+    const to = rows.reduce((m, r) => (r.toDate > m ? r.toDate : m), rows[0].toDate);
+    return loadLop(this.prisma, clientId, rows.map((r) => r.userId), from, to);
+  }
+
+  private view(
+    actor: LeaveActor, r: Prisma.LeaveRequestGetPayload<object>, staff: Map<string, Person>, scope: string, lop: LopResult,
+  ) {
     const emp = staff.get(r.userId);
     return {
       id: r.id, requestNumber: r.requestNumber, kind: r.kind, leaveType: r.leaveType,
       fromDate: r.fromDate, toDate: r.toDate, dayPart: r.dayPart, days: r.days,
       startTime: r.startTime, endTime: r.endTime, minutes: r.minutes, hours: hrs(r.minutes),
       reason: r.reason, status: r.status, decisionNote: r.decisionNote, decidedAt: r.decidedAt, createdAt: r.createdAt,
+      // Past the payroll month's paid leave / permissions: LOP days of a leave, 1 for a permission (approved only).
+      lop: r.status === 'APPROVED' ? lop.byRequest.get(r.id) ?? 0 : null,
       userId: r.userId, employeeName: this.nameOf(emp), employeeId: emp?.employeeId ?? null,
       managerName: this.nameOf(emp?.managerId ? staff.get(emp.managerId) : null),
       createdByName: this.nameOf(staff.get(r.createdById)),
@@ -512,7 +525,7 @@ export class LeaveService {
     const staff = await this.staff(actor.clientId);
     if (!this.canSee(actor, r.userId, staff)) throw new NotFoundException('Request not found');
     const { scope } = await this.settings(actor.clientId);
-    const v = this.view(actor, r, staff, scope);
+    const v = this.view(actor, r, staff, scope, await this.lopFor(actor.clientId, [r]));
     const approvers = this.approverIds(staff, r.userId, scope).map((i) => this.nameOf(staff.get(i)));
     return {
       ...v,
@@ -577,7 +590,8 @@ export class LeaveService {
     const rows = await this.prisma.leaveRequest.findMany({
       where, orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }], skip: (page - 1) * pageSize, take: pageSize,
     });
-    return { items: rows.map((r) => this.view(actor, r, staff, scope)), total, page, pageSize, pages };
+    const lop = await this.lopFor(actor.clientId, rows);
+    return { items: rows.map((r) => this.view(actor, r, staff, scope, lop)), total, page, pageSize, pages };
   }
 
   /** What the list's header needs: what waits on me, and how big my team is. */
@@ -619,8 +633,10 @@ export class LeaveService {
       // Every filtered row — no cap, so the file always matches the screen's filter.
       where: this.where(actor, f, staff, scope), orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }],
     });
+    const lop = await this.lopFor(actor.clientId, rows);
     const data: LeaveSheetRow[] = rows.map((r) => ({
       ...r,
+      lop: r.status === 'APPROVED' ? lop.byRequest.get(r.id) ?? 0 : null,
       employeeId: staff.get(r.userId)?.employeeId,
       employeeName: this.nameOf(staff.get(r.userId)),
       decidedByName: r.decidedById ? this.nameOf(staff.get(r.decidedById)) : null,

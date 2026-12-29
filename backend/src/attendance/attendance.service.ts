@@ -13,6 +13,7 @@ import { distanceMeters, distanceText, nearest } from '../lib/geo';
 import { isMarketingDepartment, syncMarketingDay, TRIP_SOURCE } from './marketing';
 import { FACE_KIND_LABEL, FaceCheckService, type FaceKind } from './face-check.service';
 import { DAY_STATUSES, dayStatus, type LeaveOnDay } from './attendance-rules';
+import { loadLop } from '../leave/paid-leave';
 
 export type AttendanceActor = { id: string; clientId: string; roles: string[] };
 export type AttendanceFilters = { scope?: string; from?: string; to?: string; userId?: string; locationType?: string; durationBand?: string; dayStatus?: string };
@@ -160,8 +161,14 @@ export class AttendanceService {
     rows: T[], actor: AttendanceActor, today: string,
     people?: Map<string, { name: string | null; username: string; employeeId: string | null }>,
   ) {
-    const [leaves, timeZone] = await Promise.all([this.leavesOn(actor.clientId, rows), this.timeZone(actor.clientId)]);
-    return rows.map((r) => this.view(r, actor, today, { leaves, timeZone }, people));
+    const dates = rows.map((r) => r.attendanceDate).sort();
+    const [leaves, timeZone, lop] = await Promise.all([
+      this.leavesOn(actor.clientId, rows),
+      this.timeZone(actor.clientId),
+      // Leave past the payroll month's paid leave reads LOP (leave/paid-leave.ts).
+      rows.length ? loadLop(this.prisma, actor.clientId, rows.map((r) => r.userId), dates[0], dates[dates.length - 1]) : null,
+    ]);
+    return rows.map((r) => this.view(r, actor, today, { leaves, timeZone, lopDays: lop?.byDay }, people));
   }
 
   private async viewOne<T extends ViewRow>(
@@ -174,7 +181,7 @@ export class AttendanceService {
   /** A row as the screens read it; the duration is withheld from the employee's own rows. */
   private view<T extends ViewRow>(
     r: T, actor: AttendanceActor, today: string,
-    ctx: { leaves: Map<string, LeaveOnDay>; timeZone: string },
+    ctx: { leaves: Map<string, LeaveOnDay>; timeZone: string; lopDays?: Map<string, number> },
     people?: Map<string, { name: string | null; username: string; employeeId: string | null }>,
   ) {
     const own = r.userId === actor.id && !isAdmin(actor);
@@ -185,7 +192,9 @@ export class AttendanceService {
       durationBand: durationBand(r.durationMinutes),
       status: this.status(r, today),
       // HR's rules (5 hours to be present, half-day leave) — shown to the employee too.
-      dayStatus: dayStatus(r, today, ctx.leaves.get(`${r.userId}|${r.attendanceDate}`), ctx.timeZone),
+      dayStatus: dayStatus(
+        r, today, ctx.leaves.get(`${r.userId}|${r.attendanceDate}`), ctx.timeZone, ctx.lopDays?.get(`${r.userId}|${r.attendanceDate}`),
+      ),
       ...(people ? { employeeName: p ? p.name?.trim() || p.username : null, employeeId: p?.employeeId ?? null } : {}),
     };
   }

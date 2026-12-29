@@ -626,11 +626,36 @@ export class UsersService {
   async assignRoles(userId: string, roleIds: string[], clientId: string, actorId: string) {
     const target = await assertProviderManaged(this.prisma, userId, clientId);
     await this.assertRoleSet(target, roleIds, clientId);
+    await this.assertKeepsManagerWhileReported(userId, roleIds, clientId);
     // Remove existing roles and reassign
     await this.prisma.userRole.deleteMany({ where: { userId } });
     await this.prisma.userRole.createMany({
       data: roleIds.map((roleId) => ({ userId, roleId, createdBy: actorId })),
     });
     return { message: 'Roles assigned' };
+  }
+
+  /**
+   * Manager can't be taken off someone while people still report to them: the
+   * manager link is checked only when it is set (`assertManager`), so dropping the
+   * role afterwards left reportees under a plain Viewer, who then still got the My
+   * Team screen. Reassign the reportees on the Employee Master first.
+   */
+  private async assertKeepsManagerWhileReported(userId: string, roleIds: string[], clientId: string) {
+    const managerRole = await this.prisma.role.findFirst({ where: { clientId, name: 'Manager' }, select: { id: true } });
+    if (!managerRole || roleIds.includes(managerRole.id)) return;
+    const holds = await this.prisma.userRole.count({ where: { userId, roleId: managerRole.id } });
+    if (!holds) return;
+    const reports = await this.prisma.user.findMany({
+      where: { clientId, managerId: userId, customerCompanyId: null },
+      select: { name: true, username: true },
+      orderBy: { name: 'asc' },
+    });
+    if (!reports.length) return;
+    const names = reports.slice(0, 5).map((r) => r.name || r.username);
+    const more = reports.length > 5 ? `, +${reports.length - 5} more` : '';
+    throw new ConflictException(
+      `Can't remove the Manager role: ${reports.length} ${reports.length === 1 ? 'person reports' : 'people report'} to this user (${names.join(', ')}${more}). Move them to another manager on the Employee Master first.`,
+    );
   }
 }

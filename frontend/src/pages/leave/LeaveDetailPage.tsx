@@ -8,7 +8,7 @@ import { useDateFormat } from '@/lib/dateFormat';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  DAY_PARTS, KIND_LABEL, STATUS_LABEL, STATUS_PILL, dayDate, minutesText, monthName,
+  DAY_PARTS, KIND_LABEL, LOP_HINT, LOP_PILL, STATUS_LABEL, STATUS_PILL, dayDate, lopText, minutesText, monthName,
   type LeaveDetail,
 } from './leaveMeta';
 import { BalancePanel } from './BalancePanel';
@@ -85,6 +85,7 @@ export default function LeaveDetailPage() {
         {r.status === 'APPROVED' && r.cancelRequestStatus === 'PENDING' && (
           <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Cancellation requested</span>
         )}
+        {lopText(r) && <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${LOP_PILL}`} title={LOP_HINT}>{lopText(r)}</span>}
         <ScreenHelp className="ml-auto" />
       </div>
 
@@ -108,6 +109,13 @@ export default function LeaveDetailPage() {
               <Field label="Time">{r.startTime} – {r.endTime}</Field>
               <Field label="Duration">{minutesText(r.minutes)}</Field>
             </>
+          )}
+          {lopText(r) && (
+            <Field label="Loss of pay">
+              {r.kind === 'LEAVE'
+                ? `${r.lop} of ${r.days} day${r.days === 1 ? '' : 's'} past this payroll month's paid leaves`
+                : "Past this payroll month's paid permissions"}
+            </Field>
           )}
           <div className="sm:col-span-3"><Field label="Reason"><span className="whitespace-pre-wrap">{r.reason}</span></Field></div>
         </div>

@@ -86,6 +86,15 @@ model Client {
   permissionHoursPerMonth Float?
   leaveApprovalScope      String @default("IMMEDIATE")
   leaveSequence           Int    @default(0)
+  // Paid leave (client request): within one payroll month an employee's approved
+  // leave days (any type) up to `paidLeavesPerMonth`, and approved permissions up
+  // to `paidPermissionsPerMonth`, are paid; the rest is LOP. Worked out on read
+  // (leave/paid-leave.ts), never stored. null = no paid limit, nothing is LOP.
+  // The payroll month runs from `payrollStartDay` to the day before it next month
+  // (null or 1 = the calendar month). No carry-over.
+  paidLeavesPerMonth      Float?
+  paidPermissionsPerMonth Int?
+  payrollStartDay         Int?
   // How many times one ticket may be reopened (direct reopens and approved
   // reopen requests alike, counted by `Ticket.reopenedCount`). Past it the
   // ticket screen sends the user to raise a new ticket. Tenant-editable on the
@@ -1272,16 +1281,16 @@ model TicketTask {
   // until their lead plans them).
   plannedStart   DateTime?
   plannedEnd     DateTime?
-  // The inefficiency the planner records: how many minutes past `plannedEnd`
-  // the assignee finished it (resolved, or completed directly). 0 = on time,
-  // null = never finished against a plan.
-  overrunMinutes Int?
-  sortOrder      Int       @default(0)
   // The planned length in working minutes (whole slots) and its layout:
   // [{date, from, to}] per stretch — a task steps over breaks and runs on into
   // the next day. Null on a row planned before these existed (one stretch).
   plannedMinutes Int?
   plannedSegments Json?
+  // The inefficiency the planner records: how many minutes past `plannedEnd`
+  // the assignee finished it (resolved, or completed directly). 0 = on time,
+  // null = never finished against a plan.
+  overrunMinutes Int?
+  sortOrder      Int       @default(0)
   completedAt    DateTime?
   // Time the task stood in IN_PROGRESS, summed from its status trail. Audit only
   // and displayed nowhere: the billable figure is `TicketWorklog`, entered on the

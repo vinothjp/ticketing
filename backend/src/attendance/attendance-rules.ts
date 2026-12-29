@@ -11,10 +11,11 @@ export const MIN_HALF_DAY_MINUTES = 150;
 export const FIRST_HALF = { from: '09:30', to: '13:30' };
 export const SECOND_HALF = { from: '13:30', to: '18:30' };
 
-export const DAY_STATUSES = ['PRESENT', 'ABSENT', 'HALF_DAY_LEAVE', 'LEAVE', 'OPEN'] as const;
+export const DAY_STATUSES = ['PRESENT', 'ABSENT', 'HALF_DAY_LEAVE', 'LEAVE', 'HALF_DAY_LOP', 'LOP', 'OPEN'] as const;
 export type DayStatus = (typeof DAY_STATUSES)[number];
 export const DAY_STATUS_LABELS: Record<DayStatus, string> = {
-  PRESENT: 'Present', ABSENT: 'Absent', HALF_DAY_LEAVE: 'Half-day leave', LEAVE: 'Leave', OPEN: 'Not checked out',
+  PRESENT: 'Present', ABSENT: 'Absent', HALF_DAY_LEAVE: 'Half-day leave', LEAVE: 'Leave',
+  HALF_DAY_LOP: 'Half-day LOP', LOP: 'LOP', OPEN: 'Not checked out',
 };
 
 /** Approved leave on one date for one employee: a full day, or which half. */
@@ -48,7 +49,8 @@ function minutesInHalf(day: string, checkIn: Date, checkOut: Date, half: { from:
  * else Absent. Otherwise 5 hours is Present, less is Absent — a day never
  * checked out (or whose missed check-out was rejected) has no hours, so it is
  * Absent once its date has passed, and Not checked out while it is today. A
- * rejected location exception is no attendance at all.
+ * rejected location exception is no attendance at all. Leave past the payroll
+ * month's paid leave (`lopDays`, leave/paid-leave.ts) reads LOP / Half-day LOP.
  */
 export function dayStatus(
   r: {
@@ -58,16 +60,16 @@ export function dayStatus(
   today: string,
   leave: LeaveOnDay | undefined,
   timeZone: string,
+  lopDays = 0,
 ): DayStatus {
-  if (leave === 'FULL') return 'LEAVE';
+  if (leave === 'FULL') return lopDays > 0 ? 'LOP' : 'LEAVE';
   const rejected = r.exceptionStatus === 'REJECTED';
   if (!rejected && !r.checkOutAt && r.attendanceDate >= today) return 'OPEN';
   if (leave) {
     if (rejected || !r.checkOutAt) return 'ABSENT';
     const otherHalf = leave === 'FIRST_HALF' ? SECOND_HALF : FIRST_HALF;
-    return minutesInHalf(r.attendanceDate, r.checkInAt, r.checkOutAt, otherHalf, timeZone) >= MIN_HALF_DAY_MINUTES
-      ? 'HALF_DAY_LEAVE'
-      : 'ABSENT';
+    if (minutesInHalf(r.attendanceDate, r.checkInAt, r.checkOutAt, otherHalf, timeZone) < MIN_HALF_DAY_MINUTES) return 'ABSENT';
+    return lopDays > 0 ? 'HALF_DAY_LOP' : 'HALF_DAY_LEAVE';
   }
   if (rejected || r.durationMinutes == null) return 'ABSENT';
   return r.durationMinutes >= MIN_PRESENT_MINUTES ? 'PRESENT' : 'ABSENT';

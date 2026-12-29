@@ -21,6 +21,8 @@ export interface LeaveSheetRow {
   decidedAt?: Date | null;
   decisionNote?: string | null;
   createdAt: Date;
+  /** LOP days of an approved leave, 1 for an LOP permission (leave/paid-leave.ts); null when not approved. */
+  lop?: number | null;
 }
 
 const day = (v: string) => dateCell(`${v}T12:00:00Z`);
@@ -50,6 +52,7 @@ export const LEAVE_COLUMNS: SheetColumn<LeaveSheetRow>[] = [
   { header: 'End time', value: (r) => r.endTime ?? '', width: 10, note: 'Permission only, e.g. 12:00. After Start time.' },
   { header: 'Days', value: (r) => (r.kind === 'LEAVE' ? r.days : ''), width: 8, exportOnly: true },
   { header: 'Permission hours', value: (r) => (r.kind === 'PERMISSION' ? hoursText(r.minutes) : ''), width: 16, exportOnly: true },
+  { header: 'LOP', value: (r) => (!r.lop ? '' : r.kind === 'LEAVE' ? `${r.lop} day${r.lop === 1 ? '' : 's'}` : 'Yes'), width: 10, exportOnly: true },
   { header: 'Reason', value: (r) => r.reason, width: 36, note: 'Required.' },
   { header: 'Status', value: (r) => STATUS_LABELS[r.status] ?? r.status, width: 12,
     note: 'Pending, Approved or Rejected. Blank means Approved — an import is for recording earlier records.' },

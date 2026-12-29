@@ -39,6 +39,7 @@ export const ADMIN_HELP: HelpEntry[] = [
         '**Organization information**: name, logo, helpdesk email, time zone, date and time formats, currency.',
         '**Tickets**: the reopen window, how many times a ticket may be reopened, the auto-close days, the most open tickets per agent and the default issue type.',
         'The technical leads, the critical-ticket admin, the bug-report developer, leave approval and permission hours.',
+        '**Paid leaves / paid permissions per month** and the **monthly payroll date** (from day, to the day before it next month): within one payroll month, approved leave and permissions up to those numbers are paid; anything past them is marked **LOP**. Leave them blank for no limit.',
         '**Resource planner settings**: the working day, slot length and breaks the planner uses.',
         'Save each section.',
       ],

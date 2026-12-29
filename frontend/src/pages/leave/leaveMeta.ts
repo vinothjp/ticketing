@@ -33,7 +33,15 @@ export interface LeaveRow {
   cancelRequestNote: string | null; cancelRequestedAt: string | null;
   cancelDecidedByName: string | null; cancelDecidedAt: string | null; cancelDecisionNote: string | null;
   canRequestCancel: boolean; canDecideCancel: boolean;
+  /** Past the payroll month's paid leave / permissions (Organization screen): LOP days of a leave, 1 for a permission. Approved only, else null. */
+  lop: number | null;
 }
+
+/** "LOP 1.5 days" / "LOP", or null when nothing of it is LOP. */
+export const lopText = (r: Pick<LeaveRow, 'kind' | 'lop'>) =>
+  !r.lop ? null : r.kind === 'LEAVE' ? `LOP ${r.lop} day${r.lop === 1 ? '' : 's'}` : 'LOP';
+export const LOP_HINT = 'Past the paid leaves / permissions of this payroll month (Organization screen), counted in the order requests were approved — loss of pay.';
+export const LOP_PILL = 'bg-red-100 text-red-800';
 
 export interface PermissionBalance {
   month: string; limitHours: number | null; approvedHours: number; pendingHours: number; remainingHours: number | null;

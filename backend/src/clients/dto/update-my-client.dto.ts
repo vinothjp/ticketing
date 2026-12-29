@@ -87,6 +87,30 @@ export class UpdateMyClientDto {
   @IsIn(['IMMEDIATE', 'ALL_LEVELS'], { message: 'Approval scope must be Immediate manager or All levels' })
   leaveApprovalScope?: string;
 
+  // Paid leave (client request): leave days (any type) and permissions paid in
+  // one payroll month — the rest is LOP — and the day the payroll month starts
+  // (it ends the day before, next month). null = no paid limit / the calendar month.
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 1 }, { message: 'Paid leaves per month must be a number of days (halves allowed)' })
+  @Min(0)
+  @Max(31)
+  paidLeavesPerMonth?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsInt({ message: 'Paid permissions per month must be a whole number' })
+  @Min(0)
+  @Max(100)
+  paidPermissionsPerMonth?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsInt({ message: 'Payroll month start must be a day from 1 to 28' })
+  @Min(1, { message: 'Payroll month start must be a day from 1 to 28' })
+  @Max(28, { message: 'Payroll month start must be a day from 1 to 28' })
+  payrollStartDay?: number | null;
+
   // Ticket auto-assignment: open tickets an agent may hold before auto-routing
   // treats them as busy. null = no limit.
   @IsOptional()

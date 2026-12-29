@@ -129,17 +129,20 @@ export function statusTone(status: string) {
  * half-day leave needs 2.5 hours in the other half (First half 9:30 AM – 1:30 PM,
  * Second half 1:30 PM – 6:30 PM).
  */
-export type DayStatus = 'PRESENT' | 'ABSENT' | 'HALF_DAY_LEAVE' | 'LEAVE' | 'OPEN';
+export type DayStatus = 'PRESENT' | 'ABSENT' | 'HALF_DAY_LEAVE' | 'LEAVE' | 'HALF_DAY_LOP' | 'LOP' | 'OPEN';
 export const DAY_STATUSES: { key: DayStatus; label: string; cls: string }[] = [
   { key: 'PRESENT', label: 'Present', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' },
   { key: 'ABSENT', label: 'Absent', cls: 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-300' },
   { key: 'HALF_DAY_LEAVE', label: 'Half-day leave', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' },
   { key: 'LEAVE', label: 'Leave', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/40 dark:text-sky-300' },
+  // Leave past the payroll month's paid leaves (Organization screen) — loss of pay.
+  { key: 'HALF_DAY_LOP', label: 'Half-day LOP', cls: 'bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-300' },
+  { key: 'LOP', label: 'LOP', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300' },
   { key: 'OPEN', label: 'Not checked out', cls: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300' },
 ];
 export const dayStatusMeta = (s?: string | null) => DAY_STATUSES.find((d) => d.key === s) ?? null;
 /** What the rule is, for the pill's hover. */
-export const DAY_STATUS_RULE = 'Present needs 5 hours. On a half-day leave, 2.5 hours in the other half (First half 9:30 AM – 1:30 PM, Second half 1:30 PM – 6:30 PM).';
+export const DAY_STATUS_RULE = 'Present needs 5 hours. On a half-day leave, 2.5 hours in the other half (First half 9:30 AM – 1:30 PM, Second half 1:30 PM – 6:30 PM). Leave past the payroll month\'s paid leaves reads LOP.';
 
 export type Position = { latitude: number; longitude: number; accuracy: number };
 

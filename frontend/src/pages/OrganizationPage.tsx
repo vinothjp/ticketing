@@ -77,6 +77,9 @@ interface MyClientDetail {
   ticketMaxOpenPerAgent?: number | null;
   permissionHoursPerMonth?: number | null;
   leaveApprovalScope?: string;
+  paidLeavesPerMonth?: number | null;
+  paidPermissionsPerMonth?: number | null;
+  payrollStartDay?: number | null;
   defaultIssueType?: string | null;
   techAssistanceEnabled?: boolean;
   welcomeEmailsOnImport?: boolean;
@@ -135,6 +138,17 @@ const orgSchema = z.object({
     .string()
     .refine((v) => v.trim() === '' || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 744), 'Enter hours from 0 to 744, or leave blank for no limit'),
   leaveApprovalScope: z.enum(['IMMEDIATE', 'ALL_LEVELS']),
+  // Paid leave (client request): paid leave days and permissions per payroll
+  // month — the rest is LOP — and the day the payroll month starts. Blank = no paid limit.
+  paidLeavesPerMonth: z
+    .string()
+    .refine((v) => v.trim() === '' || (Number(v) >= 0 && Number(v) <= 31 && Number.isInteger(Number(v) * 2)), 'Enter days from 0 to 31 (halves allowed), or leave blank'),
+  paidPermissionsPerMonth: z
+    .string()
+    .refine((v) => v.trim() === '' || (Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 100), 'Enter a whole number from 0 to 100, or leave blank'),
+  payrollStartDay: z
+    .string()
+    .refine((v) => v.trim() === '' || (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 28), 'Enter a day from 1 to 28'),
   // The issue type a ticket with none is routed on.
   defaultIssueType: z.enum(['TECHNICAL', 'FUNCTIONAL', 'OTHERS']),
   // Technical Assistance Categories on or off.
@@ -197,7 +211,7 @@ export default function OrganizationPage() {
       ticketReopenWindowDays: '30', ticketAutoCloseDays: '3', ticketMaxReopens: '3',
       dateFormat: DEFAULT_DATE_FORMAT, timeFormat: DEFAULT_TIME_FORMAT, timeZone: DEFAULT_TIME_ZONE, currency: 'USD',
       criticalTicketEmail: '', criticalTicketAlerts: false, helpdeskEmail: '',
-      ticketMaxOpenPerAgent: '10', permissionHoursPerMonth: '', leaveApprovalScope: 'IMMEDIATE', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false, welcomeEmailsOnImport: false,
+      ticketMaxOpenPerAgent: '10', permissionHoursPerMonth: '', leaveApprovalScope: 'IMMEDIATE', paidLeavesPerMonth: '', paidPermissionsPerMonth: '', payrollStartDay: '1', defaultIssueType: 'TECHNICAL', techAssistanceEnabled: false, welcomeEmailsOnImport: false,
       technicalLeadB1Id: '', technicalLeadS4PrivateId: '', technicalLeadS4PublicId: '', technicalLeadS4OnPremId: '',
       developerUserId: '',
     },
@@ -222,6 +236,9 @@ export default function OrganizationPage() {
       ticketMaxOpenPerAgent: client.ticketMaxOpenPerAgent == null ? '' : String(client.ticketMaxOpenPerAgent),
       permissionHoursPerMonth: client.permissionHoursPerMonth == null ? '' : String(client.permissionHoursPerMonth),
       leaveApprovalScope: client.leaveApprovalScope === 'ALL_LEVELS' ? 'ALL_LEVELS' : 'IMMEDIATE',
+      paidLeavesPerMonth: client.paidLeavesPerMonth == null ? '' : String(client.paidLeavesPerMonth),
+      paidPermissionsPerMonth: client.paidPermissionsPerMonth == null ? '' : String(client.paidPermissionsPerMonth),
+      payrollStartDay: String(client.payrollStartDay ?? 1),
       defaultIssueType: (['TECHNICAL', 'FUNCTIONAL', 'OTHERS'] as const).find((t) => t === client.defaultIssueType) ?? 'TECHNICAL',
       techAssistanceEnabled: !!client.techAssistanceEnabled,
       welcomeEmailsOnImport: !!client.welcomeEmailsOnImport,
@@ -260,6 +277,10 @@ export default function OrganizationPage() {
         ticketMaxOpenPerAgent: values.ticketMaxOpenPerAgent.trim() === '' ? null : Number(values.ticketMaxOpenPerAgent),
         // Blank = no monthly limit on permission hours.
         permissionHoursPerMonth: values.permissionHoursPerMonth.trim() === '' ? null : Number(values.permissionHoursPerMonth),
+        // Blank = no paid limit (nothing is LOP); a blank start day is the calendar month.
+        paidLeavesPerMonth: values.paidLeavesPerMonth.trim() === '' ? null : Number(values.paidLeavesPerMonth),
+        paidPermissionsPerMonth: values.paidPermissionsPerMonth.trim() === '' ? null : Number(values.paidPermissionsPerMonth),
+        payrollStartDay: values.payrollStartDay.trim() === '' ? null : Number(values.payrollStartDay),
         // Empty = no technical lead for that line.
         technicalLeadB1Id: values.technicalLeadB1Id || null,
         technicalLeadS4PrivateId: values.technicalLeadS4PrivateId || null,
@@ -640,6 +661,58 @@ export default function OrganizationPage() {
                       <FormMessage />
                     </FormItem>
                   )}
+                />
+              </div>
+
+              {/* Paid leave & LOP (client request). */}
+              <div className="grid gap-4 sm:grid-cols-3">
+                <FormField
+                  control={form.control}
+                  name="paidLeavesPerMonth"
+                  render={({ field }) => (
+                    <FormItem>
+                      <LabelWithHint hint="Leave days paid in one payroll month, any leave type (a half day counts 0.5). Approved leave past it is LOP — shown on the request, in the leave list and export, and as LOP on the attendance day. Requests are counted in the order they were approved; unused days do not carry over. Leave blank for no limit (nothing is LOP).">Paid leaves per month</LabelWithHint>
+                      <FormControl>
+                        <Input type="number" min={0} max={31} step={0.5} placeholder="No limit" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="paidPermissionsPerMonth"
+                  render={({ field }) => (
+                    <FormItem>
+                      <LabelWithHint hint="Permissions paid in one payroll month, counted per permission. Approved permissions past it are LOP. Unused ones do not carry over. Separate from the permission hours limit above. Leave blank for no limit.">Paid permissions per month</LabelWithHint>
+                      <FormControl>
+                        <Input type="number" min={0} max={100} step={1} placeholder="No limit" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="payrollStartDay"
+                  render={({ field }) => {
+                    const start = Number(field.value);
+                    const valid = Number.isInteger(start) && start >= 1 && start <= 28;
+                    const to = !valid || start === 1 ? 'the last day of the month' : `day ${start - 1} of the next month`;
+                    return (
+                      <FormItem>
+                        <LabelWithHint hint="The payroll month the paid leaves and permissions are counted in. It starts on this day and ends the day before it in the next month — e.g. from day 26 to day 25. Day 1 is the calendar month.">Monthly payroll date</LabelWithHint>
+                        <div className="flex items-center gap-2 text-sm">
+                          <span className="text-muted-foreground">From day</span>
+                          <FormControl>
+                            <Input type="number" min={1} max={28} step={1} className="w-20" {...field} />
+                          </FormControl>
+                          <span className="whitespace-nowrap text-muted-foreground">to {to}</span>
+                        </div>
+                        <FormMessage />
+                      </FormItem>
+                    );
+                  }}
                 />
               </div>
 

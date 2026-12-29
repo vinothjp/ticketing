@@ -5,7 +5,7 @@ import { useSyncListParams } from '@/lib/listState';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  CalendarClock, CalendarDays, CircleDot, Clock, Download, FileText, Hash, Plus, Tag, User, type LucideIcon,
+  CalendarClock, CalendarDays, CircleDot, CircleSlash, Clock, Download, FileText, Hash, Plus, Tag, User, type LucideIcon,
 } from 'lucide-react';
 import api from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -19,7 +19,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useOptionValues } from '@/lib/optionLists';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
-  KIND_LABEL, LEAVE_TYPES, STATUSES, STATUS_LABEL, STATUS_PILL, dayDate, minutesText,
+  KIND_LABEL, LEAVE_TYPES, LOP_HINT, LOP_PILL, STATUSES, STATUS_LABEL, STATUS_PILL, dayDate, lopText, minutesText,
   type LeaveRow, type LeaveSummary,
 } from './leaveMeta';
 import ScreenHelp from '@/components/ScreenHelp';
@@ -122,7 +122,7 @@ function LeaveList() {
   );
   const hasFilters = !!(q || status || kind || leaveType || userId || from || to);
   const clear = () => { setQ(''); setStatus(''); setKind(''); setLeaveType(''); setUserId(''); setFrom(''); setTo(''); };
-  const cols = wide ? 8 : 7;
+  const cols = wide ? 9 : 8;
 
   return (
     <div className="w-full space-y-4">
@@ -210,6 +210,7 @@ function LeaveList() {
               <TableHead className="w-[11%] border-r"><HeadLabel icon={Tag}>Type</HeadLabel></TableHead>
               <TableHead className="w-[18%] border-r"><HeadLabel icon={CalendarDays}>Dates</HeadLabel></TableHead>
               <TableHead className="w-[9%] border-r"><HeadLabel icon={Clock}>Duration</HeadLabel></TableHead>
+              <TableHead className="w-[9%] border-r" title={LOP_HINT}><HeadLabel icon={CircleSlash}>LOP</HeadLabel></TableHead>
               <TableHead className="border-r"><HeadLabel icon={FileText}>Reason</HeadLabel></TableHead>
               <TableHead className="w-[12%] border-r"><HeadLabel icon={User}>Approver / decided by</HeadLabel></TableHead>
               {/* No Actions column (client request): a row click opens the request, where it is approved, rejected or cancelled. */}
@@ -246,6 +247,11 @@ function LeaveList() {
                 </TableCell>
                 <TableCell className="whitespace-nowrap border-r">
                   {r.kind === 'LEAVE' ? `${r.days} day${r.days === 1 ? '' : 's'}` : minutesText(r.minutes)}
+                </TableCell>
+                <TableCell className="whitespace-nowrap border-r">
+                  {lopText(r)
+                    ? <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${LOP_PILL}`} title={LOP_HINT}>{lopText(r)}</span>
+                    : <span className="text-muted-foreground">—</span>}
                 </TableCell>
                 <TableCell className="border-r"><span className="block truncate" title={r.reason}>{r.reason}</span></TableCell>
                 <TableCell className="overflow-hidden border-r">

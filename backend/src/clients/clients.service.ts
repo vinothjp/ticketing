@@ -170,6 +170,9 @@ export class ClientsService {
       ticketMaxOpenPerAgent?: number | null;
       permissionHoursPerMonth?: number | null;
       leaveApprovalScope?: string;
+      paidLeavesPerMonth?: number | null;
+      paidPermissionsPerMonth?: number | null;
+      payrollStartDay?: number | null;
       defaultIssueType?: string;
       techAssistanceEnabled?: boolean;
       welcomeEmailsOnImport?: boolean;

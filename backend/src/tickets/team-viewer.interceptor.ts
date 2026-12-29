@@ -26,6 +26,14 @@ export class TeamViewerInterceptor implements NestInterceptor {
       sub === 'comments' || sub.startsWith('comments/')
       || (sub === 'messages' && req.method === 'POST') // the service keeps this to the Chat
       || (sub === 'technicians' && req.method === 'PUT'); // the service keeps this to their team
+    // One exception for both (client request, 2026-12-29): whoever plans the
+    // ticket's work — its client's account manager, a Manager over its agent —
+    // may add a task to it (the Resource planner and the Tasks tab). Only the
+    // create: every other task write stays closed to them.
+    if (sub === 'tasks' && req.method === 'POST'
+      && (await this.tickets.plansTicketTasks(ticketId, req.user.clientId, req.user))) {
+      return next.handle();
+    }
     // The client's account manager reads their clients' tickets and changes
     // nothing (client request) — no exception, not even the Chat.
     if (await this.tickets.isAccountOnlyViewer(ticketId, req.user.clientId, req.user)) {

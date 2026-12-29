@@ -126,6 +126,8 @@ interface TicketDetail {
   teamViewer?: boolean;
   /** Seen only as the client's account manager — read only (client request). */
   accountViewer?: boolean;
+  /** Plans this ticket's work (account manager, project manager, a Manager over its agent): may add its tasks. */
+  plansTasks?: boolean;
   /** The viewer may hand it to someone in their own team. */
   teamReassign?: boolean;
   /** A technical task was raised — the Resolution tab's time becomes optional. */
@@ -1091,7 +1093,7 @@ export default function TicketDetailPage() {
                           open={plannerOpen} onOpenChange={setPlannerOpen} ticketId={ticket.id} ticketNumber={ticket.ticketNumber}
                           // Its ticket-number chip raises a task (client request) — whoever may
                           // work the ticket while it is open; the server decides who may add.
-                          canCreate={mayEditTicket && slaClockRunning
+                          canCreate={(mayEditTicket || !!ticket.plansTasks) && slaClockRunning
                             && !['PENDING', 'PENDING_CUSTOMER', 'REJECTED'].includes(ticket.approvalStatus ?? '')}
                           usesTransports={hasDeploymentModel(ticket.productName)}
                         />
@@ -1373,6 +1375,7 @@ export default function TicketDetailPage() {
                 hintNonce={taskHint}
                 settled={!slaClockRunning}
                 viewOnly={ticket.teamViewer || readOnlyViewer}
+                plansTasks={!!ticket.plansTasks}
                 timeOptional={!!ticket.chargeByEstimate}
                 usesTransports={hasDeploymentModel(ticket.productName)}
               />

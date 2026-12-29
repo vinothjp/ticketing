@@ -55,7 +55,7 @@ export async function applicableCategories(
 }
 
 /** Ids → the active internal staff among them, keeping the given order. */
-async function activeStaff(prisma: PrismaService, clientId: string, ids: string[]): Promise<string[]> {
+export async function activeStaff(prisma: PrismaService, clientId: string, ids: string[]): Promise<string[]> {
   const unique = [...new Set(ids)];
   if (!unique.length) return [];
   const users = await prisma.user.findMany({
@@ -218,6 +218,33 @@ export async function plannerPool(
     where: {
       clientId, customerCompanyId: t.customerCompanyId,
       OR: [{ productId: t.productId }, { productId: null, moduleId: null }],
+    },
+    select: { userId: true },
+    orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+  });
+  return activeStaff(prisma, clientId, rows.map((r) => r.userId));
+}
+
+/**
+ * The Resource planner opened from the Tickets list (client request), with a
+ * customer picked: that customer's own consultants — on the picked module's
+ * product (its rows and the whole-product rows) when a module is picked, on
+ * every product otherwise — and its default consultants.
+ */
+export async function customerPlannerPool(
+  prisma: PrismaService, clientId: string, customerCompanyId: string, moduleId?: string | null,
+): Promise<string[]> {
+  const mod = moduleId ? await prisma.productModule.findUnique({ where: { id: moduleId }, select: { productId: true } }) : null;
+  const rows = await prisma.customerConsultant.findMany({
+    where: {
+      clientId, customerCompanyId,
+      ...(mod && {
+        OR: [
+          { productId: mod.productId, moduleId },
+          { productId: mod.productId, moduleId: null },
+          { productId: null, moduleId: null },
+        ],
+      }),
     },
     select: { userId: true },
     orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],

@@ -26,12 +26,20 @@ export class ResourcePlannerController {
     return this.planner.saveTemplate(req.user.clientId, dto);
   }
 
+  /** The open tickets the Tickets list's planner offers to plan (client request). */
+  @Get('tickets')
+  openTickets(@Request() req: AuthedRequest) {
+    return this.planner.openTickets(req.user);
+  }
+
   /** One day's board: `date` = YYYY-MM-DD (else the day of the instant `at`, else today), `ticketId` = the ticket it was opened from. */
   @Get()
   board(
     @Request() req: AuthedRequest, @Query('date') date?: string, @Query('ticketId') ticketId?: string, @Query('at') at?: string,
+    @Query('customerCompanyId') customerCompanyId?: string, @Query('moduleId') moduleId?: string,
+    @Query('mine') mine?: string,
   ) {
-    return this.planner.board(req.user, date, ticketId, at);
+    return this.planner.board(req.user, date, ticketId, at, customerCompanyId, moduleId, mine === '1');
   }
 
   /** Places or moves a task's block on its assignee's row. */

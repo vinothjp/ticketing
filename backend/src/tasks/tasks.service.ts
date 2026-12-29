@@ -27,6 +27,7 @@ import {
 } from '../tickets/tech-assistance';
 import { technicalLeadFor } from '../tickets/technical-lead';
 import { placeTask, type Placement } from '../resource-planner/planner-placement';
+import { plansTicket } from '../resource-planner/planner-scope';
 import { Prisma } from '@prisma/client';
 import {
   assertNoLiveTransports, assertTicketTaskTransportsDone, assertTrRequiredChange,
@@ -518,7 +519,11 @@ export class TasksService {
       if (entry.status === TECH_COMPLETED) entry = await this.restartCategory(clientId, ticket, entry, actorId);
       assigneeUserId ??= entry.consultantUserId;
     } else if (enforced) {
-      const owner = isAdmin || (await this.ownsTicket(ticketId, viewer.id));
+      // Who plans the ticket's work may add its tasks too (client request): its
+      // client's account manager, its client product's project manager, a Manager
+      // over its agent (`plansTicket`).
+      const owner = isAdmin || (await this.ownsTicket(ticketId, viewer.id))
+        || (await plansTicket(this.prisma, clientId, ticket, viewer.id));
       // A category's technical lead adds more tasks from the Tasks tab (client
       // request) — separate tasks, not under the category, Tech-labelled
       // automatically and judged by the lead who raised them (`taskLead`).

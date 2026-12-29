@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { hasDeploymentModel } from '@/components/DeploymentModelChoice';
 import {
   hhmm, hoursText, layTask, overrunText, segmentsText, shiftDay, slotMinutesBetween, stepMinutes,
   type PlannedSegment, type PlannerBlock, type PlannerBoard, type PlannerColumn, type PlannerPiece, type PlannerStaff,
@@ -43,10 +44,24 @@ export interface PlannerSlot { assigneeUserId: string; date: string; startMinute
 const PAGE = 20;
 const FINISHED = (s: string) => s !== 'OPEN' && s !== 'IN_PROGRESS';
 const PENDING = '__pending__';
-type Drag = { kind: 'draft' } | { kind: 'ticket' } | { kind: 'pending' } | { kind: 'block'; block: PlannerBlock };
+type Drag = { kind: 'draft' } | { kind: 'ticket' } | { kind: 'pending' } | { kind: 'block'; block: PlannerBlock }
+  | { kind: 'listTicket'; ticket: OpenTicket };
+
+/** An open ticket in the Tickets list planner's right-hand list (`GET api/resource-planner/tickets`). */
+export interface OpenTicket {
+  id: string; ticketNumber: string; subject: string; description: string; priority: string; status: string;
+  customerCompanyId: string | null; customerName: string | null;
+  productId: string | null; productName: string | null; moduleId: string | null; moduleName: string | null;
+  /** Who its tasks may go to; null = no limit the screen knows of (the server decides). */
+  eligibleIds: string[] | null;
+}
 type Tip = { x: number; y: number; item: Item } | null;
 /** What is being placed: Add task's draft, or a task planned from the ticket chip. */
-type Pending = { source: 'draft' | 'ticket'; row: string; date: string; startMinute: number; minutes: number };
+type Pending = {
+  source: 'draft' | 'ticket'; row: string; date: string; startMinute: number; minutes: number;
+  /** From the Tickets list planner: the ticket the task is for (else the one the planner was opened from). */
+  ticket?: OpenTicket;
+};
 
 /** A task as drawn on the viewed day: one piece per stretch between breaks. */
 interface Item {
@@ -72,8 +87,14 @@ interface Item {
  */
 export default function ResourcePlannerDialog({
   open, onOpenChange, ticketId, ticketNumber, canCreate = false, usesTransports = false,
-  draft, onConfirm, onChanged, initialDate, initialAt,
+  draft, onConfirm, onChanged, initialDate, initialAt, ticketPicker = false,
 }: {
+  /**
+   * Opened from the Tickets list (client request): full screen, with a list of
+   * open tickets on the right — filtered by customer and module — to drag onto
+   * a consultant's slot, each creating a task on its ticket.
+   */
+  ticketPicker?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The ticket it was opened from — its agent may move anyone's block. */
@@ -111,20 +132,57 @@ export default function ResourcePlannerDialog({
   const drag = useRef<Drag | null>(null);
   const heads = useRef<(HTMLDivElement | null)[]>([]);
   const replanSeeded = useRef(false);
+  // The Tickets list planner's filters (client request).
+  const [cust, setCust] = useState('');
+  const [mod, setMod] = useState('');
+  const [tq, setTq] = useState('');
 
   // Each opening starts afresh, on the day asked for.
   useEffect(() => {
     if (!open) return;
     setPending(null); setEdit(null); setResize(null); setDate(initialDate); setPage(0); setQ(''); setDept(''); setOver(null);
     setForm({ title: '', description: '', trRequired: false });
+    setCust(''); setMod(''); setTq('');
     replanSeeded.current = false;
   }, [open, initialDate, draft?.taskId, draft?.kind]);
 
   const board = useQuery<PlannerBoard>({
-    queryKey: ['resource-planner', date ?? initialAt ?? 'today', ticketId ?? ''],
-    queryFn: async () => (await api.get('/api/resource-planner', { params: { date, ticketId, at: date ? undefined : initialAt ?? undefined } })).data,
+    queryKey: ['resource-planner', date ?? initialAt ?? 'today', ticketId ?? '', cust, mod],
+    queryFn: async () => (await api.get('/api/resource-planner', {
+      params: {
+        date, ticketId, at: date ? undefined : initialAt ?? undefined,
+        // A customer picked in the ticket list narrows the rows to its consultants.
+        customerCompanyId: ticketPicker && cust ? cust : undefined, moduleId: ticketPicker && cust && mod ? mod : undefined,
+        // No customer picked: a non-Admin's rows are the people of the tickets they plan.
+        mine: ticketPicker && !cust ? '1' : undefined,
+      },
+    })).data,
     enabled: open,
   });
+  const openTickets = useQuery<OpenTicket[]>({
+    queryKey: ['resource-planner-tickets'],
+    queryFn: async () => (await api.get('/api/resource-planner/tickets')).data,
+    enabled: open && ticketPicker,
+  });
+  const allTickets = useMemo(() => openTickets.data ?? [], [openTickets.data]);
+  const customers = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const t of allTickets) if (t.customerCompanyId) m.set(t.customerCompanyId, t.customerName ?? 'Client');
+    return [...m].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [allTickets]);
+  const modulesOf = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const t of allTickets) {
+      if (cust && t.customerCompanyId !== cust) continue;
+      if (t.moduleId) m.set(t.moduleId, [t.productName, t.moduleName].filter(Boolean).join(' · '));
+    }
+    return [...m].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [allTickets, cust]);
+  const listed = useMemo(() => {
+    const needle = tq.trim().toLowerCase();
+    return allTickets.filter((t) => (!cust || t.customerCompanyId === cust) && (!mod || t.moduleId === mod)
+      && (!needle || `${t.ticketNumber} ${t.subject}`.toLowerCase().includes(needle)));
+  }, [allTickets, cust, mod, tq]);
   const data = board.data;
   const day = data?.date ?? date ?? '';
   const pastDay = !!data && data.date < data.today;
@@ -192,7 +250,7 @@ export default function ResourcePlannerDialog({
         if (d.pieces.length) {
           out.push({
             key: PENDING, row: pending.row, pieces: d.pieces,
-            label: pending.source === 'ticket' ? ticketNumber ?? 'New task' : draft?.label ?? 'New task',
+            label: pending.source === 'ticket' ? pending.ticket?.ticketNumber ?? ticketNumber ?? 'New task' : draft?.label ?? 'New task',
             title: pending.source === 'ticket' ? form.title || 'New task' : draft?.title ?? '',
             description: pending.source === 'ticket' ? form.description : draft?.description,
             status: 'OPEN', thisTicket: true, agentNames: [], canMove: !pastDay, canResize: !pastDay,
@@ -245,10 +303,13 @@ export default function ResourcePlannerDialog({
     const slot = col.to - col.from;
     if (d.kind === 'block') return d.block.minutes;
     if (d.kind === 'pending') return pending?.minutes ?? slot;
+    if (d.kind === 'listTicket') return (pending?.ticket?.id === d.ticket.id ? pending.minutes : null) ?? slot;
     if (d.kind === 'draft') return (pending?.source === 'draft' ? pending.minutes : null) ?? draft?.minutes ?? slot;
     return (pending?.source === 'ticket' ? pending.minutes : null) ?? slot;
   };
-  const sourceOf = (d: Drag) => (d.kind === 'ticket' || (d.kind === 'pending' && pending?.source === 'ticket') ? 'ticket' : 'draft');
+  const sourceOf = (d: Drag) => (d.kind === 'ticket' || d.kind === 'listTicket' || (d.kind === 'pending' && pending?.source === 'ticket') ? 'ticket' : 'draft');
+  /** The list ticket a drag carries — dragged from the list, or the placed one moved again. */
+  const listTicketOf = (d: Drag) => (d.kind === 'listTicket' ? d.ticket : d.kind === 'pending' ? pending?.ticket : undefined);
 
   /** Is any of the row's other work on the viewed day inside these stretches? */
   const clashOn = (row: string, segs: PlannedSegment[], skip: string) => {
@@ -266,6 +327,10 @@ export default function ResourcePlannerDialog({
     if ((d.kind === 'draft' || (d.kind === 'pending' && pending?.source === 'draft'))
       && draft?.allowedAssignees && !draft.allowedAssignees.includes(row)) {
       return `${staffName(row)} can't take this task — drop it on one of the people Add task offered`;
+    }
+    const lt = listTicketOf(d);
+    if (lt?.eligibleIds && !lt.eligibleIds.includes(row)) {
+      return `${staffName(row)} isn't one of ${lt.customerName ?? 'the client'}'s consultants on ${lt.productName ?? 'this product'}`;
     }
     const laid = layTask(cols, day, col.from, lengthFor(d, col));
     if ('error' in laid) return laid.error;
@@ -324,7 +389,7 @@ export default function ResourcePlannerDialog({
     const col = cols[colIndex];
     if (d!.kind !== 'block') {
       setEdit(null);
-      setPending({ source: sourceOf(d!), row, date: day, startMinute: col.from, minutes: lengthFor(d!, col) });
+      setPending({ source: sourceOf(d!), row, date: day, startMinute: col.from, minutes: lengthFor(d!, col), ticket: listTicketOf(d!) });
       return;
     }
     await saveBlock(d!.block, { date: day, startMinute: col.from, minutes: d!.block.minutes, row });
@@ -405,24 +470,25 @@ export default function ResourcePlannerDialog({
 
   /** The ticket chip's task: created here, on the row and slot it was dropped on. */
   const createFromChip = async () => {
-    if (!pending || !ticketId) return;
+    const forTicket = pending?.ticket?.id ?? ticketId;
+    if (!pending || !forTicket) return;
     if (!form.title.trim()) { toast.error('A task needs a title'); return; }
     setSaving(true);
     try {
-      const res = await api.post(`/api/tickets/${ticketId}/tasks`, {
+      const res = await api.post(`/api/tickets/${forTicket}/tasks`, {
         title: form.title.trim(),
         description: form.description.trim() || undefined,
-        trRequired: (usesTransports && form.trRequired) || undefined,
+        trRequired: (pendingTransports && form.trRequired) || undefined,
         assigneeUserId: pending.row,
         plan: { date: pending.date, startMinute: pending.startMinute, minutes: pending.minutes },
       });
       const n = res.data?.taskNumber;
-      toast.success(`Task ${n ? `T-${String(n).padStart(3, '0')} ` : ''}created for ${staffName(pending.row)}`);
+      toast.success(`${pending.ticket ? `${pending.ticket.ticketNumber} · ` : ''}Task ${n ? `T-${String(n).padStart(3, '0')} ` : ''}created for ${staffName(pending.row)}`);
       setPending(null);
       setForm({ title: '', description: '', trRequired: false });
       refresh();
-      qc.invalidateQueries({ queryKey: ['tickets', ticketId] });
-      qc.invalidateQueries({ queryKey: ['ticket-tech', ticketId] });
+      qc.invalidateQueries({ queryKey: ['tickets', forTicket] });
+      qc.invalidateQueries({ queryKey: ['ticket-tech', forTicket] });
       onChanged?.();
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Could not create the task');
@@ -446,7 +512,10 @@ export default function ResourcePlannerDialog({
 
   const gridCols = `12rem ${cols.map((c) => (c.kind === 'break' ? '2.6rem' : 'minmax(4.4rem,1fr)')).join(' ')}`;
   const slotNos = slotNumbers(cols);
-  const showChip = !draft && canCreate && !!ticketNumber;
+  const showChip = !draft && !ticketPicker && canCreate && !!ticketNumber;
+  // TR required is offered for an S/4HANA ticket — the list ticket's own product, or the ticket the planner was opened from.
+  const pendingTransports = pending?.ticket ? hasDeploymentModel(pending.ticket.productName) : usesTransports;
+  const pendingNumber = pending?.ticket?.ticketNumber ?? ticketNumber;
   const pendingWhen = pending && pendingLayout ? segmentsText(pendingLayout) : '';
   const editWhen = edit ? (() => {
     const laid = layTask(cols, edit.block.startDate, edit.block.startMinute, edit.minutes);
@@ -466,7 +535,10 @@ export default function ResourcePlannerDialog({
     <Dialog open={open} onOpenChange={(o) => { if (!o) { drag.current = null; setTip(null); } onOpenChange(o); }}>
       {/* Centred on the content area, beside the sidebar (client request) —
           --app-content-left is the sidebar's width, published by Layout. */}
-      <DialogContent className="left-[calc(var(--app-content-left)+(100vw-var(--app-content-left))/2)] flex h-[calc(100svh-3rem)] w-[min(calc(100vw-var(--app-content-left)-3rem),max(64vw,52rem))] max-w-none flex-col gap-3 overflow-hidden sm:max-w-none">
+      <DialogContent className={ticketPicker
+        // From the Tickets list: the whole screen (client request).
+        ? 'left-0 top-0 flex h-svh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-3 overflow-hidden rounded-none border-0 sm:max-w-none'
+        : 'left-[calc(var(--app-content-left)+(100vw-var(--app-content-left))/2)] flex h-[calc(100svh-3rem)] w-[min(calc(100vw-var(--app-content-left)-3rem),max(64vw,52rem))] max-w-none flex-col gap-3 overflow-hidden sm:max-w-none'}>
         <DialogHeader className="flex-row flex-wrap items-center gap-3 space-y-0 pr-8 text-left">
           <DialogTitle className="shrink-0">Resource planner</DialogTitle>
           {showChip && (
@@ -495,11 +567,13 @@ export default function ResourcePlannerDialog({
               <span className="truncate">{draft.label} · {draft.title}</span>
             </div>
           )}
-          {(showChip || draft) && (
+          {(showChip || draft || ticketPicker) && (
             <p className="min-w-0 flex-1 text-xs text-muted-foreground">
               {draft
                 ? <>Drag it onto <b className="text-foreground">{draft.assigneeName}</b>&apos;s free slot{draft.allowedAssignees ? ' (or another person Add task offered)' : ''}, then drag its right edge to the time it needs.</>
-                : <>Drag the ticket number onto an employee&apos;s free slot, drag its right edge to the time the task needs, then fill in the task.</>}
+                : ticketPicker
+                  ? <>Pick a customer (and module) on the right, drag one of its open tickets onto a consultant&apos;s free slot, drag its right edge to the time the task needs, then fill in the task.</>
+                  : <>Drag the ticket number onto an employee&apos;s free slot, drag its right edge to the time the task needs, then fill in the task.</>}
               {data?.canBump && <> A slot is taken? Drag that block somewhere else first.</>}
             </p>
           )}
@@ -590,7 +664,7 @@ export default function ResourcePlannerDialog({
           {pending && (
             <div className="flex w-64 shrink-0 flex-col gap-2.5 overflow-y-auto rounded-lg border-2 border-amber-400 bg-amber-50 p-3 text-sm dark:bg-amber-950/30" data-planner-panel="pending">
               <div>
-                <div className="font-semibold">{pending.source === 'ticket' ? `New task on ${ticketNumber}` : draft?.label}</div>
+                <div className="font-semibold">{pending.source === 'ticket' ? `New task on ${pendingNumber}` : draft?.label}</div>
                 <div className="text-xs">for <b>{staffName(pending.row)}</b></div>
                 <div className="mt-0.5 text-xs text-muted-foreground">{pendingWhen || 'Doesn’t fit — change its length'}</div>
               </div>
@@ -605,7 +679,7 @@ export default function ResourcePlannerDialog({
                     <Label htmlFor="rp-desc" className="text-xs">Description</Label>
                     <Textarea id="rp-desc" rows={3} className="min-h-0 text-sm" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
                   </div>
-                  {usesTransports && (
+                  {pendingTransports && (
                     <label className="flex items-center gap-2 text-xs">
                       <Checkbox checked={form.trRequired} onCheckedChange={(v) => setForm({ ...form, trRequired: v === true })} />
                       TR required
@@ -622,6 +696,59 @@ export default function ResourcePlannerDialog({
                   </Button>
                 )}
                 <Button size="sm" variant="ghost" onClick={() => (pending.source === 'ticket' || !draft ? setPending(null) : onOpenChange(false))}>Cancel</Button>
+              </div>
+            </div>
+          )}
+          {/* The Tickets list planner's open tickets (client request): filter by
+              customer and module, then drag one onto a consultant's slot. */}
+          {ticketPicker && !pending && !edit && (
+            <div className="flex w-72 shrink-0 flex-col gap-2 overflow-hidden rounded-lg border bg-muted/20 p-3 text-sm" data-planner-panel="tickets">
+              <Combobox
+                value={cust}
+                options={[{ value: '', label: 'All customers' }, ...customers]}
+                onChange={(v) => { if (v === cust) return; setCust(v); setMod(''); setPage(0); }}
+                placeholder="All customers"
+                maxRows={7}
+              />
+              <Combobox
+                value={mod}
+                options={[{ value: '', label: 'All modules' }, ...modulesOf]}
+                onChange={(v) => { if (v === mod) return; setMod(v); setPage(0); }}
+                placeholder="All modules"
+                maxRows={7}
+              />
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input className="h-8 pl-8 text-sm" placeholder="Search tickets" value={tq} onChange={(e) => setTq(e.target.value)} />
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {openTickets.isLoading ? 'Loading…' : `${listed.length} open ticket${listed.length === 1 ? '' : 's'}`}
+              </div>
+              <div className="-mx-1 min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1">
+                {listed.map((t) => (
+                  <div
+                    key={t.id}
+                    draggable={!pastDay}
+                    data-planner-ticket={t.id}
+                    onDragStart={(e) => onDragStart(e, { kind: 'listTicket', ticket: t })}
+                    onDragEnd={() => { drag.current = null; setOver(null); }}
+                    title={`${t.ticketNumber} — ${t.subject}\n${t.description}`}
+                    className={`rounded-md border bg-background px-2.5 py-1.5 shadow-xs ${pastDay ? 'opacity-50' : 'cursor-grab hover:border-primary'}`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <GripVertical className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="text-xs font-semibold text-primary">{t.ticketNumber}</span>
+                      {t.priority && <span className="ml-auto truncate text-[10px] text-muted-foreground">{t.priority}</span>}
+                    </div>
+                    <div className="truncate text-xs text-foreground">{t.subject}</div>
+                    <div className="truncate text-[11px] text-muted-foreground">
+                      {[t.customerName ?? 'Internal', t.moduleName ?? t.productName].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                ))}
+                {!openTickets.isLoading && listed.length === 0 && (
+                  <p className="px-1 py-4 text-center text-xs text-muted-foreground">No open tickets match.</p>
+                )}
               </div>
             </div>
           )}

@@ -4,7 +4,8 @@ import { TicketsService } from '../tickets/tickets.service';
 import { ActivityService } from '../activity/activity.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TasksService } from '../tasks/tasks.service';
-import { plannerPool } from '../tickets/tech-assistance';
+import { activeStaff, customerPlannerPool, plannerPool } from '../tickets/tech-assistance';
+import { plannerTicketWhere } from './planner-scope';
 import {
   MOVABLE_TASK_STATUSES, buildColumns, hoursText, nextDay, plannedMinutes, readSegments, segmentsText, todayIn,
   validateTemplate, zonedDayMinute, zonedInstant, type PlannerTemplate,
@@ -84,7 +85,13 @@ export class ResourcePlannerService {
     return "Only an Admin, the ticket's assigned agent or whoever raised the task can move it on the planner";
   }
 
-  async board(actor: PlannerActor, date?: string, ticketId?: string, at?: string) {
+  async board(
+    actor: PlannerActor, date?: string, ticketId?: string, at?: string,
+    // From the Tickets list (client request): the rows narrowed to a customer's consultants.
+    customerCompanyId?: string, moduleId?: string,
+    // The Tickets list's planner with no customer picked: a non-Admin's rows are their world (`mineRows`).
+    mine?: boolean,
+  ) {
     const { template, timeZone } = await plannerSettings(this.prisma, actor.clientId);
     const today = todayIn(timeZone);
     // `at` (an instant — a task's planned start) opens the board on its day.
@@ -101,7 +108,13 @@ export class ResourcePlannerService {
           select: { id: true, productId: true, moduleId: true, customerCompanyId: true },
         })
       : null;
-    const eligibleIds = context ? await plannerPool(this.prisma, actor.clientId, context) : null;
+    const eligibleIds = context
+      ? await plannerPool(this.prisma, actor.clientId, context)
+      : customerCompanyId
+        ? await customerPlannerPool(this.prisma, actor.clientId, customerCompanyId, moduleId || null)
+        : mine && !actor.roles.includes('Admin')
+          ? await this.mineRows(actor)
+          : null;
 
     const [staff, tasks] = await Promise.all([
       this.prisma.user.findMany({
@@ -182,6 +195,98 @@ export class ResourcePlannerService {
       })),
       blocks,
     };
+  }
+
+  /**
+   * A non-Admin's rows on the Tickets list's planner before a customer is
+   * picked (client request): the consultants and default consultants of the
+   * clients of the tickets they plan, their team (a Manager), and themselves.
+   */
+  private async mineRows(actor: PlannerActor): Promise<string[]> {
+    const { where, team } = await plannerTicketWhere(this.prisma, actor.clientId, actor.id);
+    const settled = await this.tickets.settledStatusValues(actor.clientId);
+    const tickets = await this.prisma.ticket.findMany({
+      where: { clientId: actor.clientId, ticketStatus: { notIn: settled }, approvalStatus: { in: ['NONE', 'APPROVED'] }, ...where },
+      select: { customerCompanyId: true },
+      distinct: ['customerCompanyId'],
+    });
+    const customers = tickets.map((t) => t.customerCompanyId).filter((x): x is string => !!x);
+    const rows = customers.length
+      ? await this.prisma.customerConsultant.findMany({
+          where: { clientId: actor.clientId, customerCompanyId: { in: customers } }, select: { userId: true },
+        })
+      : [];
+    return activeStaff(this.prisma, actor.clientId, [actor.id, ...team, ...rows.map((r) => r.userId)]);
+  }
+
+  /**
+   * The open tickets the Tickets list's planner offers (client request): not
+   * finished (Resolved, Closed, Rejected, Duplicate, Awaiting from SAP) and not
+   * held for approval — every one for an Admin; for anyone else the ones they
+   * plan: theirs as agent or functional lead, their clients' as account manager,
+   * their client products' as project manager, their team's as a Manager
+   * (`plannerTicketWhere`). Each carries the people its tasks may go to: the
+   * client's consultants on its product and the client's defaults (null = the
+   * server decides — an internal ticket, or one with no product).
+   */
+  async openTickets(actor: PlannerActor) {
+    const clientId = actor.clientId;
+    const settled = await this.tickets.settledStatusValues(clientId);
+    const isAdmin = actor.roles.includes('Admin');
+    const tickets = await this.prisma.ticket.findMany({
+      where: {
+        clientId,
+        ticketStatus: { notIn: settled },
+        approvalStatus: { in: ['NONE', 'APPROVED'] },
+        // Not an Admin: their tickets, their clients' and their team's (`plannerTicketWhere`).
+        ...(!isAdmin && (await plannerTicketWhere(this.prisma, clientId, actor.id)).where),
+      },
+      select: {
+        id: true, ticketNumber: true, subject: true, description: true, priority: true, ticketStatus: true,
+        customerCompanyId: true, productId: true, moduleId: true,
+        customerCompany: { select: { name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 1000,
+    });
+    const ids = (key: 'productId' | 'moduleId' | 'customerCompanyId') =>
+      [...new Set(tickets.map((t) => t[key]).filter((x): x is string => !!x))];
+    const [products, modules, options, consultants] = await Promise.all([
+      this.prisma.product.findMany({ where: { id: { in: ids('productId') } }, select: { id: true, name: true } }),
+      this.prisma.productModule.findMany({ where: { id: { in: ids('moduleId') } }, select: { id: true, name: true } }),
+      this.prisma.picklistOption.findMany({
+        where: { clientId, listKey: { in: ['ticketStatus', 'priority'] } },
+        select: { listKey: true, value: true, label: true },
+      }),
+      this.prisma.customerConsultant.findMany({
+        where: { clientId, customerCompanyId: { in: ids('customerCompanyId') } },
+        select: { customerCompanyId: true, productId: true, moduleId: true, userId: true },
+      }),
+    ]);
+    const active = new Set(await activeStaff(this.prisma, clientId, consultants.map((c) => c.userId)));
+    const nameOf = new Map([...products, ...modules].map((x) => [x.id, x.name]));
+    const label = (listKey: string, v: string | null) =>
+      (v && options.find((o) => o.listKey === listKey && o.value === v)?.label) || v || '';
+    return tickets.map((t) => ({
+      id: t.id,
+      ticketNumber: t.ticketNumber,
+      subject: t.subject,
+      description: t.description.length > 400 ? `${t.description.slice(0, 400)}…` : t.description,
+      priority: label('priority', t.priority),
+      status: label('ticketStatus', t.ticketStatus),
+      customerCompanyId: t.customerCompanyId,
+      customerName: t.customerCompany?.name ?? null,
+      productId: t.productId,
+      productName: t.productId ? nameOf.get(t.productId) ?? null : null,
+      moduleId: t.moduleId,
+      moduleName: t.moduleId ? nameOf.get(t.moduleId) ?? null : null,
+      eligibleIds: t.customerCompanyId && t.productId
+        ? [...new Set(consultants
+          .filter((c) => c.customerCompanyId === t.customerCompanyId
+            && (c.productId === t.productId || (!c.productId && !c.moduleId)) && active.has(c.userId))
+          .map((c) => c.userId))]
+        : null,
+    }));
   }
 
   /**

@@ -36,6 +36,7 @@ import { technicalLeadFor } from './technical-lead';
 import { assertChangeAllowed, changeRequestDraft, registersChange, rejectLinkedChangeRequest } from './change-request-register';
 import { logCrActivity } from '../change-requests/cr-activity';
 import { teamIds, teamTicketWhere } from './team-scope';
+import { plansTicket } from '../resource-planner/planner-scope';
 import { functionalHead, functionalTeam, headedScopes, headReassignTeam, isFunctionalOwner, techAssistanceEnabled } from './tech-assistance';
 import { AWAITING_SAP_LABEL, closersMessage, FINISHING_STATUS_LABELS, isTickedTechLead, mayFinishTicket } from './ticket-closers';
 
@@ -1482,6 +1483,15 @@ export class TicketsService {
    * The viewer sees this ticket only as its client's account manager — read only
    * (client request): `TeamViewerInterceptor` refuses every write to it.
    */
+  /** May this viewer add tasks to the ticket as one who plans its work (`plansTicket`, client request)? */
+  async plansTicketTasks(ticketId: string, clientId: string, viewer: TicketViewer | undefined): Promise<boolean> {
+    if (!viewer || isCustomerSide(viewer)) return false;
+    const t = await this.prisma.ticket.findFirst({
+      where: { id: ticketId, clientId }, select: { id: true, customerCompanyId: true, productId: true },
+    });
+    return !!t && plansTicket(this.prisma, clientId, t, viewer.id);
+  }
+
   async isAccountOnlyViewer(ticketId: string, clientId: string, viewer: TicketViewer | undefined): Promise<boolean> {
     if (!viewer || isCustomerSide(viewer) || isAdmin(viewer)) return false;
     const accounts = await this.managedClients(clientId, viewer.id);
@@ -1967,6 +1977,8 @@ export class TicketsService {
       teamViewer: await this.isTeamOnlyViewer(id, clientId, viewer),
       // Seen only as the client's account manager: read only.
       accountViewer: await this.isAccountOnlyViewer(id, clientId, viewer),
+      // Plans this ticket's work — may add its tasks though they hold none of it (client request).
+      plansTasks: await this.plansTicketTasks(id, clientId, viewer),
       teamReassign: !!(await this.teamReassignIds(ticket, clientId, viewer)).length,
       // A technical task makes the Resolution tab's time optional (as `assertTimeLogged`).
       hasTechnicalTask: await this.hasTechnicalTask(id),
@@ -2850,9 +2862,9 @@ export class TicketsService {
       if (outside.length) {
         const who = await this.prisma.user.findMany({ where: { id: { in: outside } }, select: { username: true, name: true } });
         if (enforced) {
-          throw new BadRequestException(
-            `${who.map(displayName).join(', ') || 'That agent'} is not a functional consultant for this ticket's product and module.`,
-          );
+          throw new BadRequestException(ticket.customerCompanyId
+            ? `${who.map(displayName).join(', ') || 'That agent'} is not one of this client's Functional or Others consultants for this ticket's product and module, or its default consultants — add them on the client screen first.`
+            : `${who.map(displayName).join(', ') || 'That agent'} is not a functional consultant for this ticket's product and module.`);
         }
         throw new BadRequestException(
           ticket.customerCompanyId
@@ -3145,14 +3157,42 @@ export class TicketsService {
     // Candidate ids in priority order; the first appearance of a person wins.
     let ordered: string[];
     if (await techAssistanceEnabled(this.prisma, clientId)) {
-      // Functional consultants only (and the project manager) — never technical.
+      // Functional and Others consultants (and the project manager) — never technical.
+      // A client's ticket offers the client's own people alone — its consultants
+      // for this module / product and its default consultants — never the
+      // Products screen's list (client request, 2026-12-29: an Admin too). An
+      // internal ticket has no client lists, so it keeps the Products screen's.
       const cp = t.customerCompanyId
         ? await this.prisma.customerCompanyProduct.findFirst({
             where: { customerCompanyId: t.customerCompanyId, productId: t.productId },
             select: { productManagerId: true },
           })
         : null;
-      ordered = [...(await functionalTeam(this.prisma, clientId, t)), ...(cp?.productManagerId ? [cp.productManagerId] : [])];
+      // The client's **Others** consultants come too (client request, 2026-12-29):
+      // this module's / product's, then its defaults — after the Functional ones.
+      const others = t.customerCompanyId
+        ? await this.prisma.customerConsultant.findMany({
+            where: {
+              clientId, customerCompanyId: t.customerCompanyId, track: null,
+              OR: [
+                { productId: t.productId, moduleId: null },
+                ...(t.moduleId ? [{ productId: t.productId, moduleId: t.moduleId }] : []),
+                { productId: null, moduleId: null },
+              ],
+            },
+            select: { userId: true, productId: true, isPrimary: true },
+            orderBy: { createdAt: 'asc' },
+          })
+        : [];
+      const otherIds = [
+        ...others.filter((o) => o.productId).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)),
+        ...others.filter((o) => !o.productId).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)),
+      ].map((o) => o.userId);
+      ordered = [
+        ...(await functionalTeam(this.prisma, clientId, t, t.customerCompanyId ? { catalogue: false } : {})),
+        ...otherIds,
+        ...(cp?.productManagerId ? [cp.productManagerId] : []),
+      ];
     } else if (t.customerCompanyId) {
       const [rows, cp] = await Promise.all([
         this.prisma.customerConsultant.findMany({
@@ -3674,7 +3714,7 @@ export class TicketsService {
    * unconditionally because `reject()` and `rejectByCustomerAdmin()` write that
    * literal directly instead of resolving the picklist.
    */
-  private async settledStatusValues(clientId: string): Promise<string[]> {
+  async settledStatusValues(clientId: string): Promise<string[]> {
     const options = await this.prisma.picklistOption.findMany({
       where: { clientId, listKey: 'ticketStatus' },
       select: { value: true, label: true },

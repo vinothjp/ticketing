@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, ChevronDown, Download, X, ArrowRight, ArrowUpDown, CalendarDays, Hourglass } from 'lucide-react';
+import { Plus, ChevronDown, Download, X, ArrowRight, ArrowUpDown, CalendarDays, CalendarRange, Hourglass } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../../lib/api';
 import { taskStatusLabel } from './detail/taskMeta';
@@ -25,6 +25,7 @@ import { staffLabel } from '@/lib/staffLabel';
 import ImportExportBar from '@/components/ImportExportBar';
 import { INACTIVE_CLIENT_HINT, useClientInactive } from '@/lib/clientStatus';
 import ScreenHelp from '@/components/ScreenHelp';
+import ResourcePlannerDialog from '@/components/resource-planner/ResourcePlannerDialog';
 import KbSuggest from '@/components/KbSuggest';
 
 interface TemplateSummary { id: string; name: string; }
@@ -82,6 +83,7 @@ function TicketList() {
   const qc = useQueryClient();
   const isAdmin = !!user?.roles.includes('Admin');
   const isProviderStaff = !!user?.roles.some((r) => r === 'Admin' || r === 'Viewer' || r === 'Manager');
+  const [plannerOpen, setPlannerOpen] = useState(false);
   const [searchParams] = useSearchParams();
 
   // Admins can reassign technicians inline from the list; each row's menu loads
@@ -500,6 +502,17 @@ function TicketList() {
           counts rather than filtering the list under them. */}
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
         {badRange && <span className="text-xs text-destructive">From is after To</span>}
+        {/* The Resource planner over every open ticket (client request): full
+            screen, customer / module filters, drag a ticket onto a consultant. */}
+        {isProviderStaff && (
+          <>
+            <Button variant="outline" onClick={() => setPlannerOpen(true)}>
+              <CalendarRange className="size-4" /> Resource planner
+            </Button>
+            <ResourcePlannerDialog open={plannerOpen} onOpenChange={setPlannerOpen} ticketPicker
+              onChanged={() => qc.invalidateQueries({ queryKey: ['tickets'] })} />
+          </>
+        )}
         <Select value={month} onValueChange={pickMonth}>
           <SelectTrigger className="w-44">
             <span className="flex items-center gap-2">

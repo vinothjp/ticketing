@@ -79,7 +79,14 @@ export default function TasksTab({
   viewOnly = false,
   timeOptional = false,
   usesTransports = false,
+  plansTasks = false,
 }: {
+  /**
+   * The viewer plans this ticket's work — its client's account manager, its
+   * client product's project manager, a Manager over its agent — and may add
+   * tasks though the rest of the grid is read-only to them (client request).
+   */
+  plansTasks?: boolean;
   /** The ticket's product is SAP S/4HANA — tasks can be marked TR required (TR Review). */
   usesTransports?: boolean;
   /** A manager reading their team member's ticket — nothing here can be changed. */
@@ -214,7 +221,7 @@ export default function TasksTab({
   const mayAddFunctional = !enforced || mayReopen;
   const myEntries = (tech?.entries ?? []).filter((e) => !!user && e.consultantUserId === user.id);
   const addsAsLead = enforced && !mayAddFunctional && myEntries.length > 0;
-  const mayAdd = mayAddFunctional || addsAsLead;
+  const mayAdd = mayAddFunctional || addsAsLead || plansTasks;
   const leadTeam = (() => {
     const byId = new Map<string, UserOption>();
     for (const e of myEntries) for (const u of e.taskTeam) byId.set(u.id, u);
@@ -864,7 +871,7 @@ export default function TasksTab({
                 the control lives — not in a band of its own above the table. */}
             <TableRow className="hover:bg-transparent">
               <TableCell colSpan={usesTransports ? 9 : 8} className="p-0">
-                {viewOnly ? (
+                {viewOnly && !(plansTasks && !settled) ? (
                   <p className="px-3 py-2.5 text-sm text-muted-foreground">
                     Your team member’s ticket — its tasks are read-only to you.
                   </p>

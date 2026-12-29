@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CalendarDays, ChevronLeft, ChevronRight, GripVertical, Minus, Plus, Search } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, GripVertical, Minus, Plus, Search, X } from 'lucide-react';
 import api from '@/lib/api';
 import { assetUrl } from '@/lib/assetUrl';
 import { Button } from '@/components/ui/button';
@@ -612,7 +612,7 @@ export default function ResourcePlannerDialog({
 
   const body = (
       <>
-        <DialogHeader className={`flex-row flex-wrap items-center gap-3 space-y-0 text-left ${inline ? '' : 'pr-8'}`}>
+        <DialogHeader className="flex-row flex-wrap items-center gap-3 space-y-0 pr-8 text-left">
           {inline
             ? <h1 className="shrink-0 text-lg leading-none font-semibold">Resource planner</h1>
             : <DialogTitle className="shrink-0">Resource planner</DialogTitle>}
@@ -940,7 +940,18 @@ export default function ResourcePlannerDialog({
 
   // The sidebar's Resource Planner screen (client request): the same planner,
   // in the content area under the tabs rather than over the whole app.
-  if (inline) return <div className="flex h-[calc(100svh-9.5rem)] min-h-[32rem] flex-col gap-3">{body}</div>;
+  // Its ✕ closes the screen (the page closes its tab).
+  if (inline) {
+    return (
+      <div className="relative flex h-[calc(100svh-4.25rem)] min-h-[32rem] flex-col gap-3 rounded-lg border bg-background p-4">
+        <button type="button" aria-label="Close" title="Close the Resource Planner" onClick={() => onOpenChange(false)}
+          className="absolute top-3 right-3 rounded-sm p-1 text-muted-foreground opacity-70 hover:bg-accent hover:opacity-100">
+          <X className="size-4" />
+        </button>
+        {body}
+      </div>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) { drag.current = null; setTip(null); } onOpenChange(o); }}>

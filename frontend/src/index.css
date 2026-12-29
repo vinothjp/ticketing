@@ -155,3 +155,14 @@
 @media (width < 48rem) {
   header:has(#header-slot > *) [data-phone-crowded-hide] { display: none; }
 }
+
+/* A screen that takes the whole window under the tab row (the sidebar's
+   Resource Planner, client request): while its tab is on view it sets
+   html[data-focus-screen]; the sidebar and the top bar step aside, and come
+   back the moment another tab is shown or it is closed. */
+html[data-focus-screen] .app-sidebar,
+html[data-focus-screen] .app-topbar,
+html[data-focus-screen] .app-topnav { display: none !important; }
+html[data-focus-screen] .app-main { margin-left: 0 !important; }
+html[data-focus-screen] .app-worktabs { top: 0 !important; }
+html[data-focus-screen] .app-worktabs-body { padding: 0.75rem 1rem !important; }

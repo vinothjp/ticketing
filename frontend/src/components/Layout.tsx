@@ -494,7 +494,7 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
       {!sidebarHidden && (
         <aside
           className={cn(
-            'fixed top-0 left-0 flex h-screen flex-col overflow-y-auto bg-sidebar px-3 py-6 text-sidebar-foreground transition-[width] duration-200',
+            'app-sidebar fixed top-0 left-0 flex h-screen flex-col overflow-y-auto bg-sidebar px-3 py-6 text-sidebar-foreground transition-[width] duration-200',
             collapsed ? 'w-16' : 'w-60',
             'max-md:z-50 max-md:h-dvh max-md:shadow-xl max-md:transition-transform',
             !phoneNavOpen && 'max-md:-translate-x-full',
@@ -558,14 +558,14 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
 
       <main
         className={cn(
-          'flex min-h-screen min-w-0 flex-1 flex-col transition-[margin] duration-200',
+          'app-main flex min-h-screen min-w-0 flex-1 flex-col transition-[margin] duration-200',
           sidebarHidden ? 'ml-0' : collapsed ? 'ml-16' : 'ml-60',
           // Phone: the drawer floats over the page, and nothing inside may widen
           // the page past the screen (clip, not hidden, so sticky bars still stick).
           'max-md:ml-0 max-md:overflow-x-clip',
         )}
       >
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-4 border-b bg-background px-4 max-md:gap-2 max-md:px-2">
+        <header className="app-topbar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-4 border-b bg-background px-4 max-md:gap-2 max-md:px-2">
           {prefs.nav === 'sidebar' && (
             <button
               type="button"
@@ -686,14 +686,14 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
         </header>
 
         {sidebarHidden && (
-          <nav className="sticky top-14 z-10 flex h-12 shrink-0 items-center gap-1 overflow-x-auto bg-sidebar px-4 py-2 text-sidebar-foreground">
+          <nav className="app-topnav sticky top-14 z-10 flex h-12 shrink-0 items-center gap-1 overflow-x-auto bg-sidebar px-4 py-2 text-sidebar-foreground">
             {navGroups.flatMap((group) =>
               group.items.map((item) => <NavEntry key={`${group.label}-${item.to}`} item={item} horizontal />),
             )}
           </nav>
         )}
 
-        <WorkTabs state={workTabs} items={tabNames} className={sidebarHidden ? 'top-[104px]' : 'top-14'}>
+        <WorkTabs state={workTabs} items={tabNames} className={cn('app-worktabs', sidebarHidden ? 'top-[104px]' : 'top-14')}>
           {children}
         </WorkTabs>
       </main>

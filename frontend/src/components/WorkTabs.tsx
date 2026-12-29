@@ -104,9 +104,9 @@ export default function WorkTabs({
           );
         })}
       </div>
-      <div className="min-w-0 flex-1 bg-muted/30 p-8">
+      <div className="app-worktabs-body min-w-0 flex-1 bg-muted/30 p-8">
         {tabs.map((t) => (
-          <Panel key={t.id} tab={t} active={t.id === activeId} setTitles={setTitles} dirty={dirty}>
+          <Panel key={t.id} tab={t} active={t.id === activeId} setTitles={setTitles} dirty={dirty} onClose={() => requestClose(t.id)}>
             {children}
           </Panel>
         ))}
@@ -128,8 +128,9 @@ const Frozen = memo(
 );
 
 function Panel({
-  tab, active, setTitles, dirty, children,
+  tab, active, setTitles, dirty, onClose, children,
 }: {
+  onClose: () => void;
   tab: WorkTab;
   active: boolean;
   setTitles: React.Dispatch<React.SetStateAction<Record<string, string>>>;
@@ -158,7 +159,11 @@ function Panel({
     return () => { map.set(id, Math.max(0, (map.get(id) ?? 1) - 1)); };
   }, [id, dirty]);
 
-  const handle = useMemo<TabHandle>(() => ({ active, setTitle, markDirty }), [active, setTitle, markDirty]);
+  // The latest close (it reads the tab list); a page calls it from its own button.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const close = useCallback(() => closeRef.current(), []);
+  const handle = useMemo<TabHandle>(() => ({ active, setTitle, markDirty, close }), [active, setTitle, markDirty, close]);
   const location = useMemo(
     () => ({ location: tab.loc as Location, navigationType: NavigationType.Pop }),
     [tab.loc],

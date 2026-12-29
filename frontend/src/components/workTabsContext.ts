@@ -16,15 +16,19 @@ export interface TabHandle {
   setTitle: (title: string | null) => void;
   /** Registers unsaved changes, so closing the tab asks first. Returns the undo. */
   markDirty: () => () => void;
+  /** Closes this tab (asking first when it has unsaved changes). */
+  close: () => void;
 }
 
 export const TabContext = createContext<TabHandle>({
   active: true,
   setTitle: () => undefined,
   markDirty: () => () => undefined,
+  close: () => undefined,
 });
 
 export const useIsTabActive = () => useContext(TabContext).active;
+export const useCloseTab = () => useContext(TabContext).close;
 
 /** Names the tab after the record on it (a ticket number, a project name). */
 export function useTabTitle(title: string | null | undefined) {

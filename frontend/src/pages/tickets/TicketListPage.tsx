@@ -141,11 +141,11 @@ function TicketList() {
   const [companyFilter, setCompanyFilter] = useState<string>(searchParams.get('company') ?? 'all');
   // Region: the client's free-text region, offered exactly as typed (no option list).
   const [regionFilter, setRegionFilter] = useState<string[]>(() => searchParams.getAll('region').filter(Boolean));
-  // Aging report (client request): how long since the ticket was raised.
-  // several buckets at once; empty = all
   // Employee: the ticket's assigned agent (client request) — offered only to
   // Admins, Managers, functional leads, account and project managers.
   const [employeeFilter, setEmployeeFilter] = useState<string[]>(() => searchParams.getAll('employee').filter(Boolean));
+  // Aging report (client request): how long since the ticket was raised.
+  // several buckets at once; empty = all
   const [ageFilter, setAgeFilter] = useState<string[]>(() => searchParams.getAll('age').filter((a) => AGE_BUCKETS.some((b) => b.key === a)));
   // Queue default: incoming order — newest first, so the latest arrivals lead.
   const [sort, setSort] = useState<SortKey>(() => {
@@ -235,9 +235,9 @@ function TicketList() {
       type: typeFilter,
       company: companyFilter,
       region: regionFilter,
+      employee: employeeFilter,
       age: ageFilter,
       sort,
-      employee: employeeFilter,
     },
     { view: 'all', category: 'all', company: 'all', sort: 'newest' },
   );
@@ -282,8 +282,6 @@ function TicketList() {
     return tickets.some((t) => !t.customerCompany?.region?.trim()) ? [...opts, { value: NO_REGION, label: 'No region' }] : opts;
   }, [tickets]);
 
-  // Months that have tickets, newest first, plus the current month whether or not
-  // anything has landed in it yet — the month you are standing in is the one you
   // Who may use the Employee filter is the server's call (functional lead,
   // account / project manager need a lookup); Admins and Managers always may.
   const { data: employeeFilterAccess } = useQuery<{ allowed: boolean }>({
@@ -302,6 +300,8 @@ function TicketList() {
     return tickets.some((t) => t.technicians.length === 0) ? [...opts, { value: NO_EMPLOYEE, label: 'Unassigned' }] : opts;
   }, [tickets]);
 
+  // Months that have tickets, newest first, plus the current month whether or not
+  // anything has landed in it yet — the month you are standing in is the one you
   // most want to watch, and deriving purely from the data made it vanish until
   // the first ticket of the month arrived.
   const monthOptions = useMemo(
@@ -341,11 +341,11 @@ function TicketList() {
       : t.ticketStatus === s))) return false;
     if (companyFilter !== 'all' && t.customerCompany?.id !== companyFilter) return false;
     if (regionFilter.length && !regionFilter.includes(t.customerCompany?.region?.trim() || NO_REGION)) return false;
-    return true;
-  }, [priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, regionFilter, showEmployeeFilter, employeeFilter]);
     if (showEmployeeFilter && employeeFilter.length && !employeeFilter.some((e) => (e === NO_EMPLOYEE
       ? t.technicians.length === 0
       : t.technicians.some((x) => x.user.id === e)))) return false;
+    return true;
+  }, [priorityFilter, categoryFilter, statusFilter, statusGroup, companyFilter, regionFilter, showEmployeeFilter, employeeFilter]);
 
   // Ages are read against when the screen was opened.
   const [now] = useState(() => Date.now());
@@ -584,6 +584,7 @@ function TicketList() {
                 selected={regionFilter}
                 onChange={setRegionFilter}
                 options={regions}
+                searchable
                 className="w-48"
               />
             )}
@@ -597,7 +598,6 @@ function TicketList() {
               title="Aging report — days since the ticket was raised"
               className="w-48"
             />
-                searchable
           </div>
         )}
       </div>
@@ -634,6 +634,17 @@ function TicketList() {
           display={statusGroup === OPEN_STATUSES ? 'All open' : statusGroup === SETTLED_STATUSES ? 'All resolved / closed' : undefined}
           className="min-w-36 flex-1"
         />
+        {showEmployeeFilter && (
+          <MultiFilter
+            allLabel="All employees"
+            noun="employees"
+            selected={employeeFilter}
+            onChange={setEmployeeFilter}
+            options={employees}
+            searchable
+            className="min-w-36 flex-1"
+          />
+        )}
         <MultiFilter
           allLabel="All templates"
           noun="templates"
@@ -647,17 +658,6 @@ function TicketList() {
             <SelectTrigger className="w-full">
               <span className="flex min-w-0 items-center gap-2 truncate whitespace-nowrap">
                 <ArrowUpDown className="size-4 text-muted-foreground" />
-        {showEmployeeFilter && (
-          <MultiFilter
-            allLabel="All employees"
-            noun="employees"
-            selected={employeeFilter}
-            onChange={setEmployeeFilter}
-            options={employees}
-            searchable
-            className="min-w-36 flex-1"
-          />
-        )}
                 <SelectValue />
               </span>
             </SelectTrigger>
@@ -987,7 +987,14 @@ function MultiFilter({
   icon?: ReactNode;
   title?: string;
   className?: string;
+  /** A type-to-search box above the options, which then scroll after six rows
+   *  (long lists such as employees and regions). */
+  searchable?: boolean;
 }) {
+  const [query, setQuery] = useState('');
+  const shown = searchable && query.trim()
+    ? options.filter((o) => o.label.toLowerCase().includes(query.trim().toLowerCase()))
+    : options;
   const label = display ?? (
     selected.length === 0 ? allLabel
       : selected.length === 1 ? (options.find((o) => o.value === selected[0])?.label ?? selected[0])
@@ -1004,14 +1011,7 @@ function MultiFilter({
           className={cn(
             'flex h-9 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
             className,
-  /** A type-to-search box above the options, which then scroll after six rows
-   *  (long lists such as employees and regions). */
-  searchable?: boolean;
           )}
-  const [query, setQuery] = useState('');
-  const shown = searchable && query.trim()
-    ? options.filter((o) => o.label.toLowerCase().includes(query.trim().toLowerCase()))
-    : options;
         >
           <span className="flex min-w-0 items-center gap-2">
             {icon}
@@ -1021,6 +1021,19 @@ function MultiFilter({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto">
+        {searchable && (
+          <div className="sticky top-0 z-10 bg-popover p-1">
+            {/* Keys stay in the box — the menu's own typeahead would take them. */}
+            <Input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.stopPropagation()}
+              placeholder={`Search ${noun}…`}
+              className="h-8"
+            />
+          </div>
+        )}
         <DropdownMenuCheckboxItem boxed checked={selected.length === 0 && !display} onSelect={keepOpen} onCheckedChange={() => onChange([])}>
           {allLabel}
         </DropdownMenuCheckboxItem>
@@ -1043,19 +1056,6 @@ function MultiFilter({
 function SearchableSelect({
   value, onChange, options, allLabel, className,
 }: {
-        {searchable && (
-          <div className="sticky top-0 z-10 bg-popover p-1">
-            {/* Keys stay in the box — the menu's own typeahead would take them. */}
-            <Input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.stopPropagation()}
-              placeholder={`Search ${noun}…`}
-              className="h-8"
-            />
-          </div>
-        )}
   value: string;
   onChange: (value: string) => void;
   options: { id: string; name: string }[];

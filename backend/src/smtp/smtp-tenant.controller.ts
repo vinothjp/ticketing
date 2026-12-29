@@ -11,7 +11,8 @@ type AuthedRequest = { user: { id: string; clientId: string } };
 // Tenant-level SMTP: each organization manages its own outgoing mail.
 // Admins and Agents (Viewer) may edit; customers are excluded by RolesGuard.
 @UseGuards(JwtAuthGuard, TenantGuard, RolesGuard)
-@Roles('Admin', 'Viewer')
+// The organization's outgoing mail server — Admins only (it carries every email the app sends).
+@Roles('Admin')
 @Controller('api/smtp-config')
 export class SmtpTenantController {
   constructor(private smtpService: SmtpService) {}

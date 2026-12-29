@@ -438,10 +438,6 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
             }
             return group;
           });
-        // Agents (non-admin, non-customer) get Email Settings via a small Settings group.
-        if (!isAdmin && !isCustomer) {
-          groups.push({ label: 'Settings', color: 'text-amber-400', items: [{ to: '/admin/smtp-config', label: 'Email Settings', icon: Mail }] });
-        }
         return groups;
       })();
   const navGroups = teamAccess?.hasTeam || teamAccess?.hasClients

@@ -226,7 +226,7 @@ export default function App() {
                           <Route path="/admin/assets/list" element={<Navigate to="/admin/assets" replace />} />
                           <Route path="/admin/assets/new" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><AssetFormPage /></RoleGate>} />
                           <Route path="/admin/assets/:id/edit" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><AssetFormPage /></RoleGate>} />
-                          <Route path="/admin/smtp-config" element={<RoleGate allow={isStaff} redirectTo="/tickets"><TenantSmtpConfigPage /></RoleGate>} />
+                          <Route path="/admin/smtp-config" element={<RoleGate allow={isTenantAdmin} redirectTo="/tickets"><TenantSmtpConfigPage /></RoleGate>} />
                           <Route path="*" element={<Navigate to="/dashboard" replace />} />
                         </Routes>
                       </Layout>

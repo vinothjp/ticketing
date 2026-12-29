@@ -119,6 +119,7 @@ export const TICKET_HELP: HelpEntry[] = [
                 : 'Click **+** in the top bar to raise a new ticket.',
               '**Export** downloads exactly what the list is showing as an Excel sheet.',
               '**Resource planner** opens the planner full screen: pick a customer (and module) on the right, drag one of its open tickets onto a consultant\'s free slot, stretch it to the time needed and fill in the task to create it. You see the open tickets you plan — yours, your clients\' as account or project manager, your team\'s as a manager.',
+              '**All managers** in the planner narrows the rows to a manager and everyone under them — a manager sees themselves and their sub-managers there.',
               '**Assign to technical team** in the planner (with a customer picked, or opened from a ticket\'s **Assign to Technical team** box) shows the technical people instead — every department\'s lead first, then each department\'s consultants, the product\'s Technical consultants and the client\'s Technical defaults. A ticket dropped on one of them becomes a technical assistance task under that department (pick it when the person isn\'t in one).',
             ],
             notes: [

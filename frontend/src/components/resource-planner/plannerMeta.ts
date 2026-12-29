@@ -10,6 +10,8 @@ export interface PlannerColumn { kind: 'slot' | 'break'; from: number; to: numbe
 export interface PlannerStaff {
   id: string; name: string; username: string; employeeId?: string | null;
   department?: string | null; designation?: string | null; photoUrl?: string | null;
+  /** The Employee Master's reporting manager. */
+  managerId?: string | null;
 }
 /** One stretch of a task on the viewed day (minutes from midnight). */
 export interface PlannerPiece { from: number; to: number }
@@ -37,6 +39,7 @@ export interface PlannerBoard {
   canBump: boolean; staff: PlannerStaff[]; blocks: PlannerBlock[];
   /** Opened from a ticket: the only people its tasks may go to (null = anyone). */
   eligibleIds?: string[] | null;
+  viewer?: { id: string; isAdmin: boolean };
   /** The organization's Technical Assistance switch. */
   techEnabled?: boolean;
   /** "Assign to technical team" (client request): offered for the ticket (or picked customer), with its categories. */

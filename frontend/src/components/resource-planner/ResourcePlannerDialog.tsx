@@ -124,6 +124,8 @@ export default function ResourcePlannerDialog({
   const qc = useQueryClient();
   const [date, setDate] = useState<string | undefined>(initialDate);
   const [dept, setDept] = useState('');
+  // Reporting manager (client request): narrows the rows to that manager and everyone beneath them, at every level.
+  const [mgr, setMgr] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -152,7 +154,7 @@ export default function ResourcePlannerDialog({
   // Each opening starts afresh, on the day asked for.
   useEffect(() => {
     if (!open) return;
-    setPending(null); setEdit(null); setResize(null); setDate(initialDate); setPage(0); setQ(''); setDept(''); setOver(null);
+    setPending(null); setEdit(null); setResize(null); setDate(initialDate); setPage(0); setQ(''); setDept(''); setMgr(''); setOver(null);
     setForm({ title: '', description: '', trRequired: false, techCategory: '' });
     setCust(''); setMod(''); setTq('');
     setTech(techMode); setTechCat(techCategory ?? '');
@@ -300,6 +302,38 @@ export default function ResourcePlannerDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, draft],
   );
+  // Everyone beneath each person (Employee Master reporting lines, every level).
+  const below = useMemo(() => {
+    const kids = new Map<string, string[]>();
+    for (const s of data?.staff ?? []) if (s.managerId) kids.set(s.managerId, [...(kids.get(s.managerId) ?? []), s.id]);
+    const memo = new Map<string, Set<string>>();
+    const walk = (id: string, seen = new Set<string>()): Set<string> => {
+      if (memo.has(id)) return memo.get(id)!;
+      const out = new Set<string>();
+      for (const k of kids.get(id) ?? []) {
+        if (seen.has(k)) continue;
+        seen.add(k); out.add(k);
+        for (const d of walk(k, seen)) out.add(d);
+      }
+      memo.set(id, out);
+      return out;
+    };
+    return { kids, walk };
+  }, [data]);
+  // The Reporting manager filter's choices: an Admin gets every manager; anyone
+  // else themselves and the managers beneath them (sub-managers), so a manager
+  // can look at one sub-manager's team.
+  const managers = useMemo(() => {
+    const staff = data?.staff ?? [];
+    const isManager = (id: string) => (below.kids.get(id)?.length ?? 0) > 0;
+    const me = data?.viewer;
+    const pool = !me || me.isAdmin
+      ? staff.filter((s) => isManager(s.id))
+      : staff.filter((s) => (s.id === me.id || below.walk(me.id).has(s.id)) && isManager(s.id));
+    return pool.map((s) => ({ value: s.id, label: s.id === me?.id ? `${s.name} (you)` : s.name }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [data, below]);
+  const mgrTeam = useMemo(() => (mgr ? new Set([mgr, ...below.walk(mgr)]) : null), [mgr, below]);
   const pinnedRow = draft?.assigneeUserId ?? null;
   const rosterOf = useMemo(() => new Map((data?.roster ?? []).map((r) => [r.userId, r])), [data]);
   const rows = useMemo(() => {
@@ -312,6 +346,7 @@ export default function ResourcePlannerDialog({
     }
     const list = all.filter((s) => eligible(s.id)).filter((s) =>
       (!dept || (s.department ?? '').trim() === dept)
+      && (!mgrTeam || mgrTeam.has(s.id))
       && (!needle || `${s.name} ${s.username} ${s.employeeId ?? ''}`.toLowerCase().includes(needle)));
     // The assignee being planned for leads the list.
     if (pinnedRow) {
@@ -320,7 +355,7 @@ export default function ResourcePlannerDialog({
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, dept, q, pinnedRow, draft]);
+  }, [data, dept, mgrTeam, q, pinnedRow, draft]);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const shown = rows.slice(page * PAGE, page * PAGE + PAGE);
   useEffect(() => { if (page >= pages) setPage(0); }, [page, pages]);
@@ -674,6 +709,15 @@ export default function ResourcePlannerDialog({
               onChange={(v) => { setDept(v); setPage(0); }}
               placeholder="All departments"
               maxRows={6}
+            />
+          </div>
+          <div className="w-52">
+            <Combobox
+              value={mgr}
+              options={[{ value: '', label: 'All managers' }, ...managers]}
+              onChange={(v) => { if (v === mgr) return; setMgr(v); setPage(0); }}
+              placeholder="All managers"
+              maxRows={7}
             />
           </div>
           <span className="ml-auto text-xs text-muted-foreground">

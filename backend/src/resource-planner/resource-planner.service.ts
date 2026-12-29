@@ -193,7 +193,7 @@ export class ResourcePlannerService {
           clientId: actor.clientId, customerCompanyId: null, isActive: true,
           userRoles: { none: { role: { name: { in: ['CustomerAdmin', 'Customer'] } } } },
         },
-        select: { id: true, name: true, username: true, employeeId: true, department: true, designation: true, photoUrl: true },
+        select: { id: true, name: true, username: true, employeeId: true, department: true, designation: true, photoUrl: true, managerId: true },
       }),
       // Every task with any stretch on this day — a long one started earlier included.
       this.prisma.ticketTask.findMany({
@@ -264,11 +264,15 @@ export class ResourcePlannerService {
       canBump: actor.roles.includes('Admin') || contextAgent,
       eligibleIds,
       techEnabled: techOn,
+      // Who is looking (the Reporting manager filter: an Admin gets every manager, anyone else their own line).
+      viewer: { id: actor.id, isAdmin },
       techBox,
       roster,
       staff: staff.map((u) => ({
         id: u.id, name: personName(u), username: u.username, employeeId: u.employeeId,
         department: u.department, designation: u.designation, photoUrl: u.photoUrl,
+        // The Employee Master's reporting manager — the planner's Reporting manager filter.
+        managerId: u.managerId,
       })),
       blocks,
     };

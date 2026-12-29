@@ -34,8 +34,13 @@ export class TeamViewerInterceptor implements NestInterceptor {
       && (await this.tickets.plansTicketTasks(ticketId, req.user.clientId, req.user))) {
       return next.handle();
     }
-    // The client's account manager reads their clients' tickets and changes
-    // nothing (client request) — no exception, not even the Chat.
+    // Changing the module is the one thing the account manager does on their
+    // clients' tickets: they change it directly and decide the requests
+    // (client request, 2026-12-29). `TicketsService.changeModule` and the
+    // decision methods check who may.
+    if (sub === 'change-module' || sub === 'module-change' || sub.startsWith('module-change/')) return next.handle();
+    // Otherwise the client's account manager reads their clients' tickets and
+    // changes nothing (client request) — not even the Chat.
     if (await this.tickets.isAccountOnlyViewer(ticketId, req.user.clientId, req.user)) {
       throw new ForbiddenException("You can read this client's tickets as their account manager, not change them");
     }

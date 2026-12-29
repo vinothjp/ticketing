@@ -1598,9 +1598,22 @@ export class TicketsService {
       ? (await this.prisma.product.findMany({ where: { id: { in: productIds }, clientId }, select: { id: true, name: true } }))
           .map((p) => [p.id, p.name] as const)
       : []);
+    // A module change request waiting (`moduleChangePending`), and whether this
+    // viewer decides it (`decidesModuleChange`) — the Awaiting approval tab.
+    const pendingModule = new Set((await this.prisma.ticketModuleChangeRequest.findMany({
+      where: { clientId, status: 'PENDING', ticketId: { in: tickets.map((t) => t.id) } },
+      select: { ticketId: true },
+    })).map((r) => r.ticketId));
+    const accounts = new Set(!isCustomerSide(viewer) && !isAdmin(viewer) ? await this.managedClients(clientId, viewer.id) : []);
+    const decidesModule = (t: (typeof tickets)[number]) =>
+      pendingModule.has(t.id) && !isCustomerSide(viewer) && (isAdmin(viewer)
+        || (!!t.customerCompanyId && accounts.has(t.customerCompanyId))
+        || (!!t.customerCompanyId && !!t.productId && keys.has(`${t.customerCompanyId}|${t.productId}`)));
     return tickets.map((t) => ({
       ...t,
       productName: t.productId ? productNames.get(t.productId) ?? null : null,
+      moduleChangePending: pendingModule.has(t.id),
+      decidesModuleChange: decidesModule(t),
       teamTicket: onTeam(t),
       teamManaged: onTeam(t) && t.technicians.every((x) => mine.has(x.user.id) || x.user.id === viewer.id),
       secondaryConsultantIds: isCustomerSide(viewer) ? [] : secondary.get(t.id) ?? [],
@@ -2990,7 +3003,9 @@ export class TicketsService {
       : [[], null];
     const off = new Set(cp?.inactiveModuleIds ?? []);
     const choices = modules.filter((m) => m.id !== ticket.moduleId && !off.has(m.id));
-    const canChangeModule = (fullReassign || isOwner) && choices.length > 0;
+    // The functional head (and the agent) ask; the project manager, the account
+    // manager and Admins change it directly — see `moduleChangeRights`.
+    const canChangeModule = (fullReassign || isOwner || headId === viewer.id) && choices.length > 0;
     const withHeads = [];
     if (canChangeModule) {
       for (const m of choices) {
@@ -3005,20 +3020,78 @@ export class TicketsService {
   }
 
   /**
-   * Move a ticket to another module of its product and hand it to that module's
-   * head functional consultant — the one way its owner can pass it on.
+   * Who may move this ticket to another module, and how (client request,
+   * 2026-12-29). An Admin, the client product's project manager and the client's
+   * account manager change it directly. The ticket's agent and its functional
+   * head ask, as does the client (its company admin, or the employee who raised
+   * it) until a task on it has been assigned; the account manager or project
+   * manager decides (`moduleChangeDeciders`).
    */
-  async changeModule(id: string, clientId: string, moduleId: string, actorId: string, viewer: TicketViewer) {
-    const ticket = await this.findOne(id, clientId, viewer);
-    if (!(await techAssistanceEnabled(this.prisma, clientId))) {
-      throw new BadRequestException('Changing the module needs technical assistance categories switched on');
+  private async moduleChangeRights(
+    ticket: { id: string; customerCompanyId: string | null; productId: string | null; moduleId: string | null; technicians: { user: { id: string } }[] },
+    clientId: string,
+    viewer: TicketViewer,
+  ): Promise<{ direct: boolean; mayRequest: boolean; blocked: string | null }> {
+    if (isCustomerSide(viewer)) {
+      const assigned = await this.prisma.ticketTask.count({ where: { ticketId: ticket.id, assigneeUserId: { not: null } } });
+      return {
+        direct: false,
+        mayRequest: true,
+        blocked: assigned ? 'A task on this ticket has been assigned, so its module can no longer be changed' : null,
+      };
     }
-    this.assertNotHeld(ticket);
-    await this.assertTicketOpen(ticket, clientId, 'changing its module');
-    const isOwner = ticket.technicians.some((t) => t.user.id === viewer.id);
-    if (!isOwner && !isAdmin(viewer) && !(await this.isProjectManager(clientId, viewer.id, ticket))) {
-      throw new ForbiddenException("Only the ticket's consultant, the project manager or an Admin can change its module");
+    const direct = isAdmin(viewer)
+      || (await this.isProjectManager(clientId, viewer.id, ticket))
+      || (!!ticket.customerCompanyId && (await this.managedClients(clientId, viewer.id)).includes(ticket.customerCompanyId));
+    if (direct) return { direct: true, mayRequest: false, blocked: null };
+    const holds = ticket.technicians.some((t) => t.user.id === viewer.id);
+    const heads = !holds && (await functionalHead(this.prisma, clientId, ticket)) === viewer.id;
+    return { direct: false, mayRequest: holds || heads, blocked: null };
+  }
+
+  /**
+   * Who decides a module change request: the client's account manager and the
+   * client product's project manager (either one), else — neither set, or an
+   * internal ticket — the tenant Admins. An Admin may always decide.
+   */
+  private async moduleChangeDeciders(
+    clientId: string, ticket: { customerCompanyId: string | null; productId: string | null },
+  ): Promise<{ ids: string[]; label: string; named: boolean }> {
+    const people: { id: string; name: string; role: string }[] = [];
+    if (ticket.customerCompanyId) {
+      const [company, cp] = await Promise.all([
+        this.prisma.customerCompany.findFirst({
+          where: { id: ticket.customerCompanyId, clientId },
+          select: { accountManager: { select: { id: true, username: true, name: true, isActive: true } } },
+        }),
+        ticket.productId
+          ? this.prisma.customerCompanyProduct.findFirst({
+              where: { customerCompanyId: ticket.customerCompanyId, productId: ticket.productId },
+              select: { productManager: { select: { id: true, username: true, name: true, isActive: true } } },
+            })
+          : null,
+      ]);
+      const am = company?.accountManager;
+      const pm = cp?.productManager;
+      if (am?.isActive) people.push({ id: am.id, name: displayName(am), role: 'account manager' });
+      if (pm?.isActive) {
+        const same = people.find((p) => p.id === pm.id);
+        if (same) same.role = 'account manager and project manager';
+        else people.push({ id: pm.id, name: displayName(pm), role: 'project manager' });
+      }
     }
+    if (people.length) {
+      return { ids: people.map((p) => p.id), label: people.map((p) => `${p.name} (${p.role})`).join(' or '), named: true };
+    }
+    return { ids: (await this.tenantAdmins(clientId)).map((a) => a.id), label: 'an Admin', named: false };
+  }
+
+  /** The module a change targets, checked: same product, switched on for the client, with a functional head. */
+  private async moduleChangeTarget(
+    ticket: { customerCompanyId: string | null; productId: string | null; moduleId: string | null },
+    clientId: string,
+    moduleId: string,
+  ) {
     if (moduleId === ticket.moduleId) throw new BadRequestException('The ticket is already on that module');
     const mod = ticket.productId
       ? await this.prisma.productModule.findFirst({
@@ -3038,7 +3111,250 @@ export class TicketsService {
     if (!headId) {
       throw new BadRequestException(`No primary functional consultant is set for ${mod.name} on this client's product`);
     }
+    return { mod, headId };
+  }
 
+  /** What the ticket screen's Module field needs: who may change it, how, and any request waiting. */
+  async moduleChangeState(id: string, clientId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    const enabled = await techAssistanceEnabled(this.prisma, clientId);
+    const latest = await this.prisma.ticketModuleChangeRequest.findFirst({
+      where: { ticketId: id }, orderBy: { requestedAt: 'desc' },
+    });
+    const pending = latest?.status === 'PENDING' ? latest : null;
+    const deciders = pending || enabled ? await this.moduleChangeDeciders(clientId, ticket) : null;
+    const rights = enabled ? await this.moduleChangeRights(ticket, clientId, viewer) : { direct: false, mayRequest: false, blocked: null };
+    const canDecide = !!pending && !isCustomerSide(viewer) && (isAdmin(viewer) || deciders!.ids.includes(viewer.id));
+    const open = ['NONE', 'APPROVED'].includes(ticket.approvalStatus)
+      && !['resolved', 'closed', ...FINAL_STATUS_LABELS].includes(await this.statusLabel(clientId, ticket.ticketStatus));
+    const canChange = enabled && open && !pending && !rights.blocked && (rights.direct || rights.mayRequest);
+    const modules: { id: string; name: string; headName: string | null }[] = [];
+    if (canChange && ticket.productId) {
+      const [all, cp] = await Promise.all([
+        this.prisma.productModule.findMany({
+          where: { productId: ticket.productId, product: { clientId } },
+          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+          select: { id: true, name: true },
+        }),
+        ticket.customerCompanyId
+          ? this.prisma.customerCompanyProduct.findFirst({
+              where: { customerCompanyId: ticket.customerCompanyId, productId: ticket.productId },
+              select: { inactiveModuleIds: true },
+            })
+          : null,
+      ]);
+      const off = new Set(cp?.inactiveModuleIds ?? []);
+      for (const m of all.filter((x) => x.id !== ticket.moduleId && !off.has(x.id))) {
+        const headId = await functionalHead(this.prisma, clientId, { ...ticket, moduleId: m.id });
+        const head = headId ? await this.prisma.user.findUnique({ where: { id: headId }, select: { username: true, name: true } }) : null;
+        // A client is never shown the provider's consultants: a module with no head simply isn't offered.
+        if (isCustomerSide(viewer)) { if (head) modules.push({ id: m.id, name: m.name, headName: null }); }
+        else modules.push({ id: m.id, name: m.name, headName: head ? displayName(head) : null });
+      }
+    }
+    const rejected = latest?.status === 'REJECTED' ? latest : null;
+    return {
+      enabled,
+      direct: rights.direct,
+      canChange: canChange && modules.length > 0,
+      blockedReason: enabled && open && !pending ? rights.blocked : null,
+      modules,
+      deciderLabel: deciders?.label ?? null,
+      canDecide,
+      pending: pending && {
+        id: pending.id,
+        fromModuleName: pending.fromModuleName,
+        toModuleName: pending.toModuleName,
+        reason: pending.reason,
+        requestedByName: pending.requestedByName,
+        requestedAt: pending.requestedAt,
+        mine: pending.requestedById === viewer.id,
+      },
+      lastRejected: rejected && {
+        toModuleName: rejected.toModuleName,
+        decidedByName: rejected.decidedByName,
+        decidedAt: rejected.decidedAt,
+        decisionNote: rejected.decisionNote,
+        mine: rejected.requestedById === viewer.id,
+      },
+    };
+  }
+
+  /**
+   * Change module, or ask to: an Admin, the project manager and the account
+   * manager move it at once; the ticket's agent, its functional head and the
+   * client send a request for approval (`moduleChangeRights`).
+   */
+  async changeModule(id: string, clientId: string, dto: { moduleId: string; reason?: string }, actorId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    if (!(await techAssistanceEnabled(this.prisma, clientId))) {
+      throw new BadRequestException('Changing the module needs technical assistance categories switched on');
+    }
+    this.assertNotHeld(ticket);
+    await this.assertTicketOpen(ticket, clientId, 'changing its module');
+    const rights = await this.moduleChangeRights(ticket, clientId, viewer);
+    if (!rights.direct && !rights.mayRequest) {
+      throw new ForbiddenException("Only the ticket's agent, its functional head, the client, the account manager, the project manager or an Admin can change its module");
+    }
+    if (rights.blocked) throw new BadRequestException(rights.blocked);
+    const pending = await this.prisma.ticketModuleChangeRequest.findFirst({ where: { ticketId: id, status: 'PENDING' } });
+    const { mod, headId } = await this.moduleChangeTarget(ticket, clientId, dto.moduleId);
+    const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { username: true, name: true } });
+    const actorName = actor ? displayName(actor) : null;
+
+    if (rights.direct) {
+      // A direct change settles any request still waiting.
+      if (pending) {
+        await this.prisma.ticketModuleChangeRequest.update({
+          where: { id: pending.id },
+          data: { status: 'CANCELLED', decidedById: actorId, decidedByName: actorName, decidedAt: new Date() },
+        });
+      }
+      await this.applyModuleChange(ticket, clientId, mod, headId, actorId);
+      if (pending && pending.requestedById !== actorId) {
+        await this.notifications
+          .notifyMany([pending.requestedById], {
+            clientId, type: 'TICKET_MODULE_CHANGE_DECIDED', ticketId: id,
+            title: `Module change request closed · ${ticket.ticketNumber}`,
+            body: `${actorName ?? 'Someone'} moved ${ticket.subject} to ${mod.name} directly, so your request is no longer needed.`,
+          })
+          .catch((err) => this.logger.error('Failed to notify a superseded module change request', err instanceof Error ? err.stack : String(err)));
+      }
+      // No viewer: handing the ticket over can end the actor's own access to it.
+      return { changed: true, requested: false, ticket: await this.findOne(id, clientId) };
+    }
+
+    if (pending) throw new BadRequestException('A module change for this ticket is already waiting for approval');
+    const reason = dto.reason?.trim();
+    if (!reason) throw new BadRequestException('Say why the module should change — whoever approves it reads this');
+    const from = ticket.moduleId
+      ? await this.prisma.productModule.findUnique({ where: { id: ticket.moduleId }, select: { name: true } })
+      : null;
+    await this.prisma.ticketModuleChangeRequest.create({
+      data: {
+        clientId, ticketId: id,
+        fromModuleId: ticket.moduleId, fromModuleName: from?.name ?? null,
+        toModuleId: mod.id, toModuleName: mod.name,
+        reason, requestedById: actorId, requestedByName: actorName,
+      },
+    });
+    const deciders = await this.moduleChangeDeciders(clientId, ticket);
+    await this.activity.log({
+      ticketId: id, actorUserId: actorId, type: 'MODULE_CHANGE_REQUESTED',
+      summary: `Module change from ${from?.name ?? 'none'} to ${mod.name} requested, for ${deciders.label} approval: ${reason}`,
+      meta: { fromModuleId: ticket.moduleId, toModuleId: mod.id, reason },
+    });
+    await this.notifications
+      .notifyMany(deciders.ids.filter((d) => d !== actorId), {
+        clientId, type: 'TICKET_MODULE_CHANGE_REQUESTED', ticketId: id,
+        title: `Module change approval needed · ${ticket.ticketNumber}`,
+        body: `${actorName ?? 'Someone'} asked to move ${ticket.subject} from ${from?.name ?? 'no module'} to ${mod.name}. Reason: ${reason}`,
+      })
+      .catch((err) => this.logger.error('Failed to notify a module change request', err instanceof Error ? err.stack : String(err)));
+    return { changed: false, requested: true, deciderLabel: deciders.label };
+  }
+
+  /** The pending module change request, and the viewer's right to decide it. */
+  private async pendingModuleChange(ticket: { id: string; customerCompanyId: string | null; productId: string | null }, clientId: string, viewer: TicketViewer) {
+    const pending = await this.prisma.ticketModuleChangeRequest.findFirst({ where: { ticketId: ticket.id, status: 'PENDING' } });
+    if (!pending) throw new BadRequestException('There is no module change request waiting on this ticket');
+    const deciders = await this.moduleChangeDeciders(clientId, ticket);
+    const mayDecide = !isCustomerSide(viewer) && (isAdmin(viewer) || deciders.ids.includes(viewer.id));
+    return { pending, mayDecide };
+  }
+
+  async approveModuleChange(id: string, clientId: string, actorId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    const { pending, mayDecide } = await this.pendingModuleChange(ticket, clientId, viewer);
+    if (!mayDecide) throw new ForbiddenException("Only the client's account manager, the project manager or an Admin can decide this request");
+    this.assertNotHeld(ticket);
+    await this.assertTicketOpen(ticket, clientId, 'changing its module — reject the request instead');
+    // The client asks only until a task is assigned; one assigned since closes that door.
+    const requester = await this.prisma.user.findUnique({ where: { id: pending.requestedById }, select: { customerCompanyId: true } });
+    if (requester?.customerCompanyId) {
+      const assigned = await this.prisma.ticketTask.count({ where: { ticketId: id, assigneeUserId: { not: null } } });
+      if (assigned) throw new BadRequestException('A task on this ticket has been assigned since the client asked, so its module can no longer change — reject the request instead');
+    }
+    if (pending.fromModuleId !== ticket.moduleId) {
+      throw new BadRequestException('The ticket has moved module since this was asked — reject the request instead');
+    }
+    const { mod, headId } = await this.moduleChangeTarget(ticket, clientId, pending.toModuleId);
+    const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { username: true, name: true } });
+    const actorName = actor ? displayName(actor) : null;
+    await this.prisma.ticketModuleChangeRequest.update({
+      where: { id: pending.id },
+      data: { status: 'APPROVED', decidedById: actorId, decidedByName: actorName, decidedAt: new Date() },
+    });
+    await this.activity.log({
+      ticketId: id, actorUserId: actorId, type: 'MODULE_CHANGE_APPROVED',
+      summary: `Module change to ${mod.name} approved`, meta: { requestId: pending.id },
+    });
+    await this.applyModuleChange(ticket, clientId, mod, headId, actorId);
+    if (pending.requestedById !== actorId) {
+      await this.notifications
+        .notifyMany([pending.requestedById], {
+          clientId, type: 'TICKET_MODULE_CHANGE_DECIDED', ticketId: id,
+          title: `Module change approved · ${ticket.ticketNumber}`,
+          body: `${actorName ?? 'The approver'} approved moving ${ticket.subject} to ${mod.name}.`,
+        })
+        .catch((err) => this.logger.error('Failed to notify a module change decision', err instanceof Error ? err.stack : String(err)));
+    }
+    return this.findOne(id, clientId);
+  }
+
+  async rejectModuleChange(id: string, clientId: string, dto: { reason?: string }, actorId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    const { pending, mayDecide } = await this.pendingModuleChange(ticket, clientId, viewer);
+    if (!mayDecide) throw new ForbiddenException("Only the client's account manager, the project manager or an Admin can decide this request");
+    const note = dto?.reason?.trim();
+    if (!note) throw new BadRequestException('Say why the module change is rejected — whoever asked sees this');
+    const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { username: true, name: true } });
+    const actorName = actor ? displayName(actor) : null;
+    await this.prisma.ticketModuleChangeRequest.update({
+      where: { id: pending.id },
+      data: { status: 'REJECTED', decidedById: actorId, decidedByName: actorName, decidedAt: new Date(), decisionNote: note },
+    });
+    await this.activity.log({
+      ticketId: id, actorUserId: actorId, type: 'MODULE_CHANGE_REJECTED',
+      summary: `Module change to ${pending.toModuleName} rejected: ${note}`, meta: { requestId: pending.id, reason: note },
+    });
+    if (pending.requestedById !== actorId) {
+      await this.notifications
+        .notifyMany([pending.requestedById], {
+          clientId, type: 'TICKET_MODULE_CHANGE_DECIDED', ticketId: id,
+          title: `Module change rejected · ${ticket.ticketNumber}`,
+          body: `${actorName ?? 'The approver'} rejected moving ${ticket.subject} to ${pending.toModuleName}. Reason: ${note}`,
+        })
+        .catch((err) => this.logger.error('Failed to notify a module change decision', err instanceof Error ? err.stack : String(err)));
+    }
+    return { ok: true };
+  }
+
+  /** Whoever asked takes back a module change request nobody has decided yet. */
+  async withdrawModuleChange(id: string, clientId: string, actorId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    const { pending } = await this.pendingModuleChange(ticket, clientId, viewer);
+    if (pending.requestedById !== actorId) throw new ForbiddenException('Only whoever asked can withdraw this request');
+    await this.prisma.ticketModuleChangeRequest.update({
+      where: { id: pending.id },
+      data: { status: 'WITHDRAWN', decidedById: actorId, decidedByName: pending.requestedByName, decidedAt: new Date() },
+    });
+    await this.activity.log({
+      ticketId: id, actorUserId: actorId, type: 'MODULE_CHANGE_WITHDRAWN',
+      summary: `Module change request to ${pending.toModuleName} withdrawn`, meta: { requestId: pending.id },
+    });
+    return { ok: true };
+  }
+
+  /** Move the ticket to the module and hand it to that module's functional head. */
+  private async applyModuleChange(
+    ticket: Awaited<ReturnType<TicketsService['findOne']>>,
+    clientId: string,
+    mod: { id: string; name: string },
+    headId: string,
+    actorId: string,
+  ) {
+    const id = ticket.id;
     const userSelect = { id: true, username: true, name: true, email: true, phone: true } as const;
     const previous = (
       await this.prisma.ticketTechnician.findMany({ where: { ticketId: id }, include: { user: { select: userSelect } } })
@@ -3061,8 +3377,6 @@ export class TicketsService {
       });
       await this.announceAssignment(clientId, { ...ticket, moduleId: mod.id } as NotifyTicket, actorId, previous, incoming);
     }
-    // No viewer: handing the ticket over can end the actor's own access to it.
-    return this.findOne(id, clientId);
   }
 
   // ---- Activity (History) --------------------------------------------------

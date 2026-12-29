@@ -26,7 +26,7 @@ import { useWorklogInvalidate } from './detail/ticketQueries';
 import { TimeLogCard } from './detail/TimeLogCard';
 import ReopenControl from './detail/ReopenControl';
 import TasksTab from './detail/TasksTab';
-import ChangeModuleControl, { useOwnership } from './detail/ChangeModuleControl';
+import ChangeModuleControl, { ModuleChangeBar, useOwnership } from './detail/ChangeModuleControl';
 import { TechAssistanceField, useTechAssistance } from './detail/TechAssistancePanel';
 import { techShown } from './detail/techDraft';
 import TicketTransportsField from '../transports/TicketTransportsField';
@@ -900,6 +900,8 @@ export default function TicketDetailPage() {
           )}
         </div>
       )}
+      {/* A module change request waiting for the account manager / project manager. */}
+      <ModuleChangeBar ticketId={ticket.id} />
       {/* A client's reopen request waiting for a decision. The decider (the
           client product's project manager, or any Admin) gets the actions; the
           client gets Withdraw; every other member of staff just reads it. */}
@@ -1196,9 +1198,9 @@ export default function TicketDetailPage() {
                         <div>
                           <div className="mb-1 text-xs text-muted-foreground">Module</div>
                           <div className="text-sm text-foreground">{ticket.moduleName ?? '—'}</div>
-                          {isStaff && !ticket.teamViewer && !readOnlyViewer && ownership && slaClockRunning && (
-                            <ChangeModuleControl ticketId={ticket.id} ownership={ownership} disabled={dirty} />
-                          )}
+                          {/* Who may change it, directly or by request, is the API's call
+                              (`GET :id/module-change`) — customers included. */}
+                          {slaClockRunning && <ChangeModuleControl ticketId={ticket.id} disabled={dirty} />}
                         </div>
                         {/* Stored only when the template carries Issue type and one
                             was picked; otherwise the field is left out, not blank. */}

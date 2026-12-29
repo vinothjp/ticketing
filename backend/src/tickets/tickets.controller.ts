@@ -24,7 +24,7 @@ import { CreateTicketDto } from './dto/create-ticket.dto';
 import { UpdateTicketDto } from './dto/update-ticket.dto';
 import { AssignTechniciansDto } from './dto/assign-technicians.dto';
 import { SetResolutionDto } from './dto/set-resolution.dto';
-import { ChangeModuleDto } from './dto/change-module.dto';
+import { ChangeModuleDto, RejectModuleChangeDto } from './dto/change-module.dto';
 import { RejectTicketDto } from './dto/reject-ticket.dto';
 import { ReopenTicketDto } from './dto/reopen-ticket.dto';
 import { CreateWorklogDto, LogTimeDto, UpdateWorklogDto } from './dto/worklog.dto';
@@ -134,10 +134,39 @@ export class TicketsController {
     return this.ticketsService.ownership(id, req.user.clientId, req.user);
   }
 
+  // Change module (client request, 2026-12-29): an Admin, the project manager and
+  // the account manager change it at once; the agent, the functional head and the
+  // client ask, and the account manager / project manager decides. The service
+  // decides who may — customers included, so no StaffGuard.
+  @Get(':id/module-change')
+  getModuleChange(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.ticketsService.moduleChangeState(id, req.user.clientId, req.user);
+  }
+
+  @Post(':id/module-change')
+  requestModuleChange(@Param('id') id: string, @Body() dto: ChangeModuleDto, @Request() req: AuthedRequest) {
+    return this.ticketsService.changeModule(id, req.user.clientId, dto, req.user.id, req.user);
+  }
+
+  // The older route (the mobile app's), same rules.
   @Post(':id/change-module')
-  @UseGuards(StaffGuard)
   changeModule(@Param('id') id: string, @Body() dto: ChangeModuleDto, @Request() req: AuthedRequest) {
-    return this.ticketsService.changeModule(id, req.user.clientId, dto.moduleId, req.user.id, req.user);
+    return this.ticketsService.changeModule(id, req.user.clientId, dto, req.user.id, req.user);
+  }
+
+  @Post(':id/module-change/approve')
+  approveModuleChange(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.ticketsService.approveModuleChange(id, req.user.clientId, req.user.id, req.user);
+  }
+
+  @Post(':id/module-change/reject')
+  rejectModuleChange(@Param('id') id: string, @Body() dto: RejectModuleChangeDto, @Request() req: AuthedRequest) {
+    return this.ticketsService.rejectModuleChange(id, req.user.clientId, dto, req.user.id, req.user);
+  }
+
+  @Post(':id/module-change/withdraw')
+  withdrawModuleChange(@Param('id') id: string, @Request() req: AuthedRequest) {
+    return this.ticketsService.withdrawModuleChange(id, req.user.clientId, req.user.id, req.user);
   }
 
   @Get(':id/activity')

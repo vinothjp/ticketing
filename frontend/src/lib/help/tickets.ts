@@ -63,6 +63,7 @@ export const TICKET_HELP: HelpEntry[] = [
             notes: [
               'A resolved ticket you don’t acknowledge closes on its own after a few days.',
               'Reopening is allowed only within the reopen window and up to a set number of times. After that, raise a new ticket.',
+              'Picked the wrong module? Click **Change module** under Module on the Details tab, choose the right one and say why. Your account manager or project manager approves it. This is possible only until a task on the ticket has been assigned.',
             ],
           }
         : {
@@ -86,6 +87,7 @@ export const TICKET_HELP: HelpEntry[] = [
               'Only an Admin, the functional lead and the assigned agent can change Status, Priority or resolve.',
               'On the planner, blocks are rearranged by Admins, the ticket\'s agent, functional lead, project manager and account manager, and a technical task\'s lead for that task. An assignee can\'t move their own block.',
               '**Estimated hours** can be set only once, and are charged to the client’s support hours.',
+              '**Change module** (under Module on the Details tab) moves the ticket to another module and hands it to that module\'s functional head. Admins, the project manager and the account manager change it at once. The agent, the functional head and the client send it for approval with a reason. The account manager or project manager (an Admin when neither is set) approves or rejects it from the bar above the tabs. It waits in their **Awaiting approval** tab. The client can ask only until a task on the ticket has been assigned.',
             ],
           },
   },

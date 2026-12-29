@@ -19,7 +19,7 @@ import {
   DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuCheckboxItem,
 } from '@/components/ui/dropdown-menu';
-import { getPriorityMeta, getSlaMeta, isOverdueTicket, isSettledStatus, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, getApprovalMeta, getReopenMeta, monthKey, monthLabel, dayKey, monthRange, agentName, type TicketSummary } from './ticketHelpers';
+import { getPriorityMeta, getSlaMeta, isOverdueTicket, isSettledStatus, isCreatedTodayTicket, REOPENED_STATUS, isReopenedTicket, getApprovalMeta, getReopenMeta, getModuleChangeMeta, monthKey, monthLabel, dayKey, monthRange, agentName, type TicketSummary } from './ticketHelpers';
 import { useDateFormat } from '@/lib/dateFormat';
 import { staffLabel } from '@/lib/staffLabel';
 import ImportExportBar from '@/components/ImportExportBar';
@@ -201,12 +201,14 @@ function TicketList() {
   // and reopen requests, a client's company admin their own people's change
   // requests (before the provider sees them), and a member of staff the reopen
   // requests put to them as a client product's project manager.
-  const awaitsMe = (t: TicketSummary) =>
+  // A module change request is put to the client's account manager / project
+  // manager (or an Admin) — `decidesModuleChange` from the API.
+  const awaitsMe = (t: TicketSummary) => !!t.decidesModuleChange || (
     isAdmin
       ? t.approvalStatus === 'PENDING' || t.reopenRequestStatus === 'PENDING'
       : isCustomerAdmin
         ? t.approvalStatus === 'PENDING_CUSTOMER'
-        : !isCustomer && t.reopenRequestStatus === 'PENDING' && t.reopenApproverUserId === user?.id;
+        : !isCustomer && t.reopenRequestStatus === 'PENDING' && t.reopenApproverUserId === user?.id);
   const showPending = isAdmin || isCustomerAdmin || !isCustomer;
   // Open tasks assigned to the current agent (internal — customers never see tasks).
   const { data: myTasks = [] } = useQuery<MyTask[]>({
@@ -743,7 +745,7 @@ function TicketList() {
                         <span className="text-muted-foreground">#{t.ticketNumber}</span>{' '}
                         {(t.description ?? '').replace(/\s+/g, ' ').trim() || t.subject}
                       </span>
-                      {[getApprovalMeta(t.approvalStatus), getReopenMeta(t.reopenRequestStatus)].map((m) => m && (
+                      {[getApprovalMeta(t.approvalStatus), getReopenMeta(t.reopenRequestStatus), getModuleChangeMeta(t.moduleChangePending)].map((m) => m && (
                         <span key={m.label} className={`ml-2 rounded-full border px-2 py-0.5 text-[11px] font-medium ${m.className}`}>
                           {m.label}
                         </span>

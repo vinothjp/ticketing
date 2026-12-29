@@ -16,6 +16,10 @@ export interface TicketSummary {
   rejectionReason?: string | null;
   // A client's request to reopen it, and who it was put to (null = the Admins).
   reopenRequestStatus?: string | null;
+  /** A module change request is waiting (`findAll`). */
+  moduleChangePending?: boolean;
+  /** This viewer decides it — the account manager, the project manager or an Admin. */
+  decidesModuleChange?: boolean;
   reopenApproverUserId?: string | null;
   requestorName?: string | null;
   requestorUserId?: string | null;
@@ -68,6 +72,13 @@ export function getReopenMeta(status?: string | null): { label: string; classNam
   if (status === 'PENDING')
     return { label: 'Ticket reopen approval pending', className: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30' };
   return null;
+}
+
+/** Badge for a module change request waiting for the account manager / project manager. */
+export function getModuleChangeMeta(pending?: boolean): { label: string; className: string } | null {
+  return pending
+    ? { label: 'Module change approval pending', className: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30' }
+    : null;
 }
 
 const NEUTRAL_BADGE = 'bg-muted text-muted-foreground border-transparent';

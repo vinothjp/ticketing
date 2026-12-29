@@ -1195,6 +1195,37 @@ model Ticket {
   @@index([clientId, projectId])
   @@index([customFields(ops: JsonbOps)], type: Gin)
   techAssistance TicketTechAssistance[]
+  moduleChangeRequests TicketModuleChangeRequest[]
+}
+
+// A request to move a ticket to another module of its product (client request,
+// 2026-12-29). Anyone but an Admin, the client product's project manager or the
+// client's account manager asks — the ticket's agent, its functional head, or
+// the client (until a task on it is assigned) — and the account manager or
+// project manager decides (the Admins when neither is set). Approving moves the
+// module and hands the ticket to that module's functional head.
+model TicketModuleChangeRequest {
+  id              String    @id @default(uuid())
+  clientId        String
+  ticketId        String
+  ticket          Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  fromModuleId    String?
+  fromModuleName  String?
+  toModuleId      String
+  toModuleName    String
+  reason          String
+  /// PENDING | APPROVED | REJECTED | WITHDRAWN | CANCELLED (superseded by a direct change)
+  status          String    @default("PENDING")
+  requestedById   String
+  requestedByName String?
+  requestedAt     DateTime  @default(now())
+  decidedById     String?
+  decidedByName   String?
+  decidedAt       DateTime?
+  decisionNote    String?
+
+  @@index([ticketId, status])
+  @@index([clientId, status])
 }
 
 model TicketTechnician {

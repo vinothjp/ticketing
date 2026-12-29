@@ -51,9 +51,9 @@ const OPEN_STATUSES = '__open__';
 const SETTLED_STATUSES = '__settled__';
 // The Region filter's entry for tickets whose client has no region (or no client).
 const NO_REGION = '__none__';
-const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 // The Employee filter's entry for tickets nobody holds.
 const NO_EMPLOYEE = '__none__';
+const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 /** Aging report buckets (client request): whole days since the ticket was raised. */
 const AGE_BUCKETS = [

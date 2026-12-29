@@ -23,6 +23,7 @@ import HistoryTab from './detail/HistoryTab';
 import ResolutionTab from './detail/ResolutionTab';
 import { EMPTY_RESOLVE, type ResolveDraft } from './detail/resolveDraft';
 import { useWorklogInvalidate } from './detail/ticketQueries';
+import { TimeLogCard } from './detail/TimeLogCard';
 import ReopenControl from './detail/ReopenControl';
 import TasksTab from './detail/TasksTab';
 import ChangeModuleControl, { useOwnership } from './detail/ChangeModuleControl';
@@ -1691,6 +1692,17 @@ export default function TicketDetailPage() {
                 )}
               </CardContent>
             </Card>
+            {/* Log time (client request): once the estimate is saved, time spent is
+                logged here as often as needed — a record; only the estimate is charged. */}
+            {isStaff && takesEstimate && estimateSet && (
+              <div className="mt-4">
+                <TimeLogCard
+                  ticketId={ticket.id}
+                  estimate={Number(ticket.estimatedHours)}
+                  canLog={mayEditPanel && slaClockRunning}
+                />
+              </div>
+            )}
           </div>
           )}
         </div>

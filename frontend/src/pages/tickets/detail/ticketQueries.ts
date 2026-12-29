@@ -13,6 +13,8 @@ export interface Worklog {
   /** The task this time was spent on, if the logger linked one. */
   taskId?: string | null;
   taskTitle?: string | null;
+  /** An entry from the Log time card (estimate-charged tickets) — a record, never charged. */
+  timeLog?: boolean;
 }
 
 export interface TicketComment {

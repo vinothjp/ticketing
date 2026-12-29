@@ -27,7 +27,7 @@ import { SetResolutionDto } from './dto/set-resolution.dto';
 import { ChangeModuleDto } from './dto/change-module.dto';
 import { RejectTicketDto } from './dto/reject-ticket.dto';
 import { ReopenTicketDto } from './dto/reopen-ticket.dto';
-import { CreateWorklogDto, UpdateWorklogDto } from './dto/worklog.dto';
+import { CreateWorklogDto, LogTimeDto, UpdateWorklogDto } from './dto/worklog.dto';
 import { ExportTicketsDto } from './dto/export-tickets.dto';
 import { sendWorkbook, rangeStamp } from '../lib/spreadsheet';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -164,6 +164,13 @@ export class TicketsController {
   @UseGuards(StaffGuard)
   addWorklog(@Param('id') id: string, @Body() dto: CreateWorklogDto, @Request() req: AuthedRequest) {
     return this.ticketsService.addWorklog(id, dto, req.user.clientId, req.user.id, req.user);
+  }
+
+  /** The Log time card: time spent on a ticket charged by its estimate (a record only). */
+  @Post(':id/time-logs')
+  @UseGuards(StaffGuard)
+  logTime(@Param('id') id: string, @Body() dto: LogTimeDto, @Request() req: AuthedRequest) {
+    return this.ticketsService.logTime(id, dto, req.user.clientId, req.user.id, req.user);
   }
 
   @Patch(':id/worklogs/:worklogId')

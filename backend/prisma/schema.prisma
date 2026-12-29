@@ -1443,6 +1443,11 @@ model TicketWorklog {
   taskId         String?
   task           TicketTask? @relation(fields: [taskId], references: [id], onDelete: SetNull)
   taskTitle      String?
+  // An entry from the ticket's Log time card (client request): on a ticket
+  // charged by its estimate, time spent is logged as often as needed — a record
+  // only, never charged, up to 9 hours a day per person. Not the Resolution
+  // tab's one-per-round entry, so the two never count against each other.
+  timeLog        Boolean  @default(false)
   createdBy      String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

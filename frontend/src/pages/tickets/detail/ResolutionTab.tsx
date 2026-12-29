@@ -217,7 +217,8 @@ function ResolutionEditor({
   // ONE entry per resolution round (the server refuses a second): once this
   // round's exists the box is gone. A reopen starts a new round — earlier
   // entries stay in Audit history, locked, and the box comes back.
-  const entries = worklogs.filter((l) => !l.taskId);
+  // The Log time card's entries (`timeLog`) are a separate record, not this box's.
+  const entries = worklogs.filter((l) => !l.taskId && !l.timeLog);
   const roundStart = reopenedAt ? new Date(reopenedAt).getTime() : null;
   const inRound = (l: { createdAt?: string }) =>
     roundStart === null || (!!l.createdAt && new Date(l.createdAt).getTime() > roundStart);

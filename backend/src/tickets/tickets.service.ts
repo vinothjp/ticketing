@@ -16,7 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CustomerProductsService } from '../customer-companies/customer-products.service';
 import { CreateTicketDto } from './dto/create-ticket.dto';
 import { UpdateTicketDto } from './dto/update-ticket.dto';
-import { CreateWorklogDto, UpdateWorklogDto } from './dto/worklog.dto';
+import { CreateWorklogDto, LogTimeDto, UpdateWorklogDto } from './dto/worklog.dto';
 import { SETTLED_TASK_STATUSES, TICKET_READY_TASK_STATUSES, taskBellText } from '../tasks/task-status';
 import { productOffForClient } from '../customer-companies/module-switch';
 import { exportSheet as buildSheet, tenantDateFormat, importTemplate, readSheet, rowReader, asText, errorText, type ImportResult } from '../lib/spreadsheet';
@@ -111,6 +111,8 @@ function isEmpty(value: unknown) {
 
 /** SSP's pending-ticket report runs to a few thousand rows (one per ticket and module). */
 const MAX_TICKET_IMPORT_ROWS = 20_000;
+/** The Log time card's cap: hours one person may log on one ticket in a day (client request). */
+const TIME_LOG_DAILY_MAX = 9;
 
 /** The authenticated user viewing/acting on tickets. Admins see all; others only their assigned tickets. */
 export type TicketViewer = { id: string; roles: string[]; customerCompanyId?: string | null };
@@ -3067,8 +3069,8 @@ export class TicketsService {
 
   async getActivity(id: string, clientId: string, viewer: TicketViewer) {
     await this.findOne(id, clientId, viewer);
-    // The internal chat's entries are the provider's alone.
-    const activities = (await this.activity.list(id)).filter((a) => !(isCustomerSide(viewer) && a.type === 'STAFF_CHAT'));
+    // The internal chat's entries and the Log time card's (a staff record) are the provider's alone.
+    const activities = (await this.activity.list(id)).filter((a) => !(isCustomerSide(viewer) && (a.type === 'STAFF_CHAT' || a.type === 'TIME_LOGGED')));
     // History names people by their full name, not their username — a username
     // is often an employee id (client request). Assignment lines are rebuilt
     // from the ids in `meta`, so entries written before this read the same.
@@ -4839,7 +4841,7 @@ export class TicketsService {
     ticket: WorklogTicket,
     p: {
       workerId: string; hours: number; workDate: Date; note: string | null;
-      taskId?: string | null; taskTitle?: string | null;
+      taskId?: string | null; taskTitle?: string | null; timeLog?: boolean;
     },
   ) {
     const worker = await this.prisma.user.findUnique({
@@ -4859,6 +4861,7 @@ export class TicketsService {
         // Denormalised beside the id: the link is SetNull, so the entry must keep
         // saying what the time was for once the task itself is gone.
         taskTitle: p.taskTitle ?? null,
+        timeLog: !!p.timeLog,
         createdBy: p.workerId,
       },
     });
@@ -4929,7 +4932,7 @@ export class TicketsService {
     if (!task) {
       await this.assertTicketOpen(ticket, clientId, 'logging time');
       const existing = await this.prisma.ticketWorklog.count({
-        where: { ticketId: id, taskId: null, ...this.currentRound(ticket) },
+        where: { ticketId: id, taskId: null, timeLog: false, ...this.currentRound(ticket) },
       });
       if (existing > 0) {
         throw new BadRequestException('This ticket already has a resolution entry — delete it to log again');
@@ -4953,6 +4956,58 @@ export class TicketsService {
       taskId: task?.id ?? null,
       taskTitle: task?.title ?? null,
     });
+  }
+
+  /**
+   * The Log time card (client request): on a ticket charged by its estimate,
+   * the time actually spent is logged as often as needed — a record beside the
+   * estimate, never charged to the client's support hours (`writeWorklog` skips
+   * the pool for these tickets). Each entry is a History line. Up to
+   * `TIME_LOG_DAILY_MAX` hours a day per person on this ticket, counted over
+   * this card's entries, the day read on the organization's time zone.
+   * Entries are not edited or deleted.
+   */
+  async logTime(id: string, dto: LogTimeDto, clientId: string, actorId: string, viewer: TicketViewer) {
+    const ticket = await this.findOne(id, clientId, viewer);
+    if (!ticket.chargeByEstimate || ticket.estimatedHours == null) {
+      throw new BadRequestException('Set the estimated hours first — time is logged once the estimate is saved');
+    }
+    await this.assertMayResolve(ticket, clientId, viewer);
+    if (!(await isTickedTechLead(this.prisma, clientId, ticket, viewer.id))) await this.assertNotTechTeam(ticket, clientId, viewer);
+    await this.assertTicketOpen(ticket, clientId, 'logging time');
+    const hours = Number(dto.hours);
+    if (!(hours > 0)) throw new BadRequestException('Hours must be greater than zero');
+    const note = dto.note?.trim();
+    if (!note) throw new BadRequestException('Say what the time was spent on');
+
+    const tz = (await this.prisma.client.findUnique({ where: { id: clientId }, select: { timeZone: true } }))?.timeZone || 'Asia/Kolkata';
+    const dayOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+    const now = new Date();
+    const today = dayOf(now);
+    const recent = await this.prisma.ticketWorklog.findMany({
+      where: { ticketId: id, userId: actorId, timeLog: true, workDate: { gte: new Date(now.getTime() - 36 * 3600_000) } },
+      select: { hours: true, workDate: true },
+    });
+    const already = recent.filter((w) => dayOf(w.workDate) === today).reduce((sum, w) => sum + Number(w.hours), 0);
+    if (already + hours > TIME_LOG_DAILY_MAX + 1e-9) {
+      const left = Math.max(0, TIME_LOG_DAILY_MAX - already);
+      throw new BadRequestException(
+        `At most ${TIME_LOG_DAILY_MAX} hours a day per person on this ticket — you have logged ${+already.toFixed(2)} today`
+        + (left > 0 ? `, so ${+left.toFixed(2)} more can be logged` : ''),
+      );
+    }
+
+    const worklog = await this.writeWorklog(clientId, ticket, {
+      workerId: actorId, hours, workDate: now, note, timeLog: true,
+    });
+    await this.activity.log({
+      ticketId: id,
+      actorUserId: actorId,
+      type: 'TIME_LOGGED',
+      summary: `Time logged: ${+hours.toFixed(2)} ${hours === 1 ? 'hr' : 'hrs'} — ${note}`,
+      meta: { worklogId: worklog.id, hours },
+    });
+    return worklog;
   }
 
   /**
@@ -5004,6 +5059,7 @@ export class TicketsService {
     if (!wl) throw new NotFoundException('Worklog not found');
     // Task hours are corrected on their task, not here.
     if (wl.taskId) throw new BadRequestException('Time booked on a task is edited on that task');
+    if (wl.timeLog) throw new BadRequestException('A Log time entry is a record and cannot be edited');
 
     const note = dto.note !== undefined ? dto.note.trim() : (wl.note ?? '');
     if (!note) throw new BadRequestException('Resolution notes cannot be empty');
@@ -5061,8 +5117,9 @@ export class TicketsService {
     // — deleting it would hand worked hours back to the client's pool.
     const wl = await this.prisma.ticketWorklog.findFirst({
       where: { id: worklogId, ticketId: id },
-      select: { taskId: true, createdAt: true },
+      select: { taskId: true, createdAt: true, timeLog: true },
     });
+    if (wl?.timeLog) throw new BadRequestException('A Log time entry is a record and cannot be deleted');
     if (wl && !wl.taskId) {
       if (ticket.resolvedAt) {
         throw new BadRequestException('This ticket is resolved — its resolution entry can no longer be deleted');

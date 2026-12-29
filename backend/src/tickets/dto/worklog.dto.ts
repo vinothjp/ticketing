@@ -13,3 +13,9 @@ export class UpdateWorklogDto {
   @IsOptional() @IsNumber() @IsPositive() hours?: number;
   @IsOptional() @IsString() note?: string;
 }
+
+/** One entry on the Log time card of a ticket charged by its estimate. */
+export class LogTimeDto {
+  @IsNumber() @IsPositive() hours!: number;
+  @IsString() note!: string;
+}

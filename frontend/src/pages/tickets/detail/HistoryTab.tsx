@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   Circle, Flag, Hourglass, UserPlus, CheckCircle2, RefreshCw, ListTodo, Stamp, Mail, Paperclip,
-  Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow, Undo2, CalendarRange,
+  Play, Ban, MessageSquare, Pencil, AlarmClock, GitPullRequestArrow, Undo2, CalendarRange, Timer,
 } from 'lucide-react';
 import api from '../../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -20,6 +20,8 @@ const ICON: Record<string, typeof Circle> = {
   STATUS_CHANGED: Flag,
   PRIORITY_CHANGED: Flag,
   ESTIMATE_SET: Hourglass,
+  // An entry on the Log time card (estimate-charged tickets).
+  TIME_LOGGED: Timer,
   ASSIGNED: UserPlus,
   RESOLVED: CheckCircle2,
   REOPENED: RefreshCw,

@@ -5,7 +5,7 @@ import { listUrl, useOnChange, useSyncListParams } from '@/lib/listState';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, Pencil, Trash2, Building2, Boxes, Search, Upload, ShieldCheck, Unlink,
   FileText, MessageSquare, CircleDot, ChevronLeft, ChevronRight,
-  Layers, UserRound, Users, ArrowRight, MapPin } from 'lucide-react';
+  Layers, UserRound, Users, ArrowRight, MapPin, ChevronDown } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
@@ -28,6 +28,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import ScreenHelp from '@/components/ScreenHelp';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu';
 
 /**
  * A column heading: its icon, then its label. Muted and small, so the headings
@@ -168,6 +169,62 @@ const empty = {
 };
 
 /** The list's Type pill: what the client bought and, for AMC, which coverage model. */
+// The Region filter's entry for clients with no region.
+const NO_REGION = '__none__';
+
+/**
+ * The Region filter: a checkbox per region, several at once, nothing ticked =
+ * all — the Tickets list's filter, copied (per-page widgets stay per page).
+ */
+function RegionFilter({ options, selected, onChange }: {
+  options: { value: string; label: string }[];
+  selected: string[];
+  onChange: (value: string[]) => void;
+}) {
+  const label = selected.length === 0 ? 'All regions'
+    : selected.length === 1 ? (options.find((o) => o.value === selected[0])?.label ?? selected[0])
+      : `${selected.length} regions`;
+  const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v]);
+  const keepOpen = (e: Event) => e.preventDefault();
+  const [query, setQuery] = useState('');
+  const shown = query.trim() ? options.filter((o) => o.label.toLowerCase().includes(query.trim().toLowerCase())) : options;
+  return (
+    <DropdownMenu onOpenChange={(open) => { if (!open) setQuery(''); }}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="Filter by region"
+          title={selected.length > 1 ? selected.map((v) => options.find((o) => o.value === v)?.label ?? v).join(', ') : undefined}
+          className="flex h-9 w-44 items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <span className="truncate">{label}</span>
+          <ChevronDown className="size-4 shrink-0 opacity-50" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-(--radix-dropdown-menu-trigger-width)">
+        <div className="p-1">
+          {/* Keys stay in the box — the menu's own typeahead would take them. */}
+          <Input autoFocus value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()} placeholder="Search regions…" className="h-8" />
+        </div>
+        <DropdownMenuCheckboxItem boxed checked={selected.length === 0} onSelect={keepOpen} onCheckedChange={() => onChange([])}>
+          All regions
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        {/* Six rows, then it scrolls. */}
+        <div className="max-h-48 overflow-y-auto">
+          {shown.map((o) => (
+            <DropdownMenuCheckboxItem key={o.value} boxed checked={selected.includes(o.value)} onSelect={keepOpen} onCheckedChange={() => toggle(o.value)}>
+              {o.label}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </div>
+        {shown.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">No regions match</p>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function typePill(c: Company) {
   if (isServicesOnly(c.clientType)) {
     const label = clientTypeLabel(c.clientType);
@@ -271,6 +328,9 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
     return v === 'ACTIVE' || v === 'INACTIVE' ? v : 'all';
   });
   const [productFilter, setProductFilter] = useState(() => param('product', 'all'));
+  // Region, as on the Tickets list: the client's free-text region, offered
+  // exactly as typed, several at once; empty = all.
+  const [regionFilter, setRegionFilter] = useState<string[]>(() => searchParams.getAll('region').filter(Boolean));
   // A client-type change on Edit waits here for its confirmation: going to
   // Implementation clears every AMC term, so it is never applied on Save alone.
   const [confirmType, setConfirmType] = useState<ClientType | null>(null);
@@ -303,6 +363,14 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
     return [...seen].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [companies]);
 
+  // Every region the clients carry, A–Z, then "No region" for clients with none.
+  const regionOptions = useMemo(() => {
+    const found = Array.from(new Set(companies.map((c) => c.region?.trim()).filter((r): r is string => !!r)))
+      .sort((a, b) => a.localeCompare(b));
+    const opts = found.map((r) => ({ value: r, label: r }));
+    return companies.some((c) => !c.region?.trim()) ? [...opts, { value: NO_REGION, label: 'No region' }] : opts;
+  }, [companies]);
+
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
     const managerOn = isAdmin && managerFilter !== 'all';
@@ -310,13 +378,14 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
       (typeFilter === 'all' || (c.clientType ?? 'AMC') === typeFilter)
       && (!managerOn || (managerFilter === 'none' ? !c.accountManagerId : c.accountManagerId === managerFilter))
       && (statusFilter === 'all' || c.status === statusFilter)
+      && (!regionFilter.length || regionFilter.includes(c.region?.trim() || NO_REGION))
       && (productFilter === 'all'
         || (productFilter === 'none' ? !(c.products ?? []).length : (c.products ?? []).some((p) => p.id === productFilter)))
       && (!term || c.name.toLowerCase().includes(term) || (c.code ?? '').toLowerCase().includes(term) || (c.companyCode ?? '').toLowerCase().includes(term)))
       // A–Z ignoring case (client request) — the server's order put every
       // capitalised name ahead of a lowercase one.
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
-  }, [companies, q, typeFilter, isAdmin, managerFilter, statusFilter, productFilter]);
+  }, [companies, q, typeFilter, isAdmin, managerFilter, statusFilter, productFilter, regionFilter]);
 
   // Client-side paging (the whole list is one query). The page in play is clamped,
   // since narrowing the filters can leave it past the end, and every filter or
@@ -330,9 +399,9 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
   const pageNow = Math.min(page, pageCount);
   const pageStart = (pageNow - 1) * pageSize;
   const paged = filtered.slice(pageStart, pageStart + pageSize);
-  useOnChange(JSON.stringify([q, typeFilter, managerFilter, statusFilter, productFilter, pageSize]), () => setPage(1));
+  useOnChange(JSON.stringify([q, typeFilter, managerFilter, statusFilter, productFilter, regionFilter, pageSize]), () => setPage(1));
   useSyncListParams(
-    { q: q.trim() ? q : '', type: typeFilter, manager: managerFilter, status: statusFilter, product: productFilter, page: pageNow, size: pageSize },
+    { q: q.trim() ? q : '', type: typeFilter, manager: managerFilter, status: statusFilter, product: productFilter, region: regionFilter, page: pageNow, size: pageSize },
     { type: 'all', manager: 'all', status: 'all', product: 'all', page: 1, size: 5 },
     !formPage,
   );
@@ -878,6 +947,9 @@ function CustomerCompanies({ createPage = false, editPage = false }: { createPag
         )}
         {/* Admins see every client; an account manager only their own (hidden when none). */}
         <WelcomeEmailsButton isAdmin={isAdmin} />
+        {regionOptions.length > 0 && (
+          <RegionFilter options={regionOptions} selected={regionFilter} onChange={setRegionFilter} />
+        )}
       </div>
 
       {isLoading ? (

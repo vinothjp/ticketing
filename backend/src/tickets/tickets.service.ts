@@ -4033,6 +4033,22 @@ export class TicketsService {
     // History, and the Reopened event, which tells the assigned agent why. Any
     // older request left on the ticket is cleared, so a stale "declined" line
     // never resurfaces on a later resolution.
+  /**
+   * The ticket list's Employee filter is for those who look across other
+   * people's tickets: Admins, Managers, functional leads, account managers and
+   * project managers. It only narrows what the list already shows them.
+   */
+  async offersEmployeeFilter(clientId: string, viewer: TicketViewer) {
+    if (isCustomerSide(viewer)) return { allowed: false };
+    if (isAdmin(viewer) || viewer.roles.includes('Manager')) return { allowed: true };
+    const [accounts, products] = await Promise.all([
+      this.prisma.customerCompany.count({ where: { clientId, accountManagerId: viewer.id } }),
+      this.prisma.customerCompanyProduct.count({ where: { productManagerId: viewer.id, customerCompany: { clientId } } }),
+    ]);
+    if (accounts || products) return { allowed: true };
+    return { allowed: (await headedScopes(this.prisma, clientId, viewer.id)).length > 0 };
+  }
+
     if (ticket.customerCompanyId) {
       return this.applyReopen(ticket, clientId, reason, actorId, actorId, {
         reopenRequestStatus: 'NONE',

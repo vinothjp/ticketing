@@ -61,6 +61,17 @@ export class TicketsController {
    * could not already open. No guard beyond the controller's: whoever can see
    * the ticket list can download the rows in it, customers included.
    */
+  /**
+   * Whether the ticket list offers this viewer its Employee filter (client
+   * request): Admins, Managers, and staff who are a functional lead, a client's
+   * account manager or a client product's project manager. Before ':id'.
+   */
+  @Get('employee-filter')
+  @UseGuards(StaffGuard)
+  employeeFilter(@Request() req: AuthedRequest) {
+    return this.ticketsService.offersEmployeeFilter(req.user.clientId, req.user);
+  }
+
   /** The import template — the New Ticket form's fields (before ':id'). */
   @Get('import-template')
   @UseGuards(RolesGuard)

@@ -23,8 +23,11 @@ interface WelcomeRow {
  * Send welcome emails (client request) — imported clients' customer admins are
  * welcomed from here, never by the import itself. An Admin sees every client
  * with a customer admin, an account manager only their own (the server decides).
- * Nothing ticked sends to every listed client not yet sent one; each email
- * carries a new temporary password, which replaces the admin's current one.
+ * Nothing ticked sends to every client *shown* (the search narrows it) not yet
+ * sent one, and a send to more than one client asks first (client request —
+ * a search for one client, sent without ticking it, used to reach every client
+ * not yet welcomed). Each email carries a new temporary password, which
+ * replaces the admin's current one.
  */
 export default function WelcomeEmailsButton({ isAdmin }: { isAdmin: boolean }) {
   const qc = useQueryClient();
@@ -32,6 +35,8 @@ export default function WelcomeEmailsButton({ isAdmin }: { isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  // A send to more than one client waits for a second click.
+  const [confirming, setConfirming] = useState(false);
 
   const { data: rows = [] } = useQuery<WelcomeRow[]>({
     queryKey: ['welcome-emails'],
@@ -45,35 +50,42 @@ export default function WelcomeEmailsButton({ isAdmin }: { isAdmin: boolean }) {
     if (!t) return rows;
     return rows.filter((r) => [r.name, r.companyCode, r.admin.name, r.admin.email].some((v) => v?.toLowerCase().includes(t)));
   }, [rows, q]);
-  const notSent = rows.filter((r) => !r.admin.welcomeSentAt && r.admin.email);
+  // With nothing ticked: the clients on screen not sent one yet — so a search narrows the send.
+  const notSent = shown.filter((r) => !r.admin.welcomeSentAt && r.admin.email);
   const targets = picked.size ? rows.filter((r) => picked.has(r.id)) : notSent;
   const resends = targets.filter((r) => r.admin.welcomeSentAt).length;
 
   const send = useMutation({
+    // Always the exact clients — never "everyone not sent", which the server reads an empty list as.
     mutationFn: async () => (await api.post('/api/customer-companies/welcome-emails', {
-      companyIds: picked.size ? [...picked] : undefined,
+      companyIds: targets.map((r) => r.id),
     })).data as { queued: number; skipped: number },
     onSuccess: (res) => {
+      setConfirming(false);
       toast.success(`${res.queued} welcome email${res.queued === 1 ? '' : 's'} on the way — about one a second`);
       setPicked(new Set());
       qc.invalidateQueries({ queryKey: ['welcome-emails'] });
     },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Could not send the welcome emails'),
+    onError: (e: any) => { setConfirming(false); toast.error(e.response?.data?.message || 'Could not send the welcome emails'); },
   });
+  const clickSend = () => { if (targets.length > 1 && !confirming) setConfirming(true); else send.mutate(); };
 
   // An account manager with no clients of their own has nothing to send.
   if (!isAdmin && rows.length === 0) return null;
 
-  const toggle = (id: string) => setPicked((prev) => {
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+  const toggle = (id: string) => {
+    setConfirming(false);
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
   const allShownPicked = shown.length > 0 && shown.every((r) => picked.has(r.id));
 
   return (
     <>
-      <Button variant="outline" onClick={() => { setOpen(true); setQ(''); setPicked(new Set()); qc.invalidateQueries({ queryKey: ['welcome-emails'] }); }}>
+      <Button variant="outline" onClick={() => { setOpen(true); setQ(''); setPicked(new Set()); setConfirming(false); qc.invalidateQueries({ queryKey: ['welcome-emails'] }); }}>
         <MailCheck className="size-4" /> Send welcome emails
       </Button>
 
@@ -83,13 +95,13 @@ export default function WelcomeEmailsButton({ isAdmin }: { isAdmin: boolean }) {
             <DialogTitle>Send welcome emails</DialogTitle>
             <DialogDescription>
               Sends each client&apos;s customer admin their sign-in details. Tick the clients to send to — with none
-              ticked it goes to every client below not sent one yet. Each email carries a new temporary password.
+              ticked it goes to every client shown below not sent one yet (search to narrow it). Each email carries a new temporary password.
             </DialogDescription>
           </DialogHeader>
 
           <div className="relative">
             <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search client, code, admin or email…" className="pl-8" />
+            <Input value={q} onChange={(e) => { setQ(e.target.value); setConfirming(false); }} placeholder="Search client, code, admin or email…" className="pl-8" />
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
@@ -100,11 +112,14 @@ export default function WelcomeEmailsButton({ isAdmin }: { isAdmin: boolean }) {
                 <label className="flex cursor-pointer items-center gap-3 border-b bg-muted/50 px-3 py-2 text-xs font-semibold text-muted-foreground">
                   <Checkbox
                     checked={allShownPicked}
-                    onCheckedChange={() => setPicked((prev) => {
-                      const next = new Set(prev);
-                      for (const r of shown) { if (allShownPicked) next.delete(r.id); else next.add(r.id); }
-                      return next;
-                    })}
+                    onCheckedChange={() => {
+                      setConfirming(false);
+                      setPicked((prev) => {
+                        const next = new Set(prev);
+                        for (const r of shown) { if (allShownPicked) next.delete(r.id); else next.add(r.id); }
+                        return next;
+                      });
+                    }}
                   />
                   {shown.length === rows.length ? `All ${rows.length} clients` : `All ${shown.length} shown`}
                 </label>
@@ -143,13 +158,21 @@ export default function WelcomeEmailsButton({ isAdmin }: { isAdmin: boolean }) {
           )}
 
           <DialogFooter className="items-center sm:justify-between">
-            <span className="text-xs text-muted-foreground">
-              {picked.size ? `${picked.size} ticked` : `None ticked — goes to the ${notSent.length} not sent yet`}
-            </span>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setOpen(false)}>Close</Button>
-              <Button disabled={targets.length === 0 || send.isPending} onClick={() => send.mutate()}>
-                {send.isPending ? 'Sending…' : `Send to ${targets.length}`}
+            {confirming ? (
+              <span className="text-sm font-medium text-amber-700 dark:text-amber-300">
+                Send welcome emails to {targets.length} clients? Each admin gets a new temporary password.
+              </span>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {picked.size ? `${picked.size} ticked` : `None ticked — goes to the ${notSent.length} shown not sent yet`}
+              </span>
+            )}
+            <div className="flex shrink-0 gap-2">
+              <Button variant="outline" onClick={() => (confirming ? setConfirming(false) : setOpen(false))}>
+                {confirming ? 'Cancel' : 'Close'}
+              </Button>
+              <Button disabled={targets.length === 0 || send.isPending} onClick={clickSend}>
+                {send.isPending ? 'Sending…' : confirming ? `Yes, send to ${targets.length}` : `Send to ${targets.length}`}
               </Button>
             </div>
           </DialogFooter>

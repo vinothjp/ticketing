@@ -106,7 +106,7 @@ export const CLIENT_HELP: HelpEntry[] = [
         ...(a === 'admin'
           ? [
               '**New Client** adds one.',
-              '**Import** / **Export** move clients, client products and consultants in and out by spreadsheet. **Send welcome emails** emails customer admins their login.',
+              '**Import** / **Export** move clients, client products and consultants in and out by spreadsheet. **Send welcome emails** emails customer admins their login — tick the clients, or with none ticked it goes to the clients shown (search to narrow) not sent one yet; a send to more than one client asks you to confirm.',
             ]
           : []),
       ],

@@ -8,11 +8,17 @@ import { UtilizationService, type UtilActor, type UtilFilters } from './utilizat
 
 type AuthedRequest = { user: UtilActor };
 
-/** Resource Utilization — internal staff; who is in the report is the service's call. */
+/** Resource Utilization — Admins, Managers, account and project managers (`mayView`); who is in the report is the service's call. */
 @UseGuards(JwtAuthGuard, TenantGuard, StaffGuard)
 @Controller('api/utilization')
 export class UtilizationController {
   constructor(private readonly utilization: UtilizationService) {}
+
+  /** Whether the caller gets the screen — drives the sidebar item and the page. */
+  @Get('access')
+  async access(@Request() req: AuthedRequest) {
+    return { allowed: await this.utilization.mayView(req.user) };
+  }
 
   // Declared before any param route, like every export.
   @Get('export')

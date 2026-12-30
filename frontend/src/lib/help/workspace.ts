@@ -210,6 +210,7 @@ export const WORKSPACE_HELP: HelpEntry[] = [
       notes: [
         'A ticket counts for its assigned agent if it was open at any point in the period.',
         a === 'admin' ? 'You see everyone.' : 'You see yourself and the people who report to you.',
+        'Only Admins, managers, account managers and project managers get this screen.',
       ],
     }),
   },

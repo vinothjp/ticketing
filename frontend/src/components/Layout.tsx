@@ -154,7 +154,7 @@ const tenantNavGroups: NavGroup[] = [
       { to: '/travel', label: 'Travel & Client Visits', icon: Car },
       // Leave and permission requests, approved by the reporting manager (client request) — staff only.
       { to: '/leave', label: 'Leave & Permission', icon: CalendarClock },
-      // Booked vs available hours per person from tickets and change requests (client request) — staff only.
+      // Ticket / CR counts per person (client request) — Admins, Managers, account and project managers only (filtered below).
       { to: '/resource-utilization', label: 'Resource Utilization', icon: Gauge },
       { to: '/client-visits', label: 'Client Visits', icon: ClipboardList },
       // Announcements + the newsletter: every staff member reads them; only an Admin writes.
@@ -443,12 +443,18 @@ function Shell({ children, workTabs }: { children: ReactNode; workTabs: ReturnTy
           });
         return groups;
       })();
+  // Resource Utilization is for Admins, Managers and a client's account / project
+  // manager (client request) — the server refuses anyone else too.
+  const seesUtilization = isAdmin || isManager || !!teamAccess?.hasClients;
+  const visibleNavGroups = seesUtilization
+    ? baseNavGroups
+    : baseNavGroups.map((g) => ({ ...g, items: g.items.filter((i) => i.to !== '/resource-utilization') }));
   const navGroups = teamAccess?.hasTeam || teamAccess?.hasClients
-    ? baseNavGroups.map((group) =>
+    ? visibleNavGroups.map((group) =>
         group.label === 'Workspace'
           ? { ...group, items: [...group.items.slice(0, 2), { to: '/team', label: 'My Team', icon: Network }, ...group.items.slice(2)] }
           : group)
-    : baseNavGroups;
+    : visibleNavGroups;
   // Names the work tabs. Folder children come first so a dashboard tab reads by its own name.
   const tabNames = navGroups.flatMap((g) => g.items.flatMap((i) => i.children ?? [i]));
 

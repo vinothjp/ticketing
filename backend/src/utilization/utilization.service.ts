@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { exportWorkbook, type SheetColumn } from '../lib/spreadsheet';
 import { AWAITING_SAP_LABEL } from '../tickets/ticket-closers';
@@ -67,7 +67,23 @@ export class UtilizationService {
     return { from, to };
   }
 
+  /**
+   * Who may open Resource Utilization (client request): an Admin, a Manager, and a
+   * client's account manager or a client product's project manager. Other staff don't.
+   */
+  async mayView(actor: UtilActor): Promise<boolean> {
+    if (actor.roles.includes('Admin') || actor.roles.includes('Manager')) return true;
+    const [accounts, products] = await Promise.all([
+      this.prisma.customerCompany.count({ where: { clientId: actor.clientId, accountManagerId: actor.id } }),
+      this.prisma.customerCompanyProduct.count({ where: { productManagerId: actor.id, customerCompany: { clientId: actor.clientId } } }),
+    ]);
+    return accounts + products > 0;
+  }
+
   async report(actor: UtilActor, f: UtilFilters, opts: { all?: boolean } = {}) {
+    if (!(await this.mayView(actor))) {
+      throw new ForbiddenException('Resource Utilization is for Admins, managers, account managers and project managers');
+    }
     const tz = await this.tz(actor.clientId);
     const { from, to } = this.range(f, tz);
     const kind = kindOf(f.kind);

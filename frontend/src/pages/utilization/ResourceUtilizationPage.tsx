@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { Navigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, Gauge } from 'lucide-react';
 import api from '../../lib/api';
 import { useDateFormat } from '@/lib/dateFormat';
@@ -56,10 +57,16 @@ export default function ResourceUtilizationPage() {
   const [pageAt, setPageAt] = useState({ key: '', page: 1 });
   const page = pageAt.key === pageKey ? pageAt.page : 1;
 
+  // Admins, Managers, account and project managers only (client request) — anyone else goes back to Tickets.
+  const { data: access } = useQuery<{ allowed: boolean }>({
+    queryKey: ['utilization-access'],
+    queryFn: async () => (await api.get('/api/utilization/access')).data,
+  });
+
   const { data, isLoading, isError } = useQuery<UtilReport>({
     queryKey: ['utilization', filters, page, pageSize],
     queryFn: async () => (await api.get('/api/utilization', { params: { ...filters, page, pageSize } })).data,
-    enabled: valid,
+    enabled: valid && !!access?.allowed,
     placeholderData: (prev) => prev,
   });
 
@@ -82,6 +89,8 @@ export default function ResourceUtilizationPage() {
   const rows = data?.items ?? [];
   const span = 2 + cols.length;
   const what = kind === 'ticket' ? 'Tickets' : kind === 'cr' ? 'Change requests' : 'Tickets and change requests';
+
+  if (access && !access.allowed) return <Navigate to="/tickets" replace />;
 
   return (
     <div className="w-full space-y-4">
